@@ -1137,15 +1137,37 @@ fn tokenGrants(vm int, token int, scope any) -> bool {
 	return granted != native.Null() && vmTextIs(granted, scope)
 }
 
+// M76 S01: an EV_ variable is read before its AXIOM_ form while the
+// toolchain is renamed. S02 renames the variables and removes the fallback.
+fn environment(name any, older any) -> int {
+	let found int = sys.Getenv(name)
+	if found != native.Null() { return found}
+	return sys.Getenv(older)
+}
+
+// environmentNamed reads a C string name; AXIOM_NAME also tries EV_NAME first.
+fn environmentNamed(name int) -> int {
+	let length int = sys.Length(name) // m76:old
+	if length > 6 && sys.Equal(name, "AXIOM_", 6) { // m76:old
+		let renamed int = sys.Allocate(length) // m76:old
+		sys.Copy(renamed, "EV_", 3) // m76:old
+		sys.Copy(native.PointerAdd(renamed, 3), native.PointerAdd(name, 6), length - 5) // m76:old
+		let found int = sys.Getenv(renamed) // m76:old
+		sys.Free(renamed) // m76:old
+		if found != native.Null() { return found} // m76:old
+	} // m76:old
+	return sys.Getenv(name)
+}
+
 // launchSetting is an environment variable, or the package manifest's
 // value for it.
-fn launchSetting(vm int, name any, slot int) -> int {
-	let configured int = sys.Getenv(name)
+fn launchSetting(vm int, name any, older any, slot int) -> int {
+	let configured int = environment(name, older)
 	if configured != native.Null() { return textOf(configured)}
 	return vmPointer(hostState(vm), slot)
 }
 fn launcherGrants(vm int, scope int) -> bool {
-	let configured int = launchSetting(vm, "AXIOM_CAPABILITIES", 7)
+	let configured int = launchSetting(vm, "EV_CAPABILITIES", "AXIOM_CAPABILITIES", 7)
 	if configured == native.Null() { return false}
 	let scopes int = textSplit(configured, 44)
 	for index := 0; index < vmLength(scopes); index ++ { if vmTextEqual(arrayAt(scopes, index), scope) == 1 { return true}}
@@ -1791,7 +1813,7 @@ fn hostEntry(vm int, host int, entry int, frame int) -> bool {
 }
 
 fn writeAtomically(path int, at int, count int) -> bool {
-	let failing int = sys.Getenv("AXIOM_STORE_FAIL_BEFORE_RENAME")
+	let failing int = environment("EV_STORE_FAIL_BEFORE_RENAME", "AXIOM_STORE_FAIL_BEFORE_RENAME")
 	if failing != native.Null() { if sys.SameString(failing, "1") { return false}}
 	let current int = readFile(path, 16777216)
 	if current == native.Null() { return publishFile(path, at, count, false, 420) == 0}
@@ -1856,7 +1878,7 @@ fn hostProcess(vm int, host int, entry int, frame int) -> bool {
 	if host == 65 {
 		let name int = cString(value)
 		if name == native.Null() { return returnPointer(frame, textOf(""))}
-		let found int = sys.Getenv(name)
+		let found int = environmentNamed(name)
 		if found == native.Null() { return returnPointer(frame, textOf(""))}
 		return returnPointer(frame, textOf(found))
 	}
@@ -1914,8 +1936,14 @@ fn randomBytes(vm int, frame int, length int, token int) -> bool {
 // standardSource is an embedded standard library module's source: beside
 // the executable in a checkout build, below lib/axiom in an installation.
 fn standardSource(module int) -> int {
+	let data int = standardSourceNamed(module, "module.ev")
+	if data != native.Null() { return data}
+	return standardSourceNamed(module, "module.ax")
+}
+
+fn standardSourceNamed(module int, name any) -> int {
 	let directory int = pathDirectory(lookupExecutable())
-	let leaf int = pathWith(module, "module.ax")
+	let leaf int = pathWith(module, name)
 	var data int = readFile(pathJoin(pathWith(directory, "src/stdlib"), leaf), 16777216)
 	if data == native.Null() { data = readFile(pathJoin(pathWith(pathDirectory(directory), "lib/axiom/src/stdlib"), leaf), 16777216)}
 	if data == native.Null() { return data}
@@ -1992,7 +2020,7 @@ fn publishArtifact(payload int, output int) -> int {
 	sys.SHA256(textAt(payload), length, native.PointerAdd(at, 20))
 	sys.Copy(native.PointerAdd(at, 52), textAt(payload), length)
 	let leaf int = pathLeaf(output)
-	if vmLength(leaf) < 4 || ! vmTextIs(textPart(leaf, vmLength(leaf) - 4, vmLength(leaf)), ".axb") || cString(leaf) == native.Null() { return 2}
+	if vmLength(leaf) < 4 || ! (vmTextIs(textPart(leaf, vmLength(leaf) - 4, vmLength(leaf)), ".axb") || vmTextIs(textPart(leaf, vmLength(leaf) - 4, vmLength(leaf)), ".evb")) || cString(leaf) == native.Null() { return 2}
 	sys.MakeDirectory("build", 493)
 	let directory int = sys.Open("build", 3, 0)
 	if directory < 0 { return 3}
@@ -2043,7 +2071,7 @@ fn publishLocked(directory int, leaf int, data int) -> int {
 }
 
 fn publishCommit(directory int, temporary int, name int, replacing bool) -> int {
-	let mode int = sys.Getenv("AXIOM_TEST_MANAGED_PUBLISH")
+	let mode int = environment("EV_TEST_MANAGED_PUBLISH", "AXIOM_TEST_MANAGED_PUBLISH")
 	if mode != native.Null() {
 		if sys.SameString(mode, "fail") { return 2}
 		if sys.SameString(mode, "pause") {
@@ -3091,7 +3119,7 @@ fn cInvoke(vm int, entry int, frame int) -> bool {
 		if mode == 4 || mode == 7 { width = 33}
 		if width == 33 && native.RawLess(argument, native.Null()) || ! vmWideFits(argument, width) { return cReturn(vm, entry, frame, 5, 0, 0)}
 	}
-	let policyPath int = launchSetting(vm, "AXIOM_FFI_POLICY", 8)
+	let policyPath int = launchSetting(vm, "EV_FFI_POLICY", "AXIOM_FFI_POLICY", 8)
 	if ! cAbsolutePath(policyPath) { return cReturn(vm, entry, frame, 2, 0, 0)}
 	let source int = readFile(policyPath, 65536)
 	if source == native.Null() { return cReturn(vm, entry, frame, 2, 0, 0)}
@@ -3372,7 +3400,7 @@ fn resultIs(results int, index int, outcome int, status int) -> bool {
 // differential job compares the lines of two installations. The two
 // commands of a pair run at once, so their lines are numbered.
 fn traceCommand(vm int, arguments int, results int, index int, pair bool) {
-	let path int = sys.Getenv("AXIOM_EQ_TRACE")
+	let path int = environment("EV_EQ_TRACE", "AXIOM_EQ_TRACE")
 	if path != native.Null() {
 		let line int = newBuffer()
 		let row int = native.PointerAdd(vmPointer(results, 3), index * 32)
@@ -4633,7 +4661,7 @@ fn vmHeapInit(vm int) {
 	vmSetPointer(vm, 54, vmAllocate(18 * 8))
 	vmSetPointer(vm, 56, vmAllocate(4096 * 8))
 	vmSet(vm, 58, 4096)
-	let mode int = sys.Getenv("AXIOM_VM_GC")
+	let mode int = environment("EV_VM_GC", "AXIOM_VM_GC")
 	if mode != native.Null() {
 		if sys.SameString(mode, "stress") {
 			vmSet(vm, 43, 1)
@@ -4644,7 +4672,7 @@ fn vmHeapInit(vm int) {
 			vmSet(vm, 40, 1 << 60)
 		}
 	}
-	let report int = sys.Getenv("AXIOM_VM_HEAP")
+	let report int = environment("EV_VM_HEAP", "AXIOM_VM_HEAP")
 	if report != native.Null() {
 		vmSet(vm, 59, 1)
 		if sys.SameString(report, "trace") { vmSet(vm, 59, 2)}
@@ -6175,7 +6203,7 @@ fn vmClock(vm int) -> int {
 	if step == 0 {
 		step =-1
 		if vmGet(vm, 14) != 0 && vmGet(vmPointer(vm, 14), 19) != 0 {
-			let selected int = sys.Getenv("AXIOM_TEST_DEADLINE_STEP")
+			let selected int = environment("EV_TEST_DEADLINE_STEP", "AXIOM_TEST_DEADLINE_STEP")
 			if selected != native.Null() {
 				let millis int = vmNewText(0)
 				if parseInteger(textOf(selected), millis) { if vmGet(millis, 0) > 0 && vmGet(millis, 0) <= 1000 { step = vmGet(millis, 0) * 1000000}}
@@ -6889,7 +6917,7 @@ fn vmExecuteLoop(vm int) -> int {
 	let handlers int = vmAllocate(callCapacity * 32)
 	var handlerCount int = 0
 	var raised int = native.Null()
-	if sys.Getenv("AXIOM_VM_TRACE") != native.Null() { mode = 2}
+	if environment("EV_VM_TRACE", "AXIOM_VM_TRACE") != native.Null() { mode = 2}
 	for mode == 1 || vmTraced(mode, code, pc) {
 		let word int = vmWord(code, pc)
 		let op int = native.Field(word, 0)
@@ -7468,7 +7496,7 @@ fn vmRun(program int, start int, commandOnly bool) -> int {
 	vmSet(vm, 13, start)
 	vmSetPointer(vm, 17, program)
 	if vmGet(vm, 9) == vmDriverEntry() { return vmDriver(vm, commandOnly)}
-	let traceConfig int = sys.Getenv("AXIOM_SCOPE_TRACE_CONFIG")
+	let traceConfig int = environment("EV_SCOPE_TRACE_CONFIG", "AXIOM_SCOPE_TRACE_CONFIG")
 	if traceConfig != native.Null() { return runTraced(vm, program, traceConfig)}
 	let failed bool = vmExecute(vm) != 0
 	// Processes the program still owns end with it.
@@ -7503,10 +7531,11 @@ fn runArtifact(path int, start int, commandOnly bool) -> int {
 // recipe and tests, so trusting its manifest grants nothing new. Only
 // process.exec is honored, and only for this command.
 fn qualifyManifestCapabilities() {
-	if sys.Getenv("AXIOM_CAPABILITIES") == native.Null() {
+	if environment("EV_CAPABILITIES", "AXIOM_CAPABILITIES") == native.Null() {
 		var root int = textOf(".")
 		for index := 2; index + 1 < native.ArgCount(); index ++ { if sys.SameString(native.Arg(index), "--root") { root = textOf(native.Arg(index + 1))}}
-		let data int = readFile(pathWith(root, "axiom.json"), 1048576)
+		var data int = readFile(pathWith(root, "ev.json"), 1048576)
+		if data == native.Null() { data = readFile(pathWith(root, "axiom.json"), 1048576)}
 		if data != native.Null() {
 			let manifest int = bytesText(data)
 			let granted int = jsonMember(jsonMember(manifest, textOf("qualify")), textOf("capabilities"))

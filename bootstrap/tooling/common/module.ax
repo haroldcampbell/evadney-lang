@@ -94,18 +94,18 @@ fn sourceTree(root text, folder text, test text, build text, files mut []text, d
 		let full text = raw.PathJoin(directory, name)
 		let kind text = raw.PathKind(full)
 		if kind == "symlink" {
-			if text.HasSuffix(name, ".ax") || raw.IsDir(full) && ! excludedFolder(relative, test) && ! excludedFolder(relative, build) {
+			if IsSource(name) || raw.IsDir(full) && ! excludedFolder(relative, test) && ! excludedFolder(relative, build) {
 				return result, "symlink rejected in package source: " + relative
 			}
 			continue
 		}
 		if kind == "directory" {
 			if excludedFolder(relative, test) || excludedFolder(relative, build) { continue}
-			if raw.IsRegular(raw.PathJoin(full, "axiom.json")) { continue}
+			if HasManifest(full) { continue}
 			var problem text = ""
 			result, problem = sourceTree(root, relative, test, build, mut result, depth + 1)
 			if problem != "" { return result, problem}
-		} else if kind == "file" && text.HasSuffix(name, ".ax") {
+		} else if kind == "file" && IsSource(name) {
 			result = append(result, relative)
 		}
 	}
@@ -185,3 +185,55 @@ fn PackageProblem(value text) -> text {
 	if hyphen { return "invalid package identity " + value + HyphenProblem() + publisher + "/" + Underscored(name)}
 	return ""
 }
+
+// M76 S01: a package's manifest is ev.json or axiom.json, and its lock file
+// ev.lock or axiom.lock. S02 keeps only the ev names.
+fn ManifestName(root text) -> text {
+	if raw.IsRegular(raw.PathJoin(root, "ev.json")) { return "ev.json"}
+	return "axiom.json"
+}
+
+fn ManifestPath(root text) -> text { return raw.PathJoin(root, ManifestName(root))}
+
+fn HasManifest(root text) -> bool {
+	return raw.IsRegular(raw.PathJoin(root, "ev.json")) || raw.IsRegular(raw.PathJoin(root, "axiom.json"))
+}
+
+// LockPath follows the manifest: a package with ev.json locks in ev.lock.
+fn LockPath(root text) -> text {
+	if raw.IsRegular(raw.PathJoin(root, "ev.lock")) || ManifestName(root) == "ev.json" { return raw.PathJoin(root, "ev.lock")}
+	return raw.PathJoin(root, "axiom.lock")
+}
+
+// M76 S01: sources are .ev or .ax files and artifacts .evb or .axb files
+// while the tree is renamed. S02 keeps only the ev names.
+fn IsSource(name text) -> bool { return text.HasSuffix(name, ".ev") || text.HasSuffix(name, ".ax")}
+
+fn IsTestSource(name text) -> bool { return text.HasSuffix(name, "_test.ev") || text.HasSuffix(name, "_test.ax")}
+
+fn IsArtifact(name text) -> bool { return text.HasSuffix(name, ".evb") || text.HasSuffix(name, ".axb")}
+
+// SourceStem removes a source file's extension.
+fn SourceStem(name text) -> text {
+	if IsSource(name) { return name[: len(name) - 3]}
+	return name
+}
+
+fn SourceFiles(directory text, suffix text) -> [] text {
+	var files[] text = raw.ListFiles(directory, suffix + ".ev")
+	let older[] text = raw.ListFiles(directory, suffix + ".ax") // m76:old
+	for index := 0; index < len(older); index ++ { files = append(files, older[index])} // m76:old
+	return raw.SortText(files)
+}
+
+// SourceFile names base.ev when it exists and base.ax otherwise.
+fn SourceFile(base text) -> text {
+	if raw.IsRegular(base + ".ev") { return base + ".ev"}
+	return base + ".ax"
+}
+
+// TwinManifest reports a folder that holds both ev.json and axiom.json. // m76:old
+fn TwinManifest(root text) -> text { // m76:old
+	if ! raw.IsRegular(raw.PathJoin(root, "ev.json")) || ! raw.IsRegular(raw.PathJoin(root, "axiom.json")) { return ""} // m76:old
+	return raw.PathJoin(root, "ev.json") + " and " + raw.PathJoin(root, "axiom.json") + " both exist; keep one" // m76:old
+} // m76:old

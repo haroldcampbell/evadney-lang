@@ -4,6 +4,25 @@ This history records changes between qualified releases. Run `axiom --version`
 to identify the installed release ID, target, and build fingerprint.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M76 S01 · Evadney names accepted
+
+Axiom is becoming Evadney. This release reads the new names beside the old
+ones so the next release can rename the tree; that release removes the old
+names.
+
+- Sources can be `.ev` files and directory modules `module.ev`; tests can
+  be `*_test.ev`. A folder holding both `name.ax` and `name.ev` is an error
+  naming both.
+- `inspect`, `run` and package builds accept `.evb` artifacts. The format is
+  unchanged: both names hold generation 6.
+- A package can use `ev.json` and `ev.lock`. A folder holding both
+  `ev.json` and `axiom.json` is an error naming both.
+- Every `AXIOM_NAME` variable can also be set as `EV_NAME`; when both are
+  set, `EV_NAME` wins.
+- Release qualification reads the seed's runner, sidecars and entry sources
+  from the seed's own `toolchain/active-sources.txt`, so a seed with older
+  file names still checks itself.
+
 ## M70 · Records are values
 
 - **Breaking change: rebuild everything.** Assignment, returns, captures

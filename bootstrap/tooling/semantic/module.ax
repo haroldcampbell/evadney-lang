@@ -1250,14 +1250,14 @@ fn snapshotInput(root text) -> (SnapshotInput, bool, text) {
 	let files[] text = data.Files
 	var sources[] text = [] text {}
 	for index := 0; index < len(files); index ++ {
-		if text.HasSuffix(files[index], ".ax") { sources = append(sources, files[index])}
+		if common.IsSource(files[index]) { sources = append(sources, files[index])}
 	}
 	sources = raw.SortText(sources)
-	let entry text = raw.PathJoin(sourceRoot, "main.ax")
+	let entry text = common.SourceFile(raw.PathJoin(sourceRoot, "main"))
 	if ! raw.IsRegular(entry) { return SnapshotInput{}, false, "expected src/main.ax"}
 	var pairs[] text = [] text {}
 	var bytes[] byte = [] byte {}
-	bytes, ok = raw.ReadBytes(raw.PathJoin(clean, "axiom.json"), 1048576)
+	bytes, ok = raw.ReadBytes(common.ManifestPath(clean), 1048576)
 	if ! ok { return SnapshotInput{}, false, "axiom.json: unavailable"}
 	pairs = append(pairs, "[\"axiom.json\"," + json.Quote(raw.Hex(raw.SHA256(bytes))) + "]")
 	for index := 0; index < len(sources); index ++ {
@@ -1275,7 +1275,7 @@ fn snapshotInput(root text) -> (SnapshotInput, bool, text) {
 
 fn emitSnapshot(input SnapshotInput, options InspectionOptions) -> int {
 	let selection text = options.Selection
-	let entry text = raw.PathJoin(raw.PathClean(raw.PathJoin(input.Root, input.Data.Manifest.Source)), "main.ax")
+	let entry text = common.SourceFile(raw.PathJoin(raw.PathClean(raw.PathJoin(input.Root, input.Data.Manifest.Source)), "main"))
 	var source text = ""
 	var ok bool = false
 	source, ok = raw.ReadText(entry, 1048576)

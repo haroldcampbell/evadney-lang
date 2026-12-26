@@ -28,11 +28,15 @@ fn Standard(name text) -> (text, text, bool) {
 	if hasPrefix(module, "std.") { module = module[4:]}
 	let configured text = raw.Getenv("AXIOM_STDLIB")
 	if configured != "" {
-		let configuredPath text = raw.PathJoin(raw.PathJoin(configured, module), "module.ax")
-		var configuredSource text = ""
-		var configuredOK bool = false
-		configuredSource, configuredOK = raw.ReadText(configuredPath, 1048576)
-		if configuredOK { return configuredPath, configuredSource, true}
+		// M76 S01: module.ev before module.ax.
+		let names[] text = [] text { "module.ev", "module.ax"}
+		for index := 0; index < len(names); index ++ {
+			let configuredPath text = raw.PathJoin(raw.PathJoin(configured, module), names[index])
+			var configuredSource text = ""
+			var configuredOK bool = false
+			configuredSource, configuredOK = raw.ReadText(configuredPath, 1048576)
+			if configuredOK { return configuredPath, configuredSource, true}
+		}
 	}
 	var source text = ""
 	var ok bool = false

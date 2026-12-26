@@ -83,7 +83,7 @@ fn visit(walk mut Walk, directory text) {
 		let name text = names[index]
 		if name == "" || name[0] == '.' || name == "build" || name == "node_modules" { continue}
 		let path text = raw.PathJoin(directory, name)
-		if name == "axiom.json" {
+		if name == "ev.json" || name == "axiom.json" {
 			if raw.PathKind(path) == "file" { walk.Roots = append(walk.Roots, directory)}
 			continue
 		}
@@ -92,7 +92,7 @@ fn visit(walk mut Walk, directory text) {
 }
 
 fn describe(from text, root text) -> (Match, bool) {
-	let source, read = raw.ReadText(raw.PathJoin(root, "axiom.json"), 1048576)
+	let source, read = raw.ReadText(common.ManifestPath(root), 1048576)
 	if ! read { return Match{}, false}
 	let fields, object = json.Object(source)
 	if ! object { return Match{}, false}
@@ -134,7 +134,7 @@ fn sourceModules(root text, identity text, fields[] text) -> [] text {
 	let seen map[text] bool = make(map[text] bool)
 	for index := 0; listed && index < len(files); index ++ {
 		let relative text = files[index]
-		if ! text.HasSuffix(relative, ".ax") { continue}
+		if ! common.IsSource(relative) { continue}
 		var module, valid = common.ModuleForFile(relative)
 		if valid && module == "main" {
 			// A file in the source root can hold the package's root module.

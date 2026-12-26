@@ -1,0 +1,100 @@
+module m76Rename
+use std.fs
+use std.test
+use fixture_support
+
+// M76 S01: the toolchain reads Evadney names (.ev, .evb, ev.json, ev.lock,
+// EV_*) beside the Axiom names while the tree is renamed.
+
+fn folder(path text) {
+	fixture_support.Require(fs.MakeDirectories(path) == fs.Status.Ok, "could not create " + path)
+}
+
+// program writes a two-module program with a directory module, named with
+// extension suffix.
+fn program(root text, suffix text) {
+	folder(root + "/greet")
+	fixture_support.WriteText(root + "/main" + suffix, "module main\nuse greet\n\nfn main() -> i32 { return greet.Answer()}\n")
+	fixture_support.WriteText(root + "/greet/module" + suffix, "module greet\n\nfn Answer() -> i32 { return 42}\n")
+}
+
+fn answers(artifact text) {
+	let result test.CommandResult = fixture_support.Run([] text { "run", artifact}, 0)
+	fixture_support.Require(result.Stdout == "42\n", artifact + " returned " + result.Stdout)
+}
+
+fn TestM76Case7601SourceSuffix() {
+	program("evadney", ".ev")
+	program("axiom", ".ax")
+	fixture_support.Run([] text { "build", "-o", "evadney.axb", "evadney/main.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "axiom.axb", "axiom/main.ax"}, 0)
+	answers("evadney.axb")
+	answers("axiom.axb")
+}
+
+fn TestM76Case7602ToolsAcceptEv() {
+	program("evadney", ".ev")
+	fixture_support.Run([] text { "fmt", "--check", "evadney/main.ev"}, 0)
+	fixture_support.Run([] text { "check", "evadney/main.ev"}, 0)
+	folder("suite")
+	fixture_support.WriteText("suite/answer_test.ev", "module answer\nuse std.test\n\nfn TestAnswer() { test.Assert(6 * 7 == 42)}\n")
+	let result test.CommandResult = fixture_support.Run([] text { "test", "suite"}, 0)
+	fixture_support.RequireText(result.Stdout, "1 tests, 0 failures")
+}
+
+fn TestM76Case7603OneSpellingPerPlace() {
+	program("files", ".ev")
+	fixture_support.WriteText("files/main.ax", "module main\n\nfn main() -> i32 { return 1}\n")
+	let file test.CommandResult = fixture_support.Run([] text { "check", "files/main.ev"}, 1)
+	fixture_support.RequireText(file.Stderr, "both files/main.ev and files/main.ax exist; keep one")
+	program("modules", ".ev")
+	fixture_support.WriteText("modules/greet/module.ax", "module greet\n\nfn Answer() -> i32 { return 1}\n")
+	let module test.CommandResult = fixture_support.Run([] text { "check", "modules/main.ev"}, 1)
+	fixture_support.RequireText(module.Stderr, "modules/greet/module.ev and modules/greet/module.ax exist; keep one")
+}
+
+fn TestM76Case7604EvbArtifacts() {
+	program("evadney", ".ev")
+	fixture_support.Run([] text { "build", "-o", "answer.evb", "evadney/main.ev"}, 0)
+	answers("answer.evb")
+	let listing test.CommandResult = fixture_support.Run([] text { "inspect", "answer.evb"}, 0)
+	fixture_support.Require(listing.Stdout != "", "inspect printed nothing")
+}
+
+fn manifest(root text) -> text {
+	return "{\n    \"schema\": 1,\n    \"package\": \"example.com/" + root + "\",\n    \"release\": \"1.0.0\",\n    \"source\": \"src\",\n    \"dependencies\": {},\n    \"apiViews\": {}\n}\n"
+}
+
+fn TestM76Case7605Manifest() {
+	folder("answer/src")
+	fixture_support.WriteText("answer/ev.json", manifest("answer"))
+	fixture_support.WriteText("answer/src/main.ev", "module main\n\nfn main() -> i32 { return 42}\n")
+	fixture_support.Run([] text { "pkg", "resolve", "answer"}, 0)
+	fixture_support.Require(raw.IsRegular("answer/ev.lock"), "pkg resolve did not write ev.lock")
+	fixture_support.Require(!raw.Exists("answer/axiom.lock"), "pkg resolve wrote axiom.lock beside ev.json")
+	fixture_support.Run([] text { "build", "-o", "answer.axb", "answer"}, 0)
+	answers("answer.axb")
+	fixture_support.WriteText("answer/axiom.json", manifest("answer"))
+	let both test.CommandResult = fixture_support.Run([] text { "build", "-o", "both.axb", "answer"}, 1)
+	fixture_support.RequireText(both.Stderr, "/answer/ev.json and ")
+	fixture_support.RequireText(both.Stderr, "/answer/axiom.json both exist; keep one")
+}
+
+fn granted(environment[] text) -> text {
+	let result test.CommandResult = test.RunAxiomWith(test.Command{ Args: [] text { "run", "guard.axb"}, Environment: environment[:]})
+	fixture_support.Require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 0,
+	"run failed\nstdout: " + result.Stdout + "\nstderr: " + result.Stderr)
+	return result.Stdout
+}
+
+fn TestM76Case7606Environment() {
+	fixture_support.WriteText("guard.ev", "module main\nuse std.authority\n\ntype Reports enum<authority.Scope> {\n\tRead: \"reports.read\"\n}\n\n" +
+	"fn main() -> i32 {\n\tlet grant, ok = authority.Request(Reports.Read)\n\tif ! ok { return 1}\n\treturn 42\n}\n")
+	fixture_support.Run([] text { "build", "-o", "guard.axb", "guard.ev"}, 0)
+	fixture_support.Require(granted([] text { "EV_CAPABILITIES=reports.read"}) == "42\n", "EV_CAPABILITIES is not read")
+	fixture_support.Require(granted([] text { "AXIOM_CAPABILITIES=reports.read"}) == "42\n", "AXIOM_CAPABILITIES is not read")
+	fixture_support.Require(granted([] text { "EV_CAPABILITIES=reports.read", "AXIOM_CAPABILITIES=reports.write"}) == "42\n",
+	"EV_CAPABILITIES must win")
+	fixture_support.Require(granted([] text { "EV_CAPABILITIES=reports.write", "AXIOM_CAPABILITIES=reports.read"}) == "1\n",
+	"EV_CAPABILITIES must win over AXIOM_CAPABILITIES")
+}

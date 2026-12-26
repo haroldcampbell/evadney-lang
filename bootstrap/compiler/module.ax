@@ -67,10 +67,19 @@ fn bootstrapPolicies(path text) -> [] frontend.PackagePolicy{
 	var target text = ""
 	let relative, related = raw.PathRelative(project, input)
 	if ! related { return[] frontend.PackagePolicy{}}
-	if relative == "bootstrap/compiler.ax" { target = "compiler.axb"
-	} else if relative == "bootstrap/toolchain.ax" { target = "toolchain.axb"
-	} else if relative == "bootstrap/native.backend.ax" { target = "native-backend"
-	} else if relative == "bootstrap/native.runner.ax" { target = "native-runner"
+	// M76 S01: a renamed tree names its entries .ev and its sidecars .evb.
+	var stem text = relative
+	var artifact text = ".axb"
+	if len(relative) > 3 && relative[len(relative) - 3:] == ".ev" {
+		stem = relative[: len(relative) - 3]
+		artifact = ".evb"
+	} else if len(relative) > 3 && relative[len(relative) - 3:] == ".ax" {
+		stem = relative[: len(relative) - 3]
+	}
+	if stem == "bootstrap/compiler" { target = "compiler" + artifact
+	} else if stem == "bootstrap/toolchain" { target = "toolchain" + artifact
+	} else if stem == "bootstrap/native.backend" { target = "native-backend"
+	} else if stem == "bootstrap/native.runner" { target = "native-runner"
 	} else { return[] frontend.PackagePolicy{}}
 	return manifestPolicies(project, root, target, "")
 }
@@ -88,7 +97,9 @@ fn checkPolicies(path text) -> [] frontend.PackagePolicy{
 		let relative, related = raw.PathRelative(project, input)
 		if related && len(relative) > 10 && relative[: 10] == "bootstrap/" &&
 		raw.IsRegular(raw.PathJoin(project, "toolchain/active-sources.txt")) {
-			return manifestPolicies(project, raw.PathJoin(project, "bootstrap"), "toolchain.axb", relative)
+			let older[] frontend.PackagePolicy = manifestPolicies(project, raw.PathJoin(project, "bootstrap"), "toolchain.axb", relative)
+			if len(older) > 0 { return older}
+			return manifestPolicies(project, raw.PathJoin(project, "bootstrap"), "toolchain.evb", relative)
 		}
 		let parent text = raw.PathDir(project)
 		if parent == project { break}
@@ -127,7 +138,7 @@ fn manifestPolicies(project text, root text, target text, required text) -> [] f
 	if len(files) == 0 || ! listed { return[] frontend.PackagePolicy{}}
 	return[] frontend.PackagePolicy{ frontend.PackagePolicy{ SourceRoot: root,
 			Package: "axiom/bootstrap-" + target, Release: "current", Files: files,
-			Exports: [] text {}, Edges: [] frontend.PackageEdge{}, LocalStandard: target == "toolchain.axb"}}
+			Exports: [] text {}, Edges: [] frontend.PackageEdge{}, LocalStandard: target == "toolchain.axb" || target == "toolchain.evb"}}
 }
 
 fn hasOwner(owners text, target text) -> bool {
@@ -243,7 +254,7 @@ fn inspect(path text) -> int {
 		return 0
 	}
 	let input text = raw.PathClean(path)
-	if len(input) > 4 && input[len(input) - 4:] == ".axb" { return inspectArtifact(input)}
+	if len(input) > 4 && (input[len(input) - 4:] == ".axb" || input[len(input) - 4:] == ".evb") { return inspectArtifact(input)}
 	var source text = ""
 	var ok bool = false
 	source, ok = driver.Read(input)
@@ -405,7 +416,7 @@ fn readScopePolicy(path text) -> ([] text, bool, text) {
 fn emit(program mut frontend.FrontProgram, testing bool) -> (text, int) {
 	let root frontend.UnitInfo = program.Units[0]
 	var entry text = "main"
-	if raw.TextContains(root.Source, "// axiom:driver") { entry = ""}
+	if raw.TextContains(root.Source, "// ev:driver") || raw.TextContains(root.Source, "// axiom:driver") { entry = ""}
 	if testing { entry = bytecode.TestEntries()}
 	let payload, emitted, message = bytecode.Emit(mut program, root.Module, entry)
 	if ! emitted {

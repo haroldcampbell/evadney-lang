@@ -1,0 +1,36 @@
+module main
+// ev:driver
+use compiler
+
+fn build(path text, output text) -> int {
+	return compiler.Build(path, output)
+}
+
+fn bootstrapPair(args[] text) -> int {
+	return compiler.BootstrapPair(args)
+}
+
+fn check(path text) -> int {
+	return compiler.CheckHinted(path, true)
+}
+
+// The installed runner sends extended file checks to the driver fallback.
+fn command(args[] text) -> int {
+	if len(args) == 3 && args[0] == "check" && args[1] == "--records-audit" && len(args[2]) > 0 && args[2][0] != '-' {
+		return compiler.CheckRecords(args[2])
+	}
+	raw.CLIErr("usage: ev check --records-audit FILE\n")
+	return 2
+}
+
+fn checkWithScopePolicy(path text, policyPath text) -> int {
+	return compiler.CheckWithScopePolicy(path, policyPath)
+}
+
+fn checkScopeReport(args[] text) -> int {
+	return compiler.CheckScopeReport(args)
+}
+
+fn inspect(path text) -> int {
+	return compiler.Inspect(path)
+}

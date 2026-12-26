@@ -1,0 +1,324 @@
+module native.macho
+
+type LayoutInfo struct {
+	PageSize int
+	CodeOffset int
+	TextSize int
+	DataOffset int
+	DataPrefix int
+	GlobalOffset int
+	LinkeditOffset int
+	ImageBase int
+}
+
+fn Layout() -> LayoutInfo{
+	return LayoutInfo{
+		PageSize: 4096, CodeOffset: 4096, TextSize: 1048576, DataOffset: 1048576,
+		DataPrefix: 544, GlobalOffset: 32, LinkeditOffset: 2097152, ImageBase: 4294967296,
+	}
+}
+
+fn appendU16(output mut []byte, value int) -> [] byte {
+	return append(output, byte(value & 255), byte((value >> 8) & 255))
+}
+
+fn appendU32(output mut []byte, value int) -> [] byte {
+	return append(output,
+	byte(value & 255), byte((value >> 8) & 255), byte((value >> 16) & 255), byte((value >> 24) & 255))
+}
+
+fn appendU64(output mut []byte, value int) -> [] byte {
+	var result[] byte = output
+	for shift := 0; shift < 64; shift += 8 {
+		result = append(result, byte((value >> shift) & 255))
+	}
+	return result
+}
+
+fn appendBE32(output mut []byte, value int) -> [] byte {
+	return append(output,
+	byte((value >> 24) & 255), byte((value >> 16) & 255), byte((value >> 8) & 255), byte(value & 255))
+}
+
+fn appendName(output mut []byte, value text) -> [] byte {
+	var result[] byte = output
+	let encoded[] byte = [] byte(value)
+	for index := 0; index < 16; index ++ {
+		if index < len(encoded) { result = append(result, encoded[index])} else { result = append(result, 0)}
+	}
+	return result
+}
+
+fn padTo(output mut []byte, size int) -> [] byte {
+	if len(output) >= size { return output}
+	var result[] byte = make([] byte, size)
+	copy(result, output)
+	return result
+}
+
+// Evadney text holds byte sequences. Concatenation copies whole segments in the
+// runner without decoding an arbitrary Mach-O segment as UTF-8.
+fn appendSegment(output[] byte, segment[] byte) -> [] byte {
+	return[] byte(text(output) + text(segment))
+}
+
+fn segment(output mut []byte, name text, address int, size int, fileOffset int, fileSize int, maximum int, initial int, sections int) -> [] byte {
+	let segment64Command int = 25 // LC_SEGMENT_64
+	var result[] byte = appendU32(mut output, segment64Command)
+	result = appendU32(mut result, 72 + sections * 80)
+	result = appendName(mut result, name)
+	result = appendU64(mut result, address)
+	result = appendU64(mut result, size)
+	result = appendU64(mut result, fileOffset)
+	result = appendU64(mut result, fileSize)
+	result = appendU32(mut result, maximum)
+	result = appendU32(mut result, initial)
+	result = appendU32(mut result, sections)
+	return appendU32(mut result, 0)
+}
+
+fn section(output mut []byte, name text, segmentName text, address int, size int, offset int, flags int) -> [] byte {
+	var result[] byte = appendName(mut output, name)
+	result = appendName(mut result, segmentName)
+	result = appendU64(mut result, address)
+	result = appendU64(mut result, size)
+	result = appendU32(mut result, offset)
+	result = appendU32(mut result, 2)
+	result = appendU32(mut result, 0)
+	result = appendU32(mut result, 0)
+	result = appendU32(mut result, flags)
+	result = appendU32(mut result, 0)
+	result = appendU32(mut result, 0)
+	return appendU32(mut result, 0)
+}
+
+fn dylinker(output mut []byte) -> [] byte {
+	let target int = len(output) + 32
+	let loadDylinker int = 14 // LC_LOAD_DYLINKER
+	var result[] byte = appendU32(mut output, loadDylinker)
+	result = appendU32(mut result, 32)
+	result = appendU32(mut result, 12)
+	let path[] byte = [] byte("/usr/lib/dyld\x00")
+	for index := 0; index < len(path); index ++ { result = append(result, path[index])}
+	return padTo(mut result, target)
+}
+
+fn dylib(output mut []byte) -> [] byte {
+	let target int = len(output) + 56
+	let loadDylib int = 12 // LC_LOAD_DYLIB
+	var result[] byte = appendU32(mut output, loadDylib)
+	result = appendU32(mut result, 56)
+	result = appendU32(mut result, 24)
+	result = appendU32(mut result, 2)
+	result = appendU32(mut result, 87556096)
+	result = appendU32(mut result, 65536)
+	let path[] byte = [] byte("/usr/lib/libSystem.B.dylib\x00")
+	for index := 0; index < len(path); index ++ { result = append(result, path[index])}
+	return padTo(mut result, target)
+}
+
+fn dyldInfo(output mut []byte, bindOffset int, bindSize int) -> [] byte {
+	let dyldInfoOnly int = 2147483682 // LC_DYLD_INFO_ONLY
+	var result[] byte = appendU32(mut output, dyldInfoOnly)
+	result = appendU32(mut result, 48)
+	result = appendU32(mut result, 0)
+	result = appendU32(mut result, 0)
+	result = appendU32(mut result, bindOffset)
+	result = appendU32(mut result, bindSize)
+	result = appendU32(mut result, 0)
+	result = appendU32(mut result, 0)
+	result = appendU32(mut result, 0)
+	result = appendU32(mut result, 0)
+	result = appendU32(mut result, 0)
+	return appendU32(mut result, 0)
+}
+
+fn bindPointer(symbol text, segmentIndex int, segmentOffset int) -> [] byte {
+	var result[] byte = [] byte { 17, 64}
+	let name[] byte = [] byte(symbol)
+	for index := 0; index < len(name); index ++ { result = append(result, name[index])}
+	result = append(result, 0, 81, byte(112 | segmentIndex))
+	var remaining int = segmentOffset
+	for remaining >= 128 {
+		result = append(result, byte(remaining & 127) | 128)
+		remaining = remaining >> 7
+	}
+	return append(result, byte(remaining), 144, 0)
+}
+
+fn codeSignatureCommand(output mut []byte, offset int, size int) -> [] byte {
+	let signatureCommand int = 29 // LC_CODE_SIGNATURE
+	var result[] byte = appendU32(mut output, signatureCommand)
+	result = appendU32(mut result, 16)
+	result = appendU32(mut result, offset)
+	return appendU32(mut result, size)
+}
+
+fn symbolTableCommand(output mut []byte, symbolOffset int, symbols int, stringOffset int, stringSize int) -> [] byte {
+	let symtabCommand int = 2 // LC_SYMTAB
+	var result[] byte = appendU32(mut output, symtabCommand)
+	result = appendU32(mut result, 24)
+	result = appendU32(mut result, symbolOffset)
+	result = appendU32(mut result, symbols)
+	result = appendU32(mut result, stringOffset)
+	return appendU32(mut result, stringSize)
+}
+
+fn dynamicSymbolTableCommand(output mut []byte, symbols int) -> [] byte {
+	let dysymtabCommand int = 11 // LC_DYSYMTAB
+	var result[] byte = appendU32(mut output, dysymtabCommand)
+	result = appendU32(mut result, 80)
+	result = appendU32(mut result, 0)
+	result = appendU32(mut result, 0)
+	result = appendU32(mut result, 0)
+	result = appendU32(mut result, 0)
+	result = appendU32(mut result, 0)
+	result = appendU32(mut result, symbols)
+	for index := 0; index < 12; index ++ { result = appendU32(mut result, 0)}
+	return result
+}
+
+fn adHocSignature(unsigned[] byte, identifier text) -> [] byte {
+	let identifierBytes[] byte = [] byte(identifier)
+	let slots int = (len(unsigned) + 4095) / 4096
+	let directoryLength int = 52 + len(identifierBytes) + 1 + slots * 32
+	let signatureLength int = 20 + directoryLength
+	var directory[] byte = [] byte {}
+	directory = appendBE32(mut directory, 4208856066)
+	directory = appendBE32(mut directory, directoryLength)
+	directory = appendBE32(mut directory, 131584)
+	directory = appendBE32(mut directory, 2)
+	directory = appendBE32(mut directory, 52 + len(identifierBytes) + 1)
+	directory = appendBE32(mut directory, 52)
+	directory = appendBE32(mut directory, 0)
+	directory = appendBE32(mut directory, slots)
+	directory = appendBE32(mut directory, len(unsigned))
+	directory = append(directory, 32, 2, 0, 12)
+	directory = appendBE32(mut directory, 0)
+	directory = appendBE32(mut directory, 0)
+	directory = appendBE32(mut directory, 0)
+	for index := 0; index < len(identifierBytes); index ++ { directory = append(directory, identifierBytes[index])}
+	directory = append(directory, 0)
+	for slot := 0; slot < slots; slot ++ {
+		let start int = slot * 4096
+		var end int = start + 4096
+		if end > len(unsigned) { end = len(unsigned)}
+		let digest[] byte = raw.SHA256(unsigned[start: end])
+		for index := 0; index < len(digest); index ++ { directory = append(directory, digest[index])}
+	}
+	var result[] byte = [] byte {}
+	result = appendBE32(mut result, 4208856256)
+	result = appendBE32(mut result, signatureLength)
+	result = appendBE32(mut result, 1)
+	result = appendBE32(mut result, 0)
+	result = appendBE32(mut result, 20)
+	for index := 0; index < len(directory); index ++ { result = append(result, directory[index])}
+	return result
+}
+
+// Image layout for the runner's fixed imports and code signature.
+fn Build(layout LayoutInfo, code[] byte, data[] byte) -> [] byte {
+	let codeOffset int = layout.CodeOffset
+	let textSize int = layout.TextSize
+	let dataOffset int = layout.DataOffset
+	let linkeditOffset int = layout.LinkeditOffset
+	let imageBase int = layout.ImageBase
+	let symbolOffset int = linkeditOffset + 256
+	let stringOffset int = symbolOffset + 4 * 16
+	let signatureOffset int = stringOffset + 32
+	let identifier text = "org.evadney.native"
+	let signatureSlots int = (signatureOffset + 4095) / 4096
+	let signatureSize int = 20 + 52 + len(identifier) + 1 + signatureSlots * 32
+	var binding[] byte = bindPointer("_write", 2, 0)
+	binding = binding[: len(binding) - 1]
+	let strcmpBinding[] byte = bindPointer("_strcmp", 2, 8)
+	for index := 0; index + 1 < len(strcmpBinding); index ++ { binding = append(binding, strcmpBinding[index])}
+	let dlopenBinding[] byte = bindPointer("_dlopen", 2, 16)
+	for index := 0; index + 1 < len(dlopenBinding); index ++ { binding = append(binding, dlopenBinding[index])}
+	let dlsymBinding[] byte = bindPointer("_dlsym", 2, 24)
+	for index := 0; index < len(dlsymBinding); index ++ { binding = append(binding, dlsymBinding[index])}
+	let machMagic64 int = 4277009103
+	let cpuTypeArm64 int = 16777228
+	let machExecutable int = 2
+	let loadCommandCount int = 12
+	let loadCommandBytes int = 752
+	let machFlags int = 2097285 // MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE
+	var output[] byte = [] byte {}
+	output = appendU32(mut output, machMagic64)
+	output = appendU32(mut output, cpuTypeArm64)
+	output = appendU32(mut output, 0)
+	output = appendU32(mut output, machExecutable)
+	output = appendU32(mut output, loadCommandCount)
+	output = appendU32(mut output, loadCommandBytes)
+	output = appendU32(mut output, machFlags)
+	output = appendU32(mut output, 0)
+
+	let vmRead int = 1
+	let vmWrite int = 2
+	let vmExecute int = 4
+	let instructions int = 2147484672 // S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS
+	let dataSize int = linkeditOffset - dataOffset
+	output = segment(mut output, "__PAGEZERO", 0, imageBase, 0, 0, 0, 0, 0)
+	output = segment(mut output, "__TEXT", imageBase, textSize, 0, textSize, vmRead | vmExecute, vmRead | vmExecute, 1)
+	output = section(mut output, "__text", "__TEXT", imageBase + codeOffset, len(code), codeOffset, instructions)
+	output = segment(mut output, "__DATA", imageBase + dataOffset, dataSize, dataOffset, dataSize, vmRead | vmWrite, vmRead | vmWrite, 1)
+	output = section(mut output, "__data", "__DATA", imageBase + dataOffset, layout.DataPrefix + len(data), dataOffset, 0)
+	output = segment(mut output, "__LINKEDIT", imageBase + linkeditOffset, 65536, linkeditOffset, signatureOffset - linkeditOffset + signatureSize, vmRead, vmRead, 0)
+	output = dyldInfo(mut output, linkeditOffset, len(binding))
+	output = dylinker(mut output)
+
+	let buildVersionCommand int = 50 // LC_BUILD_VERSION
+	output = appendU32(mut output, buildVersionCommand)
+	output = appendU32(mut output, 24)
+	output = appendU32(mut output, 1)
+	output = appendU32(mut output, 851968)
+	output = appendU32(mut output, 0)
+	output = appendU32(mut output, 0)
+
+	let mainCommand int = 2147483688 // LC_MAIN
+	output = appendU32(mut output, mainCommand)
+	output = appendU32(mut output, 24)
+	output = appendU64(mut output, codeOffset)
+	// A 256 MB main-thread stack (0 would mean the 8 MB default): host
+	// callbacks nest on it, up to 256 deep. It is reserved, not committed.
+	output = appendU64(mut output, 268435456)
+	output = dylib(mut output)
+	output = symbolTableCommand(mut output, symbolOffset, 4, stringOffset, 32)
+	output = dynamicSymbolTableCommand(mut output, 4)
+	output = codeSignatureCommand(mut output, signatureOffset, signatureSize)
+
+	output = padTo(mut output, codeOffset)
+	output = appendSegment(output, code)
+	output = padTo(mut output, dataOffset)
+	output = appendU64(mut output, 0)
+	output = appendU64(mut output, 0)
+	output = appendU64(mut output, 0)
+	output = appendU64(mut output, 0)
+	for index := 0; index < 64; index ++ { output = appendU64(mut output, 0)}
+	output = appendSegment(output, data)
+	output = padTo(mut output, linkeditOffset)
+	for index := 0; index < len(binding); index ++ { output = append(output, binding[index])}
+	output = padTo(mut output, symbolOffset)
+	output = appendU32(mut output, 1)
+	output = append(output, 1, 0)
+	output = appendU16(mut output, 256)
+	output = appendU64(mut output, 0)
+	output = appendU32(mut output, 8)
+	output = append(output, 1, 0)
+	output = appendU16(mut output, 256)
+	output = appendU64(mut output, 0)
+	output = appendU32(mut output, 16)
+	output = append(output, 1, 0)
+	output = appendU16(mut output, 256)
+	output = appendU64(mut output, 0)
+	output = appendU32(mut output, 24)
+	output = append(output, 1, 0)
+	output = appendU16(mut output, 256)
+	output = appendU64(mut output, 0)
+	output = padTo(mut output, stringOffset)
+	let stringTable[] byte = [] byte { 0, '_', 'w', 'r', 'i', 't', 'e', 0, '_', 's', 't', 'r', 'c', 'm', 'p', 0, '_', 'd', 'l', 'o', 'p', 'e', 'n', 0, '_', 'd', 'l', 's', 'y', 'm', 0}
+	for index := 0; index < len(stringTable); index ++ { output = append(output, stringTable[index])}
+	output = padTo(mut output, signatureOffset)
+	let signature[] byte = adHocSignature(output, identifier)
+	return appendSegment(output, signature)
+}

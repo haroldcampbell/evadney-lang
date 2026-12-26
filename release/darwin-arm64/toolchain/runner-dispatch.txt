@@ -90,9 +90,9 @@ raw.TempFile
 raw.TestEqualFailure
 raw.TestFail
 raw.TestFixtureRoot
-raw.TestRunAxiom
-raw.TestRunAxiomPair
-raw.TestRunAxiomWith
+raw.TestRunEv
+raw.TestRunEvPair
+raw.TestRunEvWith
 raw.TestSetWorkspaceMode
 raw.TestStageFixture
 raw.TestWorkspaceExists

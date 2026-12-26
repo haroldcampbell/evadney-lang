@@ -1,0 +1,24 @@
+module m44Constraints
+use std.test
+use fixture_support
+
+fn TestM44NamedAndInlineConstraints() {
+	fixture_support.Stage("m44-constraints/accepted.ev", "accepted.ev")
+	fixture_support.Run([] text { "check", "accepted.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "accepted.evb", "accepted.ev"}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", "accepted.evb"}, 0)
+	fixture_support.Require(ran.Stdout == "42\n", "unexpected constraint result: " + ran.Stdout)
+}
+
+fn rejected(source text, expected text) {
+	fixture_support.Stage("m44-constraints/" + source, source)
+	let result test.CommandResult = fixture_support.Run([] text { "build", "-o", source + ".evb", source}, 1)
+	fixture_support.RequireText(result.Stderr, expected)
+	fixture_support.Require(!test.WorkspaceExists(source + ".evb"), "rejected constraint published an artifact")
+}
+
+fn TestM44ConstraintDiagnostics() {
+	rejected("outside.ev", "does not satisfy")
+	rejected("cycle.ev", "constraint cycle")
+	rejected("operator.ev", "operator type mismatch")
+}

@@ -8,14 +8,14 @@ async function main() {
   delete process.env.ELECTRON_RUN_AS_NODE;
   delete process.env.VSCODE_ESM_ENTRYPOINT;
   delete process.env.VSCODE_IPC_HOOK;
-  const workspace = process.env.AXIOM_ACCEPTANCE_WORKSPACE;
-  const installedExtension = process.env.AXIOM_INSTALLED_EXTENSION;
-  const executable = process.env.AXIOM_PINNED_EXECUTABLE;
+  const workspace = process.env.EV_ACCEPTANCE_WORKSPACE;
+  const installedExtension = process.env.EV_INSTALLED_EXTENSION;
+  const executable = process.env.EV_PINNED_EXECUTABLE;
   if (!workspace || !installedExtension || !executable) {
     throw new Error("acceptance workspace, installed extension, and pinned executable are required");
   }
   for (const restricted of [false, true]) {
-    const profile = fs.mkdtempSync("/tmp/axiom-b5-code-test.");
+    const profile = fs.mkdtempSync("/tmp/ev-b5-code-test.");
     try {
       const user = path.join(profile, "user");
       const extensions = path.join(profile, "extensions");
@@ -33,7 +33,7 @@ async function main() {
         "security.workspace.trust.banner": "never",
         "workbench.startupEditor": "none"
       }));
-      const probe = path.join(toolBin, "axiom");
+      const probe = path.join(toolBin, "ev");
       fs.copyFileSync(path.join(__dirname, "toolchain-probe.cjs"), probe);
       fs.chmodSync(probe, 0o700);
       const args = [workspaceFile, `--user-data-dir=${user}`, `--extensions-dir=${extensions}`,
@@ -44,10 +44,10 @@ async function main() {
       const env = {
         ...process.env,
         PATH: `${toolBin}${path.delimiter}${process.env.PATH}`,
-        AXIOM_PINNED_EXECUTABLE: executable,
-        AXIOM_TEST_PROBE: probe,
-        AXIOM_TEST_PROBE_DIR: profile,
-        AXIOM_TEST_RESTRICTED: restricted ? "1" : "0"
+        EV_PINNED_EXECUTABLE: executable,
+        EV_TEST_PROBE: probe,
+        EV_TEST_PROBE_DIR: profile,
+        EV_TEST_RESTRICTED: restricted ? "1" : "0"
       };
       await new Promise((resolve, reject) => {
         const child = spawn("/Applications/Visual Studio Code.app/Contents/MacOS/Code", args, { env, stdio: "inherit" });

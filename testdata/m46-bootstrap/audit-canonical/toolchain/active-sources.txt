@@ -1,3 +1,3 @@
-bootstrap/compiler.ax -> compiler.axb
-bootstrap/compiler/module.ax -> compiler.axb,toolchain.axb
-bootstrap/compiler/frontend/module.ax -> compiler.axb,toolchain.axb
+bootstrap/compiler.ev -> compiler.evb
+bootstrap/compiler/module.ev -> compiler.evb,toolchain.evb
+bootstrap/compiler/frontend/module.ev -> compiler.evb,toolchain.evb

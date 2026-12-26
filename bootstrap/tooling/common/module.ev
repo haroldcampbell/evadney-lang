@@ -1,0 +1,213 @@
+module tooling.common
+use compiler.frontend
+use tooling.json
+use stdlib.cli
+use stdlib.text
+
+fn EnumSignature(declared frontend.EnumInfo) -> text {
+	var head text = "{\"backing\":" + json.Quote(declared.Backing)
+	if frontend.UsesEnumText(declared) {
+		var parameter text = declared.Backing
+		if declared.BaseName != "" { parameter = declared.BaseName}
+		head += ",\"type\":" + json.Quote("enum<" + parameter + ">")
+	}
+	head += ",\"variants\":["
+	for index := 0; index < len(declared.Variants); index ++ {
+		let variant frontend.VariantInfo = declared.Variants[index]
+		if index > 0 { head += ","}
+		head += "{\"name\":" + json.Quote(variant.Name) + ",\"value\":" + json.Quote(variant.Value) + "}"
+	}
+	return head + "]}"
+}
+
+fn IsLetter(value byte) -> bool { return text.IsASCIILower(value) || text.IsASCIIUpper(value) || value == '_'}
+fn Operational(stage text, message text) -> int {
+	cli.Err(stage + ": " + message + "\n")
+	return 2
+}
+
+fn Join(values[] text, separator text) -> text {
+	var result text = ""
+	for index := 0; index < len(values); index ++ {
+		if index > 0 { result += separator}
+		result += values[index]
+	}
+	return result
+}
+
+fn Identifier(value text) -> bool {
+	if value == "" || ! IsLetter(value[0]) { return false}
+	for index := 1; index < len(value); index ++ {
+		if ! IsLetter(value[index]) && ! text.IsASCIIDigit(value[index]) { return false}
+	}
+	return true
+}
+
+fn DigestText(value text) -> text {
+	return raw.Hex(raw.SHA256([] byte(value)))
+}
+
+// PackageFiles lists a package's files, relative to its source root. With
+// source "src" they are every file under src/, as before M61. With source "."
+// they are the .ev files under the package root, except in folders whose names
+// start with ".", which are never modules, the test and build folders named in ev.json, and folders
+// that hold their own ev.json, which are other packages. A symlink is
+// rejected where a file would be included.
+fn PackageFiles(root text, source text, test text, build text) -> ([] text, bool, text) {
+	let sourceRoot text = raw.PathClean(raw.PathJoin(root, source))
+	if source != "." {
+		let files, listed = raw.ListTree(sourceRoot)
+		if ! listed { return[] text {}, false, "symlink or unreadable source rejected: " + sourceRoot}
+		var kept[] text = [] text {}
+		for index := 0; index < len(files); index ++ {
+			let relative text = source + "/" + files[index]
+			if excludedFolder(relative, test) || excludedFolder(relative, build) { continue}
+			kept = append(kept, files[index])
+		}
+		return kept, true, ""
+	}
+	var files[] text = [] text {}
+	var problem text = ""
+	files, problem = sourceTree(sourceRoot, "", test, build, mut files, 0)
+	if problem != "" { return[] text {}, false, problem}
+	return files, true, ""
+}
+
+fn excludedFolder(relative text, folder text) -> bool {
+	return folder != "" && (relative == folder || text.HasPrefix(relative, folder + "/"))
+}
+
+fn sourceTree(root text, folder text, test text, build text, files mut []text, depth int) -> ([] text, text) {
+	if depth > 64 { return files, "source folders are nested more than 64 deep at " + folder}
+	let directory text = raw.PathClean(raw.PathJoin(root, folder))
+	let names, listed = raw.ListDirectory(directory)
+	if ! listed { return files, "unreadable source folder: " + directory}
+	let sorted[] text = raw.SortText(names)
+	var result[] text = files
+	for index := 0; index < len(sorted); index ++ {
+		let name text = sorted[index]
+		// A name that starts with "." is never a module: skip editor copies,
+		// .git and .ev.
+		if name == "" || name[0] == '.' { continue}
+		var relative text = name
+		if folder != "" { relative = folder + "/" + name}
+		let full text = raw.PathJoin(directory, name)
+		let kind text = raw.PathKind(full)
+		if kind == "symlink" {
+			if IsSource(name) || raw.IsDir(full) && ! excludedFolder(relative, test) && ! excludedFolder(relative, build) {
+				return result, "symlink rejected in package source: " + relative
+			}
+			continue
+		}
+		if kind == "directory" {
+			if excludedFolder(relative, test) || excludedFolder(relative, build) { continue}
+			if HasManifest(full) { continue}
+			var problem text = ""
+			result, problem = sourceTree(root, relative, test, build, mut result, depth + 1)
+			if problem != "" { return result, problem}
+		} else if kind == "file" && IsSource(name) {
+			result = append(result, relative)
+		}
+	}
+	return result, ""
+}
+
+// SourcePath is a source file's path relative to the package root.
+fn SourcePath(source text, file text) -> text {
+	if source == "." { return file}
+	return source + "/" + file
+}
+
+// ModuleForFile names the module that owns a source file, given relative to
+// the source root. A hyphen in a folder name is an underscore in the module.
+fn ModuleForFile(file text) -> (text, bool) {
+	let slash int = text.LastIndexByte(file, '/')
+	if slash < 0 { return "main", true}
+	let directory text = file[: slash]
+	var module text = ""
+	var start int = 0
+	for index := 0; index <= len(directory); index ++ {
+		if index == len(directory) || directory[index] == '/' {
+			let segment text = Underscored(directory[start: index])
+			if ! Identifier(segment) { return "", false}
+			if module != "" { module += "."}
+			module += segment
+			start = index + 1
+		}
+	}
+	return module, true
+}
+
+fn Underscored(value text) -> text {
+	var result text = ""
+	for index := 0; index < len(value); index ++ {
+		if value[index] == '-' { result += "_"} else { result += value[index: index + 1]}
+	}
+	return result
+}
+
+// HyphenProblem marks the one identity error that ev pkg fix repairs.
+fn HyphenProblem() -> text { return "; write "}
+
+// CorrectedPackage is the identity with _ for each - in its name, or "" when
+// that is not what is wrong with it.
+fn CorrectedPackage(value text) -> text {
+	let slash int = text.LastIndexByte(value, '/')
+	let corrected text = value[: slash + 1] + Underscored(value[slash + 1:])
+	if corrected == value || PackageProblem(corrected) != "" { return ""}
+	return corrected
+}
+
+// PackageProblem explains why a package identity is not valid, or returns "".
+// The publisher follows DNS rules. The name follows module naming.
+fn PackageProblem(value text) -> text {
+	let slash int = text.LastIndexByte(value, '/')
+	if slash <= 0 || slash + 1 == len(value) { return "invalid package identity " + value + "; expected publisher/name"}
+	let publisher text = value[: slash]
+	let name text = value[slash + 1:]
+	var separated bool = true
+	for index := 0; index < len(publisher); index ++ {
+		let current byte = publisher[index]
+		let separator bool = current == '.' || current == '-' || current == '/'
+		if separator && separated || ! separator && ! text.IsASCIILower(current) && ! text.IsASCIIDigit(current) {
+			return "invalid package identity " + value + "; the publisher uses lowercase letters, digits, dots and hyphens"
+		}
+		separated = separator
+	}
+	if separated { return "invalid package identity " + value + "; the publisher uses lowercase letters, digits, dots and hyphens"}
+	var valid bool = text.IsASCIILower(name[0])
+	var hyphen bool = false
+	for index := 0; index < len(name); index ++ {
+		if name[index] == '-' { hyphen = true
+		} else if ! text.IsASCIILower(name[index]) && ! text.IsASCIIDigit(name[index]) && name[index] != '_' { valid = false}
+	}
+	if ! valid { return "invalid package identity " + value + "; the name starts with a lowercase letter and uses lowercase letters, digits and _"}
+	if hyphen { return "invalid package identity " + value + HyphenProblem() + publisher + "/" + Underscored(name)}
+	return ""
+}
+
+// A package's manifest is ev.json and its lock file ev.lock.
+fn ManifestName(root text) -> text { return "ev.json"}
+
+fn ManifestPath(root text) -> text { return raw.PathJoin(root, "ev.json")}
+
+fn HasManifest(root text) -> bool { return raw.IsRegular(raw.PathJoin(root, "ev.json"))}
+
+fn LockPath(root text) -> text { return raw.PathJoin(root, "ev.lock")}
+
+// Sources are .ev files and artifacts .evb files.
+fn IsSource(name text) -> bool { return text.HasSuffix(name, ".ev")}
+
+fn IsTestSource(name text) -> bool { return text.HasSuffix(name, "_test.ev")}
+
+fn IsArtifact(name text) -> bool { return text.HasSuffix(name, ".evb")}
+
+// SourceStem removes a source file's extension.
+fn SourceStem(name text) -> text {
+	if IsSource(name) { return name[: len(name) - 3]}
+	return name
+}
+
+fn SourceFiles(directory text, suffix text) -> [] text { return raw.SortText(raw.ListFiles(directory, suffix + ".ev"))}
+
+fn SourceFile(base text) -> text { return base + ".ev"}

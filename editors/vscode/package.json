@@ -1,9 +1,9 @@
 {
-  "name": "axiom-language",
-  "displayName": "Axiom Language",
-  "description": "Syntax highlighting, formatting, diagnostics, and standard-library suggestions for Axiom.",
-  "version": "0.8.0",
-  "publisher": "axiom-language",
+  "name": "evadney-language",
+  "displayName": "Evadney Language",
+  "description": "Syntax highlighting, formatting, diagnostics, and standard-library suggestions for Evadney.",
+  "version": "0.9.0",
+  "publisher": "evadney-language",
   "license": "MIT",
   "engines": {
     "vscode": "^1.85.0"
@@ -14,16 +14,16 @@
   ],
   "main": "./src/extension.js",
   "activationEvents": [
-    "onLanguage:axiom",
-    "onCommand:axiom.checkSource"
+    "onLanguage:ev",
+    "onCommand:ev.checkSource"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
       "description": "Syntax highlighting remains available in Restricted Mode. Toolchain commands and standard-library editor help require workspace trust.",
       "restrictedConfigurations": [
-        "axiom.executable",
-        "axiom.checkOnSave"
+        "ev.executable",
+        "ev.checkOnSave"
       ]
     }
   },
@@ -33,44 +33,44 @@
   "contributes": {
     "languages": [
       {
-        "id": "axiom",
+        "id": "evadney",
         "aliases": [
-          "Axiom",
-          "axiom"
+          "Evadney",
+          "evadney"
         ],
         "extensions": [
-          ".ax"
+          ".ev"
         ],
         "configuration": "./language-configuration.json"
       }
     ],
     "grammars": [
       {
-        "language": "axiom",
-        "scopeName": "source.axiom",
-        "path": "./syntaxes/axiom.tmLanguage.json"
+        "language": "evadney",
+        "scopeName": "source.evadney",
+        "path": "./syntaxes/evadney.tmLanguage.json"
       }
     ],
     "commands": [
       {
-        "command": "axiom.checkSource",
-        "title": "Axiom: Check Saved Source"
+        "command": "ev.checkSource",
+        "title": "Evadney: Check Saved Source"
       }
     ],
     "configuration": {
-      "title": "Axiom",
+      "title": "Evadney",
       "properties": {
-        "axiom.executable": {
+        "ev.executable": {
           "type": "string",
-          "default": "axiom",
+          "default": "ev",
           "scope": "resource",
-          "description": "Trusted absolute path or command name for the installed Axiom executable."
+          "description": "Trusted absolute path or command name for the installed Evadney executable."
         },
-        "axiom.checkOnSave": {
+        "ev.checkOnSave": {
           "type": "boolean",
           "default": true,
           "scope": "resource",
-          "description": "Check saved Axiom source after each save in a trusted workspace."
+          "description": "Check saved Evadney source after each save in a trusted workspace."
         }
       }
     }

@@ -1,0 +1,11 @@
+module m45Codecs
+use std.test
+use fixture_support
+
+fn TestM45BoundedYamlAndCsv() {
+	fixture_support.Stage("m45-codecs/main.ev", "main.ev")
+	fixture_support.Run([] text { "check", "main.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "main.evb", "main.ev"}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", "main.evb"}, 0)
+	fixture_support.Require(ran.Stdout == "42\n", "unexpected codec result: " + ran.Stdout)
+}

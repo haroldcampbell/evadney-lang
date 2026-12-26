@@ -1,6 +1,6 @@
 exit 0
 --- stdout
-cannot read vm/missing.ax
+cannot read vm/missing.ev
 2
 
 --- stderr

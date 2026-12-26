@@ -1,0 +1,411 @@
+module m50incremental
+use std.test
+
+fn require(condition bool, message text) {
+	if ! condition { raw.TestFail(message)}
+}
+
+fn read(path text) -> text {
+	let value, ok = raw.ReadText(path, 1048576)
+	require(ok, "could not read " + path)
+	return value
+}
+
+fn digest(path text) -> text {
+	let value, ok = raw.ReadBytes(path, 1048576)
+	require(ok, "could not read " + path)
+	return raw.Hex(raw.SHA256(value))
+}
+
+fn overwrite(path text, fixture text) {
+	require(raw.AtomicWrite(path, [] byte(read(fixture))), "could not replace " + path)
+}
+
+// Since M55 EQ-03 a build has one cache entry, the whole program's artifact,
+// and a check has one entry a unit. So a build reuses every unit or none,
+// and only a check shows which units an edit affects.
+fn command(args[] text, environment[] text, expected i32) -> test.CommandResult{
+	let result test.CommandResult = test.RunEvWith(test.Command{ Args: args[:], Environment: environment[:]})
+	require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == expected,
+	args[0] + ": expected exit " + raw.Decimal(expected) + ", observed " + raw.Decimal(result.ExitStatus) + "\n" + result.Stderr)
+	return result
+}
+
+fn cacheEnvironment(trace text) -> [] text {
+	return[] text { "EV_STDLIB", "EV_COMPILER_CACHE=cache", "EV_COMPILER_TRACE=" + trace}
+}
+
+fn cleanEnvironment(trace text) -> [] text {
+	return[] text { "EV_STDLIB", "EV_COMPILER_CACHE", "EV_COMPILER_TRACE=" + trace}
+}
+
+fn installedCacheEnvironment(trace text) -> [] text {
+	var environment[] text = [] text { "EV_COMPILER_CACHE=cache", "EV_COMPILER_TRACE=" + trace}
+	let stdlib text = raw.Getenv("EV_STDLIB")
+	if stdlib != "" { environment = append(environment, "EV_STDLIB=" + stdlib)}
+	return environment
+}
+
+fn installedCleanEnvironment(trace text) -> [] text {
+	var environment[] text = [] text { "EV_COMPILER_CACHE", "EV_COMPILER_TRACE=" + trace}
+	let stdlib text = raw.Getenv("EV_STDLIB")
+	if stdlib != "" { environment = append(environment, "EV_STDLIB=" + stdlib)}
+	return environment
+}
+
+fn buildPair(label text, expectedOutput text) {
+	command([] text { "build", "-o", label + "-cached.evb", "source/main.ev"}, cacheEnvironment(label + "-cached.jsonl"), 0)
+	command([] text { "build", "-o", label + "-clean.evb", "source/main.ev"}, cleanEnvironment(label + "-clean.jsonl"), 0)
+	require(digest(label + "-cached.evb") == digest(label + "-clean.evb"), label + ": artifact bytes differ")
+	let cached test.CommandResult = command([] text { "run", label + "-cached.evb"}, [] text {}, 0)
+	let clean test.CommandResult = command([] text { "run", label + "-clean.evb"}, [] text {}, 0)
+	require(cached.Stdout == expectedOutput && cached.Stdout == clean.Stdout, label + ": execution output differs")
+	command([] text { "check", "source/main.ev"}, cacheEnvironment(label + "-check.jsonl"), 0)
+}
+
+fn rejectPair(label text, output text) -> text {
+	let before text = digest(output)
+	let cached test.CommandResult = command([] text { "build", "-o", output, "source/main.ev"},
+	[] text { cacheEnvironment(label + "-cached.jsonl")..., "EV_DIAGNOSTIC_FORMAT=json"}, 1)
+	require(digest(output) == before, label + ": failed cached build replaced last-good output")
+	let clean test.CommandResult = command([] text { "build", "-o", label + "-clean.evb", "source/main.ev"},
+	[] text { "EV_STDLIB", "EV_COMPILER_CACHE", "EV_COMPILER_TRACE=" + label + "-clean.jsonl", "EV_DIAGNOSTIC_FORMAT=json"}, 1)
+	require(cached.Stderr == clean.Stderr, label + ": diagnostic bytes differ\n" + cached.Stderr + clean.Stderr)
+	require(!test.WorkspaceExists(label + "-clean.evb"), label + ": clean failure published output")
+	return cached.Stderr
+}
+
+fn modeledUnsafeKey() -> text {
+	// Deliberately omit leaf/module.ev. This is the S01 negative control,
+	// not a key accepted by the compiler.
+	return digest("source/main.ev") + digest("source/left/module.ev") +
+	digest("source/right/module.ev") + digest("source/sibling/module.ev")
+}
+
+fn count(source text, needle text) -> int {
+	var result int = 0
+	for index := 0; index + len(needle) <= len(source); index ++ {
+		if source[index: index + len(needle)] == needle { result ++}
+	}
+	return result
+}
+
+fn TestM50EquivalenceOracle() {
+	test.Assert(test.StageFixture("m50/incremental/base", "source"))
+	test.Assert(test.StageFixture("m50/incremental", "variants"))
+	buildPair("base", "42\n")
+	buildPair("noop", "42\n")
+	let noopTrace text = read("noop-cached.jsonl")
+	require(count(noopTrace, "\"cache\":\"hit\"") == 5 && raw.TextContains(noopTrace, "\"body_parses\":0") &&
+	raw.TextContains(noopTrace, "\"lowered\":0"), "an unchanged program was compiled again\n" + noopTrace)
+	overwrite("source/leaf/module.ev", "variants/private-body.ev")
+	buildPair("private", "44\n")
+	let privateTrace text = read("private-check.jsonl")
+	require(count(privateTrace, "\"cache\":\"hit\"") == 4 && count(privateTrace, "\"cache\":\"miss\"") == 1,
+	"private edit did not retain four verified unit hits\n" + privateTrace)
+	require(raw.TextContains(privateTrace, "\"checked\":1,"), "private edit did not avoid checking unchanged units\n" + privateTrace)
+	require(count(read("private-cached.jsonl"), "\"cache\":\"miss\"") == 5, "private edit left the program's artifact in use")
+	overwrite("source/leaf/module.ev", "variants/exported-signature.ev")
+	let first text = rejectPair("signature-left", "private-cached.evb")
+	require(raw.TextContains(first, "source/left/module.ev"), "first affected consumer changed")
+	overwrite("source/left/module.ev", "variants/left-with-arg.ev")
+	let second text = rejectPair("signature-right", "private-cached.evb")
+	require(raw.TextContains(second, "source/right/module.ev"), "second affected consumer was not invalidated")
+	overwrite("source/leaf/module.ev", "variants/base/leaf/module.ev")
+	overwrite("source/left/module.ev", "variants/import-edge.ev")
+	buildPair("import-edge", "54\n")
+}
+
+fn TestM50DependencyReadNegativeControl() {
+	test.Assert(test.StageFixture("m50/incremental/base", "source"))
+	test.Assert(test.StageFixture("m50/incremental", "variants"))
+	command([] text { "check", "source/main.ev"}, cacheEnvironment("audit-warm.jsonl"), 0)
+	let trace text = read("audit-warm.jsonl")
+	require(raw.TextContains(trace, "/left/module.ev\",\"to\":\"") && raw.TextContains(trace, "/leaf/module.ev\"}"),
+	"dependency audit did not observe the left-to-leaf read")
+	let unsafeBefore text = modeledUnsafeKey()
+	overwrite("source/leaf/module.ev", "variants/exported-signature.ev")
+	let unsafeAfter text = modeledUnsafeKey()
+	require(unsafeBefore == unsafeAfter, "negative-control key unexpectedly covered the leaf interface")
+	let clean test.CommandResult = command([] text { "check", "source/main.ev"},
+	[] text { "EV_STDLIB", "EV_COMPILER_CACHE", "EV_DIAGNOSTIC_FORMAT=json"}, 1)
+	require(raw.TextContains(clean.Stderr, "source/left/module.ev"), "negative-control edit did not change the clean result")
+	// The cached modeled result was success while the clean result is failure.
+	require(clean.ExitStatus != 0, "omitted read did not make the equivalence comparison fail")
+}
+
+fn TestM50CacheIntegrityAndOptions() {
+	test.Assert(test.StageFixture("m50/incremental/base", "source"))
+	command([] text { "build", "-o", "prime.evb", "source/main.ev"}, cacheEnvironment("prime.jsonl"), 0)
+	let entries, listed = raw.ListTree("cache")
+	require(listed && len(entries) == 1, "expected one immutable entry for the program")
+	require(raw.AtomicWrite("cache/" + entries[0], [] byte("truncated\n")), "could not corrupt cache entry")
+	command([] text { "build", "-o", "recovered.evb", "source/main.ev"}, cacheEnvironment("recovered.jsonl"), 0)
+	command([] text { "build", "-o", "recovered-clean.evb", "source/main.ev"}, cleanEnvironment("recovered-clean.jsonl"), 0)
+	require(digest("recovered.evb") == digest("recovered-clean.evb"), "corrupt-entry fallback changed output")
+	require(raw.TextContains(read("recovered.jsonl"), "\"reason\":\"corrupt-quarantined\""),
+	"corrupt entry was not reported and quarantined")
+	command([] text { "build", "--hints", "off", "-o", "option.evb", "source/main.ev"},
+	[] text { "EV_STDLIB", "EV_COMPILER_CACHE=cache", "EV_COMPILER_TRACE=option.jsonl"}, 0)
+	require(count(read("option.jsonl"), "\"cache\":\"miss\"") == 5, "build option did not invalidate checked results")
+	for index := 0; index < 260; index ++ {
+		require(raw.AtomicWrite("cache/junk-" + raw.Decimal(index), [] byte("not an entry\n")), "could not stage eviction fixture")
+	}
+	// Storing entries applies the bound.
+	command([] text { "check", "source/main.ev"}, cacheEnvironment("evicted.jsonl"), 0)
+	let bounded, boundedOK = raw.ListTree("cache")
+	require(boundedOK && len(bounded) <= 256, "compiler cache exceeded its entry bound")
+}
+
+fn TestM50FeatureFallbackAndDriverLinking() {
+	test.Assert(test.StageFixture("m67-read-only-slice-parameters/adapted/m8/expansion", "macro"))
+	command([] text { "build", "-o", "macro.evb", "macro/main.ev"}, installedCacheEnvironment("macro.jsonl"), 0)
+	require(raw.TextContains(read("macro.jsonl"), "\"reason\":\"macro-graph-unsupported\""),
+	"macro graph did not report its full-analysis fallback")
+
+	test.Assert(test.StageFixture("m34/3410-cleanup-primary.ev", "cleanup.ev"))
+	command([] text { "build", "-o", "cleanup-cached.evb", "cleanup.ev"}, installedCacheEnvironment("cleanup.jsonl"), 0)
+	command([] text { "build", "-o", "cleanup-hit.evb", "cleanup.ev"}, installedCacheEnvironment("cleanup-hit.jsonl"), 0)
+	command([] text { "build", "-o", "cleanup-clean.evb", "cleanup.ev"}, installedCleanEnvironment("cleanup-clean.jsonl"), 0)
+	require(digest("cleanup-cached.evb") == digest("cleanup-clean.evb") && digest("cleanup-hit.evb") == digest("cleanup-clean.evb"),
+	"whole-program recheck changed artifact bytes")
+	let cleanupTrace text = read("cleanup-hit.jsonl")
+	require(raw.TextContains(cleanupTrace, "\"cache\":\"hit\"") && raw.TextContains(cleanupTrace, "\"lowered\":0,"),
+	"exception graph did not reuse its verified artifact")
+
+	test.Assert(test.StageFixture("m18/bootstrap-pair-driver.ev", "driver.ev"))
+	command([] text { "build", "-o", "driver-first.evb", "driver.ev"}, cacheEnvironment("driver-first.jsonl"), 0)
+	command([] text { "build", "-o", "driver-hit.evb", "driver.ev"}, cacheEnvironment("driver-hit.jsonl"), 0)
+	command([] text { "build", "-o", "driver-clean.evb", "driver.ev"}, cleanEnvironment("driver-clean.jsonl"), 0)
+	require(digest("driver-hit.evb") == digest("driver-clean.evb") && digest("driver-first.evb") == digest("driver-clean.evb"),
+	"driver reuse changed artifact bytes")
+	require(raw.TextContains(read("driver-hit.jsonl"), "\"cache\":\"hit\""), "driver root did not reuse its artifact")
+}
+
+fn TestM50PackageRouteReuse() {
+	test.Assert(test.StageFixture("m46-modules/accepted", "package"))
+	command([] text { "build", "-o", "package-first.evb", "package"}, installedCacheEnvironment("package-first.jsonl"), 0)
+	command([] text { "build", "-o", "package-hit.evb", "package"}, installedCacheEnvironment("package-hit.jsonl"), 0)
+	command([] text { "build", "-o", "package-clean.evb", "package"}, installedCleanEnvironment("package-clean.jsonl"), 0)
+	require(digest("package-hit.evb") == digest("package-clean.evb") && digest("package-first.evb") == digest("package-clean.evb"),
+	"policy-aware package reuse changed artifact bytes")
+	require(raw.TextContains(read("package-hit.jsonl"), "\"cache\":\"hit\""), "package route did not reuse its artifact")
+	let ran test.CommandResult = command([] text { "run", "package-hit.evb"}, [] text {}, 0)
+	require(ran.Stdout == "42\n", "package route changed runtime output")
+}
+
+fn withCache(directory text, trace text) -> [] text {
+	return[] text { "EV_STDLIB", "EV_COMPILER_BUNDLE", "EV_COMPILER_CACHE=" + directory, "EV_COMPILER_TRACE=" + trace}
+}
+
+fn withoutCache(trace text) -> [] text {
+	return[] text { "EV_STDLIB", "EV_COMPILER_BUNDLE", "EV_COMPILER_CACHE", "EV_COMPILER_TRACE=" + trace}
+}
+
+// Build target once with the cache environment and once without reuse.
+// Require identical artifact bytes and runtime output; return the output.
+fn buildAt(label text, target text, cached[] text, clean[] text) -> text {
+	command([] text { "build", "-o", label + "-cached.evb", target}, cached, 0)
+	command([] text { "build", "-o", label + "-clean.evb", target}, clean, 0)
+	require(digest(label + "-cached.evb") == digest(label + "-clean.evb"), label + ": artifact bytes differ")
+	let cachedRun test.CommandResult = command([] text { "run", label + "-cached.evb"}, [] text {}, 0)
+	let cleanRun test.CommandResult = command([] text { "run", label + "-clean.evb"}, [] text {}, 0)
+	require(cachedRun.Stdout == cleanRun.Stdout, label + ": execution output differs")
+	return cachedRun.Stdout
+}
+
+// Require a cached and a reuse-disabled build of target to fail with
+// identical structured diagnostics; return them.
+fn rejectAt(label text, target text, cached[] text, clean[] text) -> text {
+	let warm test.CommandResult = command([] text { "build", "-o", label + "-cached.evb", target},
+	[] text { cached..., "EV_DIAGNOSTIC_FORMAT=json"}, 1)
+	let cold test.CommandResult = command([] text { "build", "-o", label + "-clean.evb", target},
+	[] text { clean..., "EV_DIAGNOSTIC_FORMAT=json"}, 1)
+	require(warm.Stderr == cold.Stderr, label + ": diagnostic bytes differ\n" + warm.Stderr + cold.Stderr)
+	require(indexOf(warm.Stderr, "ev-package-") < 0, label + ": diagnostic names a staging copy\n" + warm.Stderr)
+	return warm.Stderr
+}
+
+fn indexOf(source text, needle text) -> int {
+	for index := 0; index + len(needle) <= len(source); index ++ {
+		if source[index: index + len(needle)] == needle { return index}
+	}
+	return-1
+}
+
+fn disposition(trace text, unit text) -> text {
+	let marker text = "{\"unit\":\"" + unit + "\",\"analysis\":\""
+	let start int = indexOf(trace, marker)
+	if start < 0 { raw.TestFail("trace has no unit " + unit + "\n" + trace); return ""}
+	let rest text = trace[start + len(marker):]
+	let cacheAt int = indexOf(rest, "\"cache\":\"")
+	require(cacheAt >= 0, "trace line for " + unit + " has no cache disposition")
+	let tail text = rest[cacheAt + 9:]
+	return tail[: indexOf(tail, "\"")]
+}
+
+// 5002: a renamed checkout root reuses entries keyed by logical paths and
+// still produces the bytes of a clean build at the new location.
+fn TestM50RenamedRootReuse() {
+	test.Assert(test.StageFixture("m50/incremental/base", "source"))
+	test.Assert(test.StageFixture("m50/incremental/base", "renamed"))
+	buildAt("original", "source/main.ev", withCache("cache", "original.jsonl"), withoutCache("original-clean.jsonl"))
+	require(buildAt("renamed", "renamed/main.ev", withCache("cache", "renamed.jsonl"), withoutCache("renamed-clean.jsonl")) == "42\n",
+	"renamed root changed runtime output")
+	let trace text = read("renamed.jsonl")
+	require(count(trace, "\"cache\":\"hit\"") == 5, "renamed root did not reuse logical-path entries\n" + trace)
+}
+
+// 5004: record layout and enum backing values reached through an
+// intermediate import invalidate the unchanged importer.
+fn TestM50RecordAndEnumThroughIntermediate() {
+	test.Assert(test.StageFixture("m50/types/base", "types"))
+	test.Assert(test.StageFixture("m50/types", "variants"))
+	require(buildAt("types", "types/main.ev", withCache("cache", "types.jsonl"), withoutCache("types-clean.jsonl")) == "42\n",
+	"record fixture changed runtime output")
+	overwrite("types/shape/module.ev", "variants/shape-reordered.ev")
+	require(buildAt("reordered", "types/main.ev", withCache("cache", "reordered.jsonl"), withoutCache("reordered-clean.jsonl")) == "42\n",
+	"record field reorder changed runtime output")
+	let reordered text = read("reordered.jsonl")
+	require(disposition(reordered, "types/mid/module.ev") == "miss" && disposition(reordered, "types/main.ev") == "miss",
+	"record layout change did not invalidate the intermediate and root\n" + reordered)
+	overwrite("types/shape/module.ev", "variants/shape-renumbered.ev")
+	let diagnostic text = rejectAt("renumbered", "types/main.ev", withCache("cache", "renumbered.jsonl"), withoutCache("renumbered-clean.jsonl"))
+	require(raw.TextContains(diagnostic, "types/mid/module.ev"), "enum backing change did not reject the unchanged importer\n" + diagnostic)
+}
+
+// 5004: adding a file to a package namespace changes its interface, a
+// conflicting contributor is rejected identically, and removing both
+// returns to the original verified entries.
+fn TestM50NamespaceContribution() {
+	test.Assert(test.StageFixture("m46-modules/accepted", "package"))
+	test.Assert(test.StageFixture("m50/namespace", "variants"))
+	require(buildAt("package", "package", withCache("cache", "package.jsonl"), withoutCache("package-clean.jsonl")) == "42\n",
+	"package fixture changed runtime output")
+	overwrite("package/src/views/extra.ev", "variants/extra.ev")
+	require(buildAt("extra", "package", withCache("cache", "extra.jsonl"), withoutCache("extra-clean.jsonl")) == "42\n",
+	"namespace contribution changed runtime output")
+	require(count(read("extra.jsonl"), "\"cache\":\"hit\"") == 0, "namespace contribution left a stale interface hit\n" + read("extra.jsonl"))
+	overwrite("package/src/views/dup.ev", "variants/duplicate.ev")
+	let diagnostic text = rejectAt("duplicate", "package", withCache("cache", "duplicate.jsonl"), withoutCache("duplicate-clean.jsonl"))
+	require(raw.TextContains(diagnostic, "EV102"), "conflicting contributor was not rejected\n" + diagnostic)
+	require(raw.TextContains(diagnostic, "package/src/views/"), "package diagnostic does not name the user's source file\n" + diagnostic)
+	require(raw.Remove("package/src/views/dup.ev") && raw.Remove("package/src/views/extra.ev"), "could not remove contributors")
+	require(buildAt("restored", "package", withCache("cache", "restored.jsonl"), withoutCache("restored-clean.jsonl")) == "42\n",
+	"restored namespace changed runtime output")
+	require(digest("restored-cached.evb") == digest("package-clean.evb"), "restored namespace did not reproduce the original bytes")
+	let restored text = read("restored.jsonl")
+	require(count(restored, "\"cache\":\"hit\"") == 3 && count(restored, "\"cache\":\"miss\"") == 0,
+	"restored namespace did not reuse the original entries\n" + restored)
+}
+
+// 5005: the stdlib closure is part of every key, and tracing does not
+// change the artifact.
+fn TestM50StdlibClosureAndTraceIndependence() {
+	test.Assert(test.StageFixture("m50/stdlib/root", "stdroot"))
+	test.Assert(test.StageFixture("m50/stdlib/main.ev", "app/main.ev"))
+	test.Assert(test.StageFixture("m50/stdlib/text-private-body.ev", "text-private-body.ev"))
+	let cached[] text = [] text { "EV_STDLIB=stdroot", "EV_COMPILER_BUNDLE", "EV_COMPILER_CACHE=cache", "EV_COMPILER_TRACE=prime.jsonl"}
+	let clean[] text = [] text { "EV_STDLIB=stdroot", "EV_COMPILER_BUNDLE", "EV_COMPILER_CACHE", "EV_COMPILER_TRACE"}
+	require(buildAt("prime", "app/main.ev", cached, clean) == "42\n", "stdlib fixture changed runtime output")
+	command([] text { "build", "-o", "untraced.evb", "app/main.ev"},
+	[] text { "EV_STDLIB=stdroot", "EV_COMPILER_BUNDLE", "EV_COMPILER_CACHE=cache", "EV_COMPILER_TRACE"}, 0)
+	require(digest("untraced.evb") == digest("prime-cached.evb"), "tracing changed the cached artifact")
+	overwrite("stdroot/text/module.ev", "text-private-body.ev")
+	let edited[] text = [] text { "EV_STDLIB=stdroot", "EV_COMPILER_BUNDLE", "EV_COMPILER_CACHE=cache", "EV_COMPILER_TRACE=edited.jsonl"}
+	require(buildAt("edited", "app/main.ev", edited, clean) == "43\n", "stdlib body change was not observed")
+	let trace text = read("edited.jsonl")
+	require(disposition(trace, "app/main.ev") == "miss", "stdlib closure change left the root key unchanged\n" + trace)
+}
+
+// 5006: concurrent writers on one key, a superseded entry format, and a
+// read-only cache all leave output identical to a clean build.
+fn TestM50ConcurrentReadOnlyAndFormat() {
+	test.Assert(test.StageFixture("m50/incremental/base", "source"))
+	command([] text { "build", "-o", "clean.evb", "source/main.ev"}, withoutCache("clean.jsonl"), 0)
+	let first, second = test.RunEvPair(
+	test.Command{ Args: [] text { "build", "-o", "first.evb", "source/main.ev"}, Environment: withCache("cache", "first.jsonl")},
+	test.Command{ Args: [] text { "build", "-o", "second.evb", "source/main.ev"}, Environment: withCache("cache", "second.jsonl")})
+	require(first.Outcome == test.CommandOutcome.Exited && first.ExitStatus == 0 &&
+	second.Outcome == test.CommandOutcome.Exited && second.ExitStatus == 0, "concurrent writers failed\n" + first.Stderr + second.Stderr)
+	require(digest("first.evb") == digest("clean.evb") && digest("second.evb") == digest("clean.evb"), "concurrent writers changed bytes")
+	command([] text { "build", "-o", "after-race.evb", "source/main.ev"}, withCache("cache", "after-race.jsonl"), 0)
+	require(count(read("after-race.jsonl"), "\"cache\":\"hit\"") == 5, "concurrent publication left an unusable entry")
+	let entries, listed = raw.ListTree("cache")
+	require(listed && len(entries) == 1, "expected one published entry after the race")
+	require(raw.AtomicWrite("cache/" + entries[0], [] byte("{\"schema\":1}\n")), "could not stage a superseded entry")
+	command([] text { "build", "-o", "format.evb", "source/main.ev"}, withCache("cache", "format.jsonl"), 0)
+	require(digest("format.evb") == digest("clean.evb"), "superseded entry changed output")
+	require(raw.TextContains(read("format.jsonl"), "\"reason\":\"corrupt-quarantined\""), "superseded entry was accepted")
+	let current, currentOK = raw.ListTree("cache")
+	require(currentOK, "could not list cache")
+	for index := 0; index < len(current); index ++ {
+		if current[index][: 1] != "." {
+			require(raw.AtomicWrite("cache/" + current[index], [] byte("truncated")), "could not corrupt entry")
+			break
+		}
+	}
+	require(test.SetWorkspaceMode("cache", 365), "could not make cache read-only")
+	command([] text { "build", "-o", "readonly.evb", "source/main.ev"}, withCache("cache", "readonly.jsonl"), 0)
+	require(test.SetWorkspaceMode("cache", 493), "could not restore cache mode")
+	require(digest("readonly.evb") == digest("clean.evb"), "read-only cache changed output")
+	require(raw.TextContains(read("readonly.jsonl"), "\"reason\":\"corrupt-unavailable\""),
+	"read-only cache did not report the unquarantinable entry\n" + read("readonly.jsonl"))
+	require(raw.Mkdir("empty"), "could not create empty cache")
+	require(test.SetWorkspaceMode("empty", 365), "could not make empty cache read-only")
+	command([] text { "build", "-o", "empty.evb", "source/main.ev"}, withCache("empty", "empty.jsonl"), 0)
+	require(test.SetWorkspaceMode("empty", 493), "could not restore empty cache mode")
+	require(digest("empty.evb") == digest("clean.evb"), "unwritable cache changed output")
+}
+
+// 5008: a callee body edit that breaks its own complexity contract is
+// rejected identically, and its repair returns to the first artifact.
+fn TestM50BodyChangeRechecksContract() {
+	test.Assert(test.StageFixture("m50/contracts/base", "contracts"))
+	test.Assert(test.StageFixture("m50/contracts/work-loop.ev", "work-loop.ev"))
+	test.Assert(test.StageFixture("m50/contracts/base/work/module.ev", "work-base.ev"))
+	require(buildAt("base", "contracts/main.ev", withCache("cache", "base.jsonl"), withoutCache("base-clean.jsonl")) == "42\n",
+	"contract fixture changed runtime output")
+	overwrite("contracts/work/module.ev", "work-loop.ev")
+	let diagnostic text = rejectAt("loop", "contracts/main.ev", withCache("cache", "loop.jsonl"), withoutCache("loop-clean.jsonl"))
+	require(raw.TextContains(diagnostic, "contracts/work/module.ev") && raw.TextContains(diagnostic, "EV107"),
+	"body contract violation was not reported at the callee\n" + diagnostic)
+	require(test.WorkspaceExists("base-cached.evb") && ! test.WorkspaceExists("loop-cached.evb"), "rejected build published output")
+	overwrite("contracts/work/module.ev", "work-base.ev")
+	require(buildAt("repaired", "contracts/main.ev", withCache("cache", "repaired.jsonl"), withoutCache("repaired-clean.jsonl")) == "42\n",
+	"repaired contract changed runtime output")
+	require(count(read("repaired.jsonl"), "\"cache\":\"hit\"") == 2, "repair did not return to verified entries\n" + read("repaired.jsonl"))
+}
+
+// 5011: an explicit bundle that is absent, invalid or valid is reported
+// per unit and never changes output.
+fn TestM50BundleFallbackReasons() {
+	test.Assert(test.StageFixture("m50/incremental/base", "source"))
+	command([] text { "build", "-o", "clean.evb", "source/main.ev"}, withoutCache("clean.jsonl"), 0)
+	command([] text { "build", "-o", "prime.evb", "source/main.ev"}, withCache("seed", "prime.jsonl"), 0)
+	let entries, listed = raw.ListTree("seed")
+	require(listed && len(entries) == 1, "expected one seed entry")
+	require(raw.Mkdir("absent") && raw.Mkdir("invalid") && raw.Mkdir("valid"), "could not create bundle directories")
+	let seed, seedRead = raw.ReadBytes("seed/" + entries[0], 1048576)
+	require(seedRead, "could not read the seed entry")
+	require(raw.AtomicWrite("invalid/" + entries[0], [] byte("not an entry\n")), "could not stage invalid bundle")
+	require(raw.AtomicWrite("valid/" + entries[0], seed), "could not stage valid bundle")
+	let names[] text = [] text { "absent", "invalid", "valid"}
+	let reasons[] text = [] text { "bundle-absent", "bundle-invalid", "precomputed"}
+	for index := 0; index < len(names); index ++ {
+		let name text = names[index]
+		command([] text { "build", "-o", name + ".evb", "source/main.ev"},
+		[] text { "EV_STDLIB", "EV_COMPILER_BUNDLE=" + name, "EV_COMPILER_CACHE=" + name + "-cache", "EV_COMPILER_TRACE=" + name + ".jsonl"}, 0)
+		require(digest(name + ".evb") == digest("clean.evb"), name + " bundle changed output")
+		require(count(read(name + ".jsonl"), "\"reason\":\"" + reasons[index] + "\"") == 5,
+		name + " bundle did not report " + reasons[index] + "\n" + read(name + ".jsonl"))
+	}
+}
+
+fn TestM50DriverMarkerBelongsToRoot() {
+	test.Assert(test.StageFixture("m50/driver-marker", "driver-marker"))
+	command([] text { "build", "-o", "marker.evb", "driver-marker/main.ev"}, installedCacheEnvironment("marker.jsonl"), 0)
+	let ran test.CommandResult = command([] text { "run", "marker.evb"}, [] text {}, 0)
+	require(ran.Stdout == "// ev:driver is data in an imported unit\n0\n",
+	"an imported source literal incorrectly changed root driver metadata")
+}

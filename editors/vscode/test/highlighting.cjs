@@ -11,8 +11,8 @@ async function main() {
   const manifest = readJSON("package.json");
   const [language] = manifest.contributes.languages;
   const [contribution] = manifest.contributes.grammars;
-  assert.equal(language.id, "axiom");
-  assert.deepEqual(language.extensions, [".ax"]);
+  assert.equal(language.id, "evadney");
+  assert.deepEqual(language.extensions, [".ev"]);
   assert.equal(contribution.language, language.id);
   assert.deepEqual(readJSON(language.configuration).comments, {
     lineComment: "//",
@@ -28,9 +28,9 @@ async function main() {
     loadGrammar: async () => readJSON(contribution.path)
   });
   const grammar = await registry.loadGrammar(contribution.scopeName);
-  assert.equal(contribution.scopeName, "source.axiom");
+  assert.equal(contribution.scopeName, "source.evadney");
   const lines = [
-    ...readFileSync(path.join(__dirname, "highlighting.ax"), "utf8").split("\n"),
+    ...readFileSync(path.join(__dirname, "highlighting.ev"), "utf8").split("\n"),
     "type Scope enum<text> {}",
     'type Reports enum<authority.Scope> { Write: "reports.write" }',
     "fn write(values mut []i32) { values[0] = 42 }",
@@ -60,66 +60,66 @@ async function main() {
     }
   }
 
-  check("type Scope", "enum", "storage.type.axiom");
-  check("type Reports", "authority.Scope", "entity.name.type.axiom");
-  check("module", "main", "entity.name.namespace.axiom");
-  check("use", "std.syntax", "entity.name.namespace.axiom");
-  check("from data", "from", "keyword.other.module.axiom");
-  check("from data", "data", "entity.name.namespace.axiom");
-  check("from data", "use", "keyword.other.module.axiom");
-  check("from data", "db.rows", "entity.name.namespace.axiom");
-  check("from data", "as", "keyword.other.module.axiom");
-  check("from data", "store", "entity.name.namespace.axiom");
-  check("from auth", "from", "keyword.other.module.axiom");
-  check("from auth", "auth", "entity.name.namespace.axiom");
-  check("from auth", "use", "keyword.other.module.axiom");
-  check("from auth", "{", "punctuation.section.block.begin.axiom");
-  check("web,", "web", "entity.name.namespace.axiom");
-  check("web,", ",", "punctuation.separator.axiom");
-  check("web,", "// tokens", "comment.line.double-slash.axiom");
-  check("client.linux", "client.linux", "entity.name.namespace.axiom");
-  check("client.linux", "as", "keyword.other.module.axiom");
-  check("client.linux", "native", "entity.name.namespace.axiom");
-  check("}", "}", "punctuation.section.block.end.axiom");
-  check("let from", "from", "source.axiom");
-  check("let as", "as", "source.axiom");
-  check("let as", "from", "source.axiom");
-  check("/*", "Nested-looking /* delimiters end here", "comment.block.axiom");
-  check("/*", "Score", "entity.name.type.axiom");
-  check("/*", "42", "constant.numeric.integer.axiom");
-  check("//", '"not text"', "comment.line.double-slash.axiom");
-  check("macro", "Twice", "entity.name.function.axiom");
-  check("macro", "i32", "support.type.primitive.axiom");
-  check("return quote", "quote!", "keyword.other.quote.axiom");
-  check("return quote", "splice", "support.function.splice.axiom");
-  check("fn main", "main", "entity.name.function.axiom");
-  check("let return_value", "return_value", "source.axiom");
-  check("let return_value", "quote!", "string.quoted.double.axiom");
-  check("let return_value", '\\"', "constant.character.escape.axiom");
-  check("let return_value", "/* delimiter */", "string.quoted.double.axiom");
-  check("let raw", "// literal", "string.quoted.other.raw.axiom");
-  check("line two", "\\n /* literal */", "string.quoted.other.raw.axiom");
-  check("let marker", "\\x41", "constant.character.escape.axiom");
-  check("let quote", "quote", "source.axiom");
-  check("let quote", "true", "constant.language.axiom");
-  check("if quote", "len", "support.function.builtin.axiom");
-  check("return Twice!", "Twice!", "entity.name.function.macro.axiom");
-  check("return Twice!", "|>", "keyword.operator.axiom");
-  check("let mask", "0xff_ff", "constant.numeric.integer.axiom");
-  check("fn total", "...", "keyword.operator.axiom");
-  check("fn total", "i32", "support.type.primitive.axiom");
-  check("let each", "...", "keyword.operator.axiom");
-  check("return len([] i32", "...", "keyword.operator.axiom");
-  check("fn write", "mut", "storage.modifier.axiom");
-  check("let callback", "mut", "storage.modifier.axiom");
-  check("callback(mut", "mut", "storage.modifier.axiom");
-  check("let shown", "mask ", "string.interpolated.axiom");
-  check("let shown", "${", "punctuation.section.embedded.begin.axiom");
-  check("let shown", ":#010x", "constant.other.placeholder.axiom");
-  check("let shown", "len", "support.function.builtin.axiom");
-  check("let shown", ":4", "constant.other.placeholder.axiom");
-  check("let shown", '"<3', "constant.other.placeholder.axiom");
-  check("let shown", "width", "variable.other.axiom");
+  check("type Scope", "enum", "storage.type.evadney");
+  check("type Reports", "authority.Scope", "entity.name.type.evadney");
+  check("module", "main", "entity.name.namespace.evadney");
+  check("use", "std.syntax", "entity.name.namespace.evadney");
+  check("from data", "from", "keyword.other.module.evadney");
+  check("from data", "data", "entity.name.namespace.evadney");
+  check("from data", "use", "keyword.other.module.evadney");
+  check("from data", "db.rows", "entity.name.namespace.evadney");
+  check("from data", "as", "keyword.other.module.evadney");
+  check("from data", "store", "entity.name.namespace.evadney");
+  check("from auth", "from", "keyword.other.module.evadney");
+  check("from auth", "auth", "entity.name.namespace.evadney");
+  check("from auth", "use", "keyword.other.module.evadney");
+  check("from auth", "{", "punctuation.section.block.begin.evadney");
+  check("web,", "web", "entity.name.namespace.evadney");
+  check("web,", ",", "punctuation.separator.evadney");
+  check("web,", "// tokens", "comment.line.double-slash.evadney");
+  check("client.linux", "client.linux", "entity.name.namespace.evadney");
+  check("client.linux", "as", "keyword.other.module.evadney");
+  check("client.linux", "native", "entity.name.namespace.evadney");
+  check("}", "}", "punctuation.section.block.end.evadney");
+  check("let from", "from", "source.evadney");
+  check("let as", "as", "source.evadney");
+  check("let as", "from", "source.evadney");
+  check("/*", "Nested-looking /* delimiters end here", "comment.block.evadney");
+  check("/*", "Score", "entity.name.type.evadney");
+  check("/*", "42", "constant.numeric.integer.evadney");
+  check("//", '"not text"', "comment.line.double-slash.evadney");
+  check("macro", "Twice", "entity.name.function.evadney");
+  check("macro", "i32", "support.type.primitive.evadney");
+  check("return quote", "quote!", "keyword.other.quote.evadney");
+  check("return quote", "splice", "support.function.splice.evadney");
+  check("fn main", "main", "entity.name.function.evadney");
+  check("let return_value", "return_value", "source.evadney");
+  check("let return_value", "quote!", "string.quoted.double.evadney");
+  check("let return_value", '\\"', "constant.character.escape.evadney");
+  check("let return_value", "/* delimiter */", "string.quoted.double.evadney");
+  check("let raw", "// literal", "string.quoted.other.raw.evadney");
+  check("line two", "\\n /* literal */", "string.quoted.other.raw.evadney");
+  check("let marker", "\\x41", "constant.character.escape.evadney");
+  check("let quote", "quote", "source.evadney");
+  check("let quote", "true", "constant.language.evadney");
+  check("if quote", "len", "support.function.builtin.evadney");
+  check("return Twice!", "Twice!", "entity.name.function.macro.evadney");
+  check("return Twice!", "|>", "keyword.operator.evadney");
+  check("let mask", "0xff_ff", "constant.numeric.integer.evadney");
+  check("fn total", "...", "keyword.operator.evadney");
+  check("fn total", "i32", "support.type.primitive.evadney");
+  check("let each", "...", "keyword.operator.evadney");
+  check("return len([] i32", "...", "keyword.operator.evadney");
+  check("fn write", "mut", "storage.modifier.evadney");
+  check("let callback", "mut", "storage.modifier.evadney");
+  check("callback(mut", "mut", "storage.modifier.evadney");
+  check("let shown", "mask ", "string.interpolated.evadney");
+  check("let shown", "${", "punctuation.section.embedded.begin.evadney");
+  check("let shown", ":#010x", "constant.other.placeholder.evadney");
+  check("let shown", "len", "support.function.builtin.evadney");
+  check("let shown", ":4", "constant.other.placeholder.evadney");
+  check("let shown", '"<3', "constant.other.placeholder.evadney");
+  check("let shown", "width", "variable.other.evadney");
   console.log("47 highlighting checks passed");
 }
 

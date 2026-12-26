@@ -1,0 +1,28 @@
+module m31HostSlices
+use std.authority
+use std.crypto
+use std.test
+use fixture_support
+use std.trace
+
+fn TestM31Case3106ChildInputAndCancellation() {
+	fixture_support.Stage("m73-scope-tracing/adapted/m31/3106-process-control.ev", "controlled.ev")
+	fixture_support.Run([] text { "build", "-o", "controlled.evb", "controlled.ev"}, 0)
+	let directory text = raw.TestFixtureRoot(".")
+	let result test.CommandResult = test.RunEvWith(test.Command{
+		Args: [] text { "run", "controlled.evb", "--", directory}, Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	fixture_support.Require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 0 &&
+	result.Stdout == "stdin and cancellation verified\n" && result.Stderr == "", result.Stderr)
+}
+
+fn TestM31Case3109EntropyRequiresScope() {
+	let grant authority.Capability = authority.Capability{ Scope: trace.SystemScope.CryptoRandom, Token: "invalid"}
+	let value, status = crypto.Random(grant, 16)
+	test.Assert(status == crypto.Status.Denied && len(value) == 0)
+	fixture_support.Stage("m73-scope-tracing/adapted/m31/3109-random.ev", "random.ev")
+	fixture_support.Run([] text { "build", "-o", "random.evb", "random.ev"}, 0)
+	let result test.CommandResult = test.RunEvWith(test.Command{
+		Args: [] text { "run", "random.evb"}, Environment: [] text { "EV_CAPABILITIES=crypto.random"}})
+	fixture_support.Require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 0 &&
+	result.Stdout == "random bounds verified\n" && result.Stderr == "", result.Stderr)
+}

@@ -1,0 +1,65 @@
+module nativeRuntime
+use std.test
+
+fn require(condition bool, message text) {
+	if ! condition {
+		raw.TestFail(message)
+	}
+}
+
+fn compile(fixture text, artifact text) {
+	let compiler text = raw.Getenv("EV_M17_COMPILER_ARTIFACT")
+	require(compiler != "" && raw.IsAbs(compiler), "set EV_M17_COMPILER_ARTIFACT to the installed compiler.evb")
+	let source text = artifact + ".ev"
+	test.Assert(test.StageFixture(fixture, source))
+	let result test.CommandResult = test.RunEv(
+	[] text { "run", compiler, "--", "build", "-o", artifact, source})
+	require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 0,
+	"failed to compile " + fixture + "\n" + result.Stderr)
+}
+
+fn requireRun(result test.CommandResult, output text) {
+	require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 0,
+	"application failed: " + result.Stderr)
+	require(result.Stdout == output && result.Stderr == "",
+	"unexpected application output: " + result.Stdout + "\n" + result.Stderr)
+}
+
+fn TestM62NativeRuntimeAndCorruptArtifact() {
+	let root text = "m70-records-are-values/adapted/m62/626-runtime/"
+	compile(root + "record-mutation.ev", "record.evb")
+	compile(root + "map-zero.ev", "map.evb")
+	compile("m62/626-runtime/json-canonical.ev", "json.evb")
+	requireRun(test.RunEv([] text { "run", "record.evb"}), "42\n")
+	requireRun(test.RunEv([] text { "run", "map.evb"}), "42\n")
+	test.Assert(raw.AtomicWrite("input.json", [] byte("{\"z\":0,\"a\":[2,1]}")))
+	requireRun(test.RunEv([] text { "run", "json.evb", "--", "input.json"}), "{\"a\":[2,1],\"z\":0}\n0\n")
+
+	let artifact, read = raw.ReadBytes("record.evb", 1048576)
+	test.Assert(read && len(artifact) > 0)
+	artifact[0] = 'X'
+	test.Assert(raw.AtomicWrite("corrupt.evb", artifact))
+	let rejected test.CommandResult = test.RunEv([] text { "run", "corrupt.evb"})
+	test.Assert(rejected.Outcome == test.CommandOutcome.Exited)
+	test.EqualI32(rejected.ExitStatus, 2)
+	require(rejected.Stdout == "" && raw.TextContains(rejected.Stderr, "not an Evadney artifact; rebuild it with this ev"), rejected.Stderr)
+}
+
+fn TestM62NativeProcessCapabilityAndLimits() {
+	compile("m73-scope-tracing/adapted/m62/629-host-abi/process.ev", "process.evb")
+	let args[] text = [] text { "run", "process.evb"}
+	let denied test.CommandResult = test.RunEvWith(test.Command{
+		Args: args, Environment: [] text { "EV_CAPABILITIES="}})
+	requireRun(denied, "1\n")
+	let allowed test.CommandResult = test.RunEvWith(test.Command{
+		Args: args, Environment: [] text { "EV_CAPABILITIES=process"}})
+	requireRun(allowed, "0\n")
+}
+
+fn TestM63CompilerEmptyDestination() {
+	let compiler text = raw.Getenv("EV_M17_COMPILER_ARTIFACT")
+	require(compiler != "" && raw.IsAbs(compiler), "set EV_M17_COMPILER_ARTIFACT to the installed compiler.evb")
+	test.Assert(test.StageFixture("m63/636-incremental/base", "source"))
+	let result test.CommandResult = test.RunEv([] text { "run", compiler, "--", "build", "-o", "", "source/main.ev"})
+	require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 2, result.Stderr)
+}

@@ -4,12 +4,12 @@ This program prints the nth Fibonacci number using zero-based indexing
 (`F(0) = 0`, `F(1) = 1`). It accepts a decimal index from 0 through 46.
 `F(46)` is the last term that fits in a signed 32-bit integer.
 
-With the [example setup](../README.md) in place, run from `axiom-lang`.
+With the [example setup](../README.md) in place, run from `evadney-lang`.
 
 ```sh
-axiom build -o "$out/fibonacci" lang-examples/fibonacci/main.ax
-axiom run "$out/fibonacci" -- 10
-printf '10\n' | axiom run "$out/fibonacci"
+ev build -o "$out/fibonacci" lang-examples/fibonacci/main.ev
+ev run "$out/fibonacci" -- 10
+printf '10\n' | ev run "$out/fibonacci"
 ```
 
 Both commands print `55` followed by a newline. With no argument the

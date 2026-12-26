@@ -5,10 +5,10 @@ bad
 caught 1
 
 --- stderr
-runtime: uncaught exception main.Abort at g6_uncaught.ax:85-103
+runtime: uncaught exception main.Abort at g6_uncaught.ev:85-103
   in main.boom
   in .
   in main.middle
   in main.main
-  secondary exception main.Abort at g6_uncaught.ax:85-103
+  secondary exception main.Abort at g6_uncaught.ev:85-103
 

@@ -13,7 +13,7 @@ case "$1" in
   *) output=$PWD/$1 ;;
 esac
 test ! -e "$output"
-work=$(mktemp -d "$(dirname "$output")/.axiom-package.XXXXXXXX")
+work=$(mktemp -d "$(dirname "$output")/.ev-package.XXXXXXXX")
 trap 'rm -rf "$work"' 0
 trap 'exit 1' HUP INT TERM
 cp -Rp release/darwin-arm64 "$work/"

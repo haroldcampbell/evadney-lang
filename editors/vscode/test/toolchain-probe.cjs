@@ -5,12 +5,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
-const directory = process.env.AXIOM_TEST_PROBE_DIR;
+const directory = process.env.EV_TEST_PROBE_DIR;
 const control = path.join(directory, "hold");
 const tag = fs.existsSync(control) ? fs.readFileSync(control, "utf8") : "";
 if (tag) fs.unlinkSync(control);
 fs.appendFileSync(path.join(directory, "launches"), JSON.stringify(process.argv.slice(2)) + "\n");
-const result = spawnSync(process.env.AXIOM_PINNED_EXECUTABLE, process.argv.slice(2), { encoding: "utf8" });
+const result = spawnSync(process.env.EV_PINNED_EXECUTABLE, process.argv.slice(2), { encoding: "utf8" });
 function finish() {
   process.stdout.write(result.stdout || "");
   process.stderr.write(result.stderr || "");

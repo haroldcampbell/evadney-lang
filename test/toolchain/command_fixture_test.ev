@@ -1,0 +1,26 @@
+module commandFixture
+use std.test
+use fixture_support
+
+fn TestCommandChannels() {
+	fixture_support.Stage("m16/command-io.ev", "fixture outputs/command-io.ev")
+	fixture_support.Run([] text { "build", "-o", "fixture outputs/command.evb", "fixture outputs/command-io.ev"}, 0)
+	let result test.CommandResult = fixture_support.Run([] text { "run", "fixture outputs/command.evb", "--", "two words", "$5"}, 7)
+	fixture_support.Require(result.Stdout == "two words\n", "unexpected stdout: " + result.Stdout)
+	fixture_support.Require(result.Stderr == "$5\n", "unexpected stderr: " + result.Stderr)
+}
+
+fn TestCommandRejection() {
+	fixture_support.Stage("m16/rejected.ev", "rejected.ev")
+	let result test.CommandResult = fixture_support.Run([] text { "build", "-o", "rejected.evb", "rejected.ev"}, 1)
+	fixture_support.Require(raw.TextContains(result.Stderr, "EV102") &&
+	raw.TextContains(result.Stderr, "cannot use bool as i32 in return"), "expected type error: " + result.Stderr)
+	fixture_support.Require(!test.WorkspaceExists("rejected.evb"), "failed build published an artifact")
+}
+
+fn TestCommandRequiresTestContext() {
+	fixture_support.Stage("m16/no-test-context.ev", "no-test-context.ev")
+	fixture_support.Run([] text { "build", "-o", "no-test-context.evb", "no-test-context.ev"}, 0)
+	let result test.CommandResult = fixture_support.Run([] text { "run", "no-test-context.evb"}, 0)
+	fixture_support.Require(result.Stdout == "42\n", "command helper ran outside test context: " + result.Stdout)
+}

@@ -1,0 +1,98 @@
+module portableArtifact
+use std.fs
+use std.io
+use std.test
+use fixture_support
+use package_fixture
+
+fn expectRejectedArtifact(path text) -> text {
+	let result test.CommandResult = fixture_support.Run([] text { "run", path}, 2)
+	fixture_support.Require(result.Stdout == "" && result.Stderr != "", "invalid artifact used the wrong output channels")
+	return result.Stderr
+}
+
+fn TestM6PortableArtifactsAndCorruption() {
+	fixture_support.Stage("m6/602-language/main.ev", "a/main.ev")
+	fixture_support.Stage("m6/602-language/main.ev", "b/main.ev")
+	fixture_support.Run([] text { "build", "-o", "a/main.evb", "a/main.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "b/main.evb", "b/main.ev"}, 0)
+	fixture_support.EqualFiles("a/main.evb", "b/main.evb")
+	let original[] byte = fixture_support.ReadBytes("a/main.evb")
+	test.Assert(raw.AtomicWrite("copied-and-renamed.evb", original))
+	package_fixture.Require42("copied-and-renamed.evb")
+	let magic[] byte = fixture_support.ReadBytes("a/main.evb")
+	magic[0] = 'X'
+	test.Assert(raw.AtomicWrite("corrupt.evb", magic))
+	fixture_support.RequireText(expectRejectedArtifact("corrupt.evb"), "not an Evadney artifact; rebuild it with this ev")
+	let version[] byte = fixture_support.ReadBytes("a/main.evb")
+	version[8] = 9 // 1, 2 and 3 are all readable formats now
+	test.Assert(raw.AtomicWrite("version.evb", version))
+	expectRejectedArtifact("version.evb")
+	let checksum[] byte = fixture_support.ReadBytes("a/main.evb")
+	checksum[len(checksum) - 1] = 'X'
+	test.Assert(raw.AtomicWrite("checksum.evb", checksum))
+	expectRejectedArtifact("checksum.evb")
+	test.Assert(raw.AtomicWrite("truncated.evb", original[: len(original) - 1]))
+	expectRejectedArtifact("truncated.evb")
+	test.Assert(raw.AtomicWrite("trailing.evb", [] byte { original..., 'X'}))
+	expectRejectedArtifact("trailing.evb")
+}
+
+fn TestM6PortableLimits() {
+	let handle, open = fs.Open("oversized.evb", true)
+	test.Assert(open)
+	let block[] byte = make([] byte, 1048576)
+	for i := 0; i < 17; i ++ {
+		test.Assert(io.Write(handle, block))
+	}
+	test.Assert(fs.Close(handle))
+	fixture_support.RequireText(expectRejectedArtifact("oversized.evb"), "exceeds 16777216 bytes")
+
+	fixture_support.Stage("m6/603-runtime-bounds/main.ev", "bounds.ev")
+	fixture_support.Run([] text { "build", "-o", "bounds.evb", "bounds.ev"}, 0)
+	fixture_support.RequireText(expectRejectedArtifact("bounds.evb"), "index out of range")
+}
+
+fn TestM6PortableInitAndPublication() {
+	let invalid test.CommandResult = fixture_support.Run([] text { "init", "--package", "invalid"}, 2)
+	test.Assert(invalid.Stdout == "" &&
+	invalid.Stderr == "usage: ev init [--lib] --package PACKAGE [--release RELEASE] ROOT\n")
+	fixture_support.Run([] text { "init", "--package", "example.com/hello", "hello"}, 0)
+	fixture_support.Stage("m6/604-init/expected", "expected")
+	fixture_support.EqualFiles("expected/ev.json", "hello/ev.json")
+	fixture_support.EqualFiles("expected/src/main.ev", "hello/src/main.ev")
+	fixture_support.Run([] text { "build", "-o", "hello.evb", "hello"}, 0)
+	test.Assert(fixture_support.Run([] text { "run", "hello.evb"}, 0).Stdout == "0\n")
+	fixture_support.Run([] text { "init", "--package", "example.com/hello", "hello"}, 2)
+	fixture_support.EqualFiles("expected/ev.json", "hello/ev.json")
+
+	fixture_support.Stage("m6/602-language/main.ev", "valid.ev")
+	fixture_support.WriteText("existing.evb", "preserve\n")
+	fixture_support.Run([] text { "build", "-o", "existing.evb", "valid.ev"}, 2)
+	test.Assert(fixture_support.ReadFixtureText("existing.evb") == "preserve\n")
+	fixture_support.WriteText("rejected.ev", "module main\nfn main(\n")
+	fixture_support.Run([] text { "build", "-o", "rejected.evb", "rejected.ev"}, 1)
+	package_fixture.RequireAbsent("rejected.evb")
+
+	fixture_support.Stage("m6/607-package", "package")
+	fixture_support.Run([] text { "build", "-o", "package.evb", "package"}, 0)
+	package_fixture.Require42("package.evb")
+}
+
+fn TestM6PortableTestAndFormatter() {
+	fixture_support.Stage("m67-read-only-slice-parameters/adapted/m3", "passing")
+	fixture_support.Stage("m41/regressions/m3/failing", "failing")
+	fixture_support.Stage("m41/regressions/m3/discovery", "discovery")
+	fixture_support.RequireText(fixture_support.Run([] text { "test", "passing"}, 0).Stdout, "3 tests, 0 failures")
+	fixture_support.RequireText(fixture_support.Run([] text { "test", "failing"}, 1).Stdout, "FAIL mixed/mixed_test.ev:TestFirst")
+	fixture_support.Run([] text { "test", "discovery"}, 2)
+	test.Assert(raw.Mkdir("empty-tests"))
+	test.Assert(fixture_support.Run([] text { "test", "empty-tests"}, 0).Stdout == "0 tests, 0 failures\n")
+	fixture_support.Stage("m41/regressions/m3/format.ev", "format.ev")
+	fixture_support.Run([] text { "fmt", "--check", "format.ev"}, 1)
+	fixture_support.Run([] text { "fmt", "format.ev"}, 0)
+	fixture_support.Run([] text { "fmt", "--check", "format.ev"}, 0)
+	let formatted text = fixture_support.ReadFixtureText("format.ev")
+	fixture_support.Run([] text { "fmt", "format.ev"}, 0)
+	test.Assert(fixture_support.ReadFixtureText("format.ev") == formatted)
+}

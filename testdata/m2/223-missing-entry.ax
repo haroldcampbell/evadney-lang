@@ -1,3 +1,0 @@
-module missingEntry
-
-fn axiomEntry() -> I32 { return 42 }

@@ -292,9 +292,9 @@ function createLibraryIndex() {
     const executable = await resolveExecutable(configured, cwd, searchPath);
     if (!executable) return [];
     const directory = path.dirname(executable);
-    const roots = [path.join(directory, "src", "stdlib"), path.resolve(directory, "../lib/axiom/src/stdlib")];
+    const roots = [path.join(directory, "src", "stdlib"), path.resolve(directory, "../lib/ev/src/stdlib")];
     for (const root of roots) {
-      const file = path.join(root, module, "module.ax");
+      const file = path.join(root, module, "module.ev");
       try {
         const stat = await fs.stat(file);
         if (!stat.isFile() || stat.size > sourceLimit) return [];

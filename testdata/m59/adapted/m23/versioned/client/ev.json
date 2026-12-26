@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "package": "example.evadney/versioned_client",
+  "release": "1.0.0",
+  "source": "src",
+  "dependencies": {
+    "oldLib": {"package": "example.evadney/versioned", "release": "1.0.0", "api": "1"},
+    "newLib": {"package": "example.evadney/versioned", "release": "2.0.0", "api": "1"}
+  },
+  "apiViews": {}
+}

@@ -1,0 +1,122 @@
+module lockedViews
+use std.test
+use fixture_support
+use package_fixture
+use semantic_fixture
+
+fn stageAnswer() -> text {
+	let digests[] text = package_fixture.StageRepository("answer-repo", [] text { "m14/producer/2.0.0"})
+	requireBaselineDigest("answer-repo/snapshot.json", "1eae5aa23bc2f044994449f5a4b2ea2fc593910a30ac33a8846bf67468f8a3ea")
+	return digests[0]
+}
+
+fn requireBaselineDigest(path text, digest text) {
+	let observed text = raw.Hex(raw.SHA256(fixture_support.ReadBytes(path)))
+	fixture_support.Require(observed == digest, "baseline bytes changed for " + path + ": expected " + digest + ", observed " + observed)
+}
+
+fn TestM14LockedViewPair() {
+	let digest text = stageAnswer()
+	fixture_support.Stage("m59/adapted/m14/consumer/view-1", "view-1")
+	fixture_support.Stage("m59/adapted/m14/consumer/view-2", "view-2")
+	fixture_support.EqualFiles("view-1/src/main.ev", "view-2/src/main.ev")
+	package_fixture.Resolve("answer-repo", "cache", "view-1", 0)
+	package_fixture.RejectLocked("cache", "view-1", "hidden.evb", "example.evadney/answer@2.0.0 view 1 does not export answer.Double")
+	package_fixture.Resolve("answer-repo", "cache", "view-2", 0)
+	fixture_support.RequireText(fixture_support.ReadFixtureText("view-1/ev.lock"), "\"digest\":\"" + digest + "\"")
+	fixture_support.RequireText(fixture_support.ReadFixtureText("view-2/ev.lock"), "\"digest\":\"" + digest + "\"")
+	requireBaselineDigest("view-1/ev.lock", "3012f00f93816a6fe19daede5b96351ea9df35eda1707b92bc64f4847a332073")
+	requireBaselineDigest("view-2/ev.lock", "504dbae48ef81a5d99e4a08d989aa176d703dd41eac8d12b5377ad1517a3d8a8")
+	package_fixture.BuildLocked("cache", "view-2", "visible.evb", 0)
+	package_fixture.Require42("visible.evb")
+}
+
+fn TestM14ProducerInternalDeclarations() {
+	stageAnswer()
+	fixture_support.Stage("m59/adapted/m14/consumer/view-1", "internal")
+	let path text = "internal/src/main.ev"
+	semantic_fixture.Mutate(path, "answer.Double(21)", "answer.Answer()")
+	package_fixture.Resolve("answer-repo", "cache", "internal", 0)
+	package_fixture.BuildLocked("cache", "internal", "internal.evb", 0)
+	package_fixture.Require42("internal.evb")
+	semantic_fixture.Mutate(path, "answer.Answer()", "answer.Internal(21)")
+	package_fixture.RejectLocked("cache", "internal", "unlisted.evb", "view 1 does not export answer.Internal")
+	semantic_fixture.Mutate(path, "answer.Internal(21)", "answer.hidden(21)")
+	package_fixture.RejectLocked("cache", "internal", "private.evb", "view 1 does not export answer.hidden")
+}
+
+fn TestM14HiddenTypeDeclarations() {
+	stageAnswer()
+	fixture_support.Stage("m59/adapted/m14/consumer/view-1", "types")
+	fixture_support.Stage("m59/adapted/m17/m14/hidden-record.ev", "hidden-record.ev")
+	fixture_support.Stage("m59/adapted/m17/m14/hidden-enum.ev", "hidden-enum.ev")
+	fixture_support.WriteText("types/src/main.ev", fixture_support.ReadFixtureText("hidden-record.ev"))
+	package_fixture.Resolve("answer-repo", "cache", "types", 0)
+	package_fixture.RejectLocked("cache", "types", "record.evb", "view 1 does not export answer.Detail")
+	fixture_support.WriteText("types/src/main.ev", fixture_support.ReadFixtureText("hidden-enum.ev"))
+	package_fixture.RejectLocked("cache", "types", "enum.evb", "view 1 does not export answer.Kind")
+	fixture_support.Stage("m14/producer/2.0.0", "hidden-signature")
+	semantic_fixture.Append("hidden-signature/src/answer/answer.ev", "\nfn Reveal(value Detail) -> i32 { return value.Number }\n")
+	let result test.CommandResult = fixture_support.Run(
+	[] text { "pkg", "manifest", "view", "add-export", "1", "answer.Reveal", "--workspace", "hidden-signature"}, 1)
+	fixture_support.RequireText(result.Stderr, "type answer.Detail hidden from the view")
+}
+
+fn TestM14LockedAliasesAndTransitiveViews() {
+	stageAnswer()
+	fixture_support.Stage("m59/adapted/m14/consumer/alias", "alias")
+	package_fixture.Resolve("answer-repo", "cache", "alias", 0)
+	package_fixture.BuildLocked("cache", "alias", "alias.evb", 0)
+	package_fixture.Require42("alias.evb")
+	package_fixture.StageRepository("transitive-repo", [] text { "m14/transitive/leaf", "m59/adapted/m14/transitive/middle"})
+	requireBaselineDigest("transitive-repo/snapshot.json", "21bb50a2fcf280b5e5de6d054b64154e362cb23e1f6bf253d9033d85fbf301f0")
+	fixture_support.Stage("m59/adapted/m14/transitive/client", "transitive")
+	package_fixture.Resolve("transitive-repo", "transitive-cache", "transitive", 0)
+	package_fixture.RejectLocked("transitive-cache", "transitive", "transitive.evb",
+	"example.evadney/leaf@1.0.0 view 1 does not export leaf.Double")
+	fixture_support.Stage("m59/adapted/m14/transitive/conflict", "conflict")
+	let conflict test.CommandResult = package_fixture.Resolve("transitive-repo", "transitive-cache", "conflict", 1)
+	fixture_support.RequireText(conflict.Stderr, "conflicting dependency")
+	package_fixture.RequireAbsent("conflict/ev.lock")
+}
+
+fn workspaceInventory(root text) -> text {
+	let paths, listed = raw.ListTree(root)
+	fixture_support.Require(listed, "could not list " + root)
+	var inventory text = ""
+	for i := 0; i < len(paths); i ++ {
+		inventory += raw.Hex(raw.SHA256(fixture_support.ReadBytes(root + "/" + paths[i]))) + "  " + paths[i] + "\n"
+	}
+	return inventory
+}
+
+fn TestM14LockedBuildFailureControls() {
+	let digest text = stageAnswer()
+	fixture_support.Stage("m59/adapted/m14/consumer/view-1", "unavailable")
+	semantic_fixture.Mutate("unavailable/ev.json", "\"api\": \"1\"", "\"api\": \"3\"")
+	let unavailable test.CommandResult = package_fixture.Resolve("answer-repo", "unavailable-cache", "unavailable", 1)
+	fixture_support.RequireText(unavailable.Stderr, "unavailable API view 3")
+	package_fixture.RequireAbsent("unavailable/ev.lock")
+	package_fixture.RequireAbsent("unavailable-cache")
+
+	fixture_support.Stage("m59/adapted/m14/consumer/view-1", "stale")
+	package_fixture.Resolve("answer-repo", "stale-cache", "stale", 0)
+	let original text = fixture_support.ReadFixtureText("stale/ev.lock")
+	semantic_fixture.Mutate("stale/ev.json", "\"api\": \"1\"", "\"api\": \"2\"")
+	package_fixture.RejectLocked("stale-cache", "stale", "stale.evb", "stale or invalid lockfile")
+	fixture_support.Require(fixture_support.ReadFixtureText("stale/ev.lock") == original, "stale lock changed")
+
+	fixture_support.Stage("m59/adapted/m14/consumer/view-2", "corrupt")
+	package_fixture.Resolve("answer-repo", "corrupt-cache", "corrupt", 0)
+	semantic_fixture.Append("corrupt-cache/sha256/" + digest + "/src/answer/answer.ev", "// corrupt\n")
+	let corrupt text = workspaceInventory("corrupt-cache")
+	package_fixture.RejectLocked("corrupt-cache", "corrupt", "corrupt.evb", "corrupt payload")
+	fixture_support.Require(workspaceInventory("corrupt-cache") == corrupt, "corrupt cache changed")
+
+	fixture_support.Stage("m14/controls/direct.ev", "direct.ev")
+	fixture_support.Stage("m14/controls/no-dependency", "no-dependency")
+	fixture_support.Run([] text { "build", "-o", "direct.evb", "direct.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "no-dependency.evb", "no-dependency"}, 0)
+	package_fixture.Require42("direct.evb")
+	package_fixture.Require42("no-dependency.evb")
+}

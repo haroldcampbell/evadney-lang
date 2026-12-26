@@ -14,7 +14,7 @@ deep caught
 fault 1 survived cleanups
 
 --- stderr
-runtime: uncaught exception main.Fault at g6_cleanup_edges.ax:167-185
+runtime: uncaught exception main.Fault at g6_cleanup_edges.ev:167-185
   in main.fault
   in main.recurse
   in main.recurse

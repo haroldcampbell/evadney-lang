@@ -1,4 +1,4 @@
-# Axiom language examples
+# Evadney language examples
 
 These programs use the installed distribution and build on the language and
 library features shipped through M5.
@@ -11,7 +11,7 @@ library features shipped through M5.
 | [HTTP JSON service](http-json-service/) | Bounded requests, deadlines, graceful shutdown, metrics, and network authority |
 | [Wire interchange](wire-interchange/) | Protocol Buffers, MessagePack and gob value round trips |
 
-From the `axiom-lang` root on Apple Silicon macOS, install the checked-in M6
+From the `evadney-lang` root on Apple Silicon macOS, install the checked-in M6
 distribution and set up a scratch directory. Go, Python and Apple SDKs are not
 used by these commands.
 
@@ -23,7 +23,7 @@ out=$(mktemp -d)
 ```
 
 Run the commands in each example's README from the same shell and directory.
-Axiom refuses to overwrite an existing artifact, so use a fresh `out`
+Evadney refuses to overwrite an existing artifact, so use a fresh `out`
 directory when rebuilding.
 
 ## Verify and maintain the examples
@@ -31,7 +31,7 @@ directory when rebuilding.
 Run the example tests with the installed release from the child checkout.
 
 ```sh
-axiom test --fixtures . test/examples
+ev test --fixtures . test/examples
 ```
 
 At each language milestone, verify the examples with the new installed compiler.

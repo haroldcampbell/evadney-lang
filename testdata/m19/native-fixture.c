@@ -9,7 +9,7 @@ static int32_t uses;
 
 __attribute__((constructor))
 static void record_load(void) {
-    const char *path = getenv("AXIOM_FFI_LOAD_MARKER");
+    const char *path = getenv("EV_FFI_LOAD_MARKER");
     if (path) {
         FILE *marker = fopen(path, "w");
         if (marker) {

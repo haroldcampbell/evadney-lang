@@ -1,9 +1,9 @@
 # Release qualification recipe, version 3 (M54).
 #
-# The recipe says what a release builds and tests. `axiom qualify` derives
+# The recipe says what a release builds and tests. `ev qualify` derives
 # every stage, edge, timeout and memory floor from it. Run
-# `axiom qualify plan --help` for the meaning of each key and
-# `axiom qualify plan --root .` to see the derived plan.
+# `ev qualify plan --help` for the meaning of each key and
+# `ev qualify plan --root .` to see the derived plan.
 version: 3
 target: "darwin/arm64"
 environment: ["LC_ALL=C", "LANG=C", "COPYFILE_DISABLE=1"]
@@ -17,15 +17,15 @@ bootstrap:
   fixedPoint: 1
   products:
     runner:
-      source: "bootstrap/native.runner.ax"
-      linker: "bootstrap/native.backend.ax"
+      source: "bootstrap/native.runner.ev"
+      linker: "bootstrap/native.backend.ev"
       selfTest:
         args: ["--native-self-test"]
         exit: 42
     compiler:
-      source: "bootstrap/compiler.ax"
+      source: "bootstrap/compiler.ev"
     toolchain:
-      source: "bootstrap/toolchain.ax"
+      source: "bootstrap/toolchain.ev"
 
 distribution:
   assemble: "scripts/rebuild-m61.sh"
@@ -36,7 +36,7 @@ distribution:
   verifierExclusions: [".git", "historical", "bin"]
 
 tests:
-  # min(cores - 2, 8), admitted by free memory. AXIOM_VERIFY_LANES overrides.
+  # min(cores - 2, 8), admitted by free memory. EV_VERIFY_LANES overrides.
   lanes: "auto"
   suites:
     regressions:
@@ -55,12 +55,12 @@ tests:
       fixtures: "."
       target: "test/examples"
     reference:
-      inputs: ["examples", "verify_examples_test.ax"]
-      target: "verify_examples_test.ax"
+      inputs: ["examples", "verify_examples_test.ev"]
+      target: "verify_examples_test.ev"
       tests: 17
   # Timing-sensitive files run one at a time, in their own lane.
   isolated:
-    m29_process_test.ax: 5
-    m36_watch_test.ax: 5
-    m43_concurrency_test.ax: 5
-    m47_orchestration_test.ax: 1
+    m29_process_test.ev: 5
+    m36_watch_test.ev: 5
+    m43_concurrency_test.ev: 5
+    m47_orchestration_test.ev: 1

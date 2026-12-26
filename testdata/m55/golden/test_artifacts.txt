@@ -1,12 +1,12 @@
 exit 1
 --- stdout
-FAIL sample/sample_test.ax:TestExceptionIsReported
-FAIL sample/sample_test.ax:TestFailureIsReported
-PASS sample/sample_test.ax:TestOutputIsCaptured
+FAIL sample/sample_test.ev:TestExceptionIsReported
+FAIL sample/sample_test.ev:TestFailureIsReported
+PASS sample/sample_test.ev:TestOutputIsCaptured
 3 tests, 2 failures
 
 --- stderr
-sample_test.ax:14: uncaught exception sample.Stop at sample_test.ax:285-299
+sample_test.ev:14: uncaught exception sample.Stop at sample_test.ev:282-296
   in sample.TestExceptionIsReported
-sample_test.ax:11: TestFailureIsReported: Assert: assertion failed: expected true, got false
+sample_test.ev:11: TestFailureIsReported: Assert: assertion failed: expected true, got false
 

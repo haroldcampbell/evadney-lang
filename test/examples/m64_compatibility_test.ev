@@ -1,0 +1,112 @@
+module m64Compatibility
+use std.test
+
+fn split(value text, delimiter byte) -> [] text {
+	var parts[] text = [] text {}
+	var start int = 0
+	for i := 0; i < len(value); i ++ {
+		if value[i] == delimiter {
+			parts = append(parts, value[start: i])
+			start = i + 1
+		}
+	}
+	return append(parts, value[start:])
+}
+
+fn run(args[] text) -> text {
+	let result test.CommandResult = test.RunEv(args)
+	if result.Outcome != test.CommandOutcome.Exited || result.ExitStatus != 0 {
+		raw.TestFail(args[0] + " failed: " + result.Stderr)
+	}
+	return result.Stdout
+}
+
+// abf3Digest is the accepted ABF v3 artifact of a fixture (M55 A3). The
+// digests in compatibility.tsv pin the retired walker format (M55 EQ-03);
+// its stdout and argument columns still apply.
+fn abf3Digest(fixture text) -> text {
+	if ! test.WorkspaceExists("accepted-abf3.tsv") {
+		test.Assert(test.StageFixture("testdata/m55/a3/accepted-abf3.tsv", "accepted-abf3.tsv"))
+	}
+	let table, read = raw.ReadText("accepted-abf3.tsv", 65536)
+	test.Assert(read)
+	let rows[] text = split(table, '\n')
+	let key text = "m64:" + fixture + "|"
+	for i := 0; i < len(rows); i ++ {
+		if len(rows[i]) > len(key) && rows[i][: len(key)] == key { return rows[i][len(key):]}
+	}
+	raw.TestFail("no accepted ABF v3 artifact for " + fixture)
+	return ""
+}
+
+fn word(bytes[] byte, at int) -> int {
+	return int(bytes[at]) | int(bytes[at + 1]) << 8 | int(bytes[at + 2]) << 16 | int(bytes[at + 3]) << 24
+}
+
+// M67 moves source locations in wire's migrated declarations and calls.
+// Compare the rest of the payload, including the compiler generation.
+fn wirePayloadDigest(artifact[] byte) -> text {
+	let payload[] byte = artifact[52:]
+	for index := 0; index < word(payload, 16); index ++ {
+		let section int = 20 + index * 16
+		if word(payload, section) != 8 { continue}
+		let start int = word(payload, section + 4)
+		let end int = start + word(payload, section + 8)
+		for at := start; at < end; at ++ { payload[at] = 0}
+		return raw.Hex(raw.SHA256(payload))
+	}
+	raw.TestFail("missing source spans in wire fixture")
+	return ""
+}
+
+fn TestM64PortableCompatibility() {
+	test.Assert(test.StageFixture("testdata/m17/m64/compatibility.tsv", "compatibility.tsv"))
+	let table, read = raw.ReadText("compatibility.tsv", 4096)
+	test.Assert(read)
+	let rows[] text = split(table, '\n')
+	for i := 0; i < len(rows); i ++ {
+		let row text = rows[i]
+		if row != "" && row[0] != '#' {
+			let fields[] text = split(row, '|')
+			test.Assert(len(fields) == 4 || len(fields) == 5)
+			let destination text = "case-" + raw.Decimal(i)
+			var source text = destination + "/main.ev"
+			let fixture text = fields[0]
+			// Keep the original corpus keys. Stage the inputs with explicit
+			// record grants for compilation, as the toolchain tests do.
+			var staged text = fixture
+			if fixture == "testdata/m65/646-backed" || fixture == "testdata/m67/652-portable/evaluate-once.ev" {
+				staged = "testdata/m70-records-are-values/adapted/" + fixture[len("testdata/"):]
+			}
+			if len(fixture) > 3 && fixture[len(fixture) - 3:] == ".ev" {
+				source = destination + ".ev"
+				test.Assert(test.StageFixture(staged, source))
+			} else {
+				test.Assert(test.StageFixture(staged, destination))
+			}
+			let artifact text = destination + ".evb"
+			run([] text { "build", "-o", artifact, source})
+			let data, loaded = raw.ReadBytes(artifact, 1048576)
+			test.Assert(loaded)
+			var actual text = raw.Hex(raw.SHA256(data))
+			var expected text = abf3Digest(fixture)
+			if fixture == "lang-examples/wire-interchange" {
+				actual = wirePayloadDigest(data)
+				// Same normalized generation-6 payload from two independent roots.
+				expected = "53f7b41133707ff3e7bab5fc72160e41637a58599e1b7e844a05bd96d0609622"
+			}
+			if actual != expected {
+				raw.TestFail(fixture + " differs from the approved artifact: " + actual)
+			}
+			var args[] text = [] text { "run", artifact}
+			if fields[3] != "" {
+				args = append(args, "--")
+				args = append(args, fields[3])
+			}
+			let stdout text = run(args)
+			if stdout != fields[2] + "\n" {
+				raw.TestFail(fixture + " differs from M6.4 stdout: " + stdout)
+			}
+		}
+	}
+}

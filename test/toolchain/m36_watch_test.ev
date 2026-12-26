@@ -1,0 +1,73 @@
+module m36Watch
+use std.test
+use fixture_support
+
+fn stageWatch() {
+	fixture_support.Stage("m36/package", "watch")
+	fixture_support.Stage("m36/editor.ev", "editor.ev")
+	fixture_support.Run([] text { "build", "-o", "editor.evb", "editor.ev"}, 0)
+}
+
+fn watchCommand(environment[] text) -> test.Command{
+	return test.Command{ Args: [] text { "build", "--watch", "-o", "watched.evb", "watch"},
+		Environment: [] text { environment..., "EV_WATCH_TEST_MODE=1"}}
+}
+
+fn TestM36WatchCoalescesAndPreservesLastGoodArtifact() {
+	stageWatch()
+	let watched, edited = test.RunEvPair(watchCommand([] text {}),
+	test.Command{ Args: [] text { "run", "editor.evb", "--", "edit"}})
+	fixture_support.Require(watched.Outcome == test.CommandOutcome.Exited && watched.ExitStatus == 0,
+	"watch failed: " + watched.Stderr)
+	fixture_support.Require(edited.Outcome == test.CommandOutcome.Exited && edited.ExitStatus == 0,
+	"editor failed: " + edited.Stderr)
+	fixture_support.RequireText(watched.Stderr, "watch: source rejected; preserving the last artifact")
+	fixture_support.RequireText(watched.Stderr, "watch: published watched.evb")
+	let final test.CommandResult = fixture_support.Run([] text { "run", "watched.evb"}, 0)
+	fixture_support.Require(final.Stdout == "42\n", "watch did not publish the latest stable input")
+	fixture_support.Require(!test.WorkspaceExists("watched.evb.ev-watch.lock"), "watch ownership residue remained")
+}
+
+fn TestM36WatchRejectsOccupiedAndCompetingOwners() {
+	fixture_support.Stage("m36/package", "watch")
+	fixture_support.WriteText("watched.evb", "sentinel\n")
+	let occupied test.CommandResult = fixture_support.Run([] text { "build", "--watch", "-o", "watched.evb", "watch"}, 2)
+	fixture_support.RequireText(occupied.Stderr, "output path is occupied by file: watched.evb")
+	fixture_support.Require(fixture_support.ReadFixtureText("watched.evb") == "sentinel\n", "occupied output changed")
+	raw.Remove("watched.evb")
+	let first, second = test.RunEvPair(watchCommand([] text {}), watchCommand([] text {}))
+	fixture_support.Require(first.Outcome == test.CommandOutcome.Exited && second.Outcome == test.CommandOutcome.Exited,
+	"competing watch did not exit normally")
+	fixture_support.Require((first.ExitStatus == 0 && second.ExitStatus == 2) ||
+	(first.ExitStatus == 2 && second.ExitStatus == 0), "expected one watch owner")
+	var loser test.CommandResult = first
+	if second.ExitStatus == 2 { loser = second}
+	fixture_support.RequireText(loser.Stderr, "another session owns watched.evb")
+}
+
+fn TestM36WatchPreservesOutputOnPublicationFailure() {
+	stageWatch()
+	let watched, edited = test.RunEvPair(watchCommand([] text { "EV_WATCH_FAIL_PUBLISH=1"}),
+	test.Command{ Args: [] text { "run", "editor.evb", "--", "edit"}})
+	fixture_support.Require(watched.Outcome == test.CommandOutcome.Exited && watched.ExitStatus == 0,
+	"publication-failure watch failed: " + watched.Stderr)
+	fixture_support.Require(edited.Outcome == test.CommandOutcome.Exited && edited.ExitStatus == 0,
+	"publication-failure editor failed: " + edited.Stderr)
+	fixture_support.RequireText(watched.Stderr, "injected publication failure; preserving the last artifact")
+	let preserved test.CommandResult = fixture_support.Run([] text { "run", "watched.evb"}, 0)
+	fixture_support.Require(preserved.Stdout == "41\n", "publication failure changed last-good output")
+}
+
+fn TestM36WatchStopsWhenDestinationIsDisqualified() {
+	stageWatch()
+	let watched, edited = test.RunEvPair(watchCommand([] text {}),
+	test.Command{ Args: [] text { "run", "editor.evb", "--", "disqualify"}})
+	fixture_support.Require(watched.Outcome == test.CommandOutcome.Exited && watched.ExitStatus == 2,
+	"disqualified watch status changed: " + watched.Stderr)
+	fixture_support.Require(edited.Outcome == test.CommandOutcome.Exited && edited.ExitStatus == 0,
+	"disqualifying editor failed")
+	fixture_support.RequireText(watched.Stderr, "output ownership was lost: watched.evb")
+	fixture_support.Require(fixture_support.ReadFixtureText("watched.evb") == "external writer\n",
+	"watch replaced a disqualified destination")
+	fixture_support.Require(!test.WorkspaceExists("watched.evb.ev-watch.lock"), "disqualified watch left ownership residue")
+}

@@ -1,8 +1,32 @@
-# Axiom release history
+# Evadney release history
 
-This history records changes between qualified releases. Run `axiom --version`
+This history records changes between qualified releases. Run `ev --version`
 to identify the installed release ID, target, and build fingerprint.
+Evadney was called Axiom until M76; entries before M76 use the names of
+their time.
 See [Install and use](README.md#install-and-use) for the current setup.
+
+## M76 · Axiom is now Evadney
+
+- **Breaking change: rename and rebuild everything.** The command is `ev`,
+  sources are `.ev` files, artifacts are `.evb` files, and packages use
+  `ev.json` and `ev.lock`. Every `AXIOM_NAME` variable is now `EV_NAME`,
+  diagnostics are `EV101`–`EV107`, and an installation is `bin/ev`,
+  `lib/ev/` and `share/ev/`. The old names are no longer recognized.
+- Generation 7 artifacts start with `EVADNEYB`. The runner refuses
+  generation 6 and older artifacts with a rebuild hint.
+- The VS Code extension is `evadney-language` 0.9.0, for the `evadney`
+  language; its settings are `ev.executable` and `ev.checkOnSave`.
+
+| Previous name | Now |
+| --- | --- |
+| `axiom build`, `axiom run` | `ev build`, `ev run` |
+| `main.ax`, `module.ax`, `*_test.ax` | `main.ev`, `module.ev`, `*_test.ev` |
+| `out.axb` | `out.evb` |
+| `axiom.json`, `axiom.lock` | `ev.json`, `ev.lock` |
+| `AXIOM_CAPABILITIES` and every `AXIOM_*` | `EV_CAPABILITIES` and `EV_*` |
+| `AX101`–`AX107` | `EV101`–`EV107` |
+| `// axiom:driver` | `// ev:driver` |
 
 ## M76 S01 · Evadney names accepted
 

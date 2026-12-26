@@ -5,11 +5,11 @@ cells appear as `#`, dead cells as `.`. The middle three cells start in a
 horizontal line, turn vertical, then return to the starting pattern. Cells
 beyond the board count as dead.
 
-With the [example setup](../README.md) in place, run from `axiom-lang`.
+With the [example setup](../README.md) in place, run from `evadney-lang`.
 
 ```sh
-axiom build -o "$out/life" lang-examples/game-of-life/main.ax
-axiom run "$out/life"
+ev build -o "$out/life" lang-examples/game-of-life/main.ev
+ev run "$out/life"
 ```
 
 ## Read the code

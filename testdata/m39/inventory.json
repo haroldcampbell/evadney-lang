@@ -5,8 +5,8 @@
       "id": "AXS-calls-static",
       "form": "A qualified static call resolves its declaration.",
       "reference": "05-syntax.md#modules-imports-and-visibility",
-      "accept": {"tests": ["module/calls_test.ax:TestAccept"]},
-      "reject": {"tests": ["module/calls_test.ax:TestReject"]}
+      "accept": {"tests": ["module/calls_test.ev:TestAccept"]},
+      "reject": {"tests": ["module/calls_test.ev:TestReject"]}
     }
   ]
 }

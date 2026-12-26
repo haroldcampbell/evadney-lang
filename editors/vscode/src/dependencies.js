@@ -33,7 +33,7 @@ function importContext(before) {
   return undefined;
 }
 
-// packageList reads the output of axiom pkg find --json.
+// packageList reads the output of ev pkg find --json.
 function packageList(stdout) {
   try {
     const value = JSON.parse(stdout);
@@ -81,7 +81,7 @@ function importGroup(source, key, skipStart, skipEnd) {
 
 // importEdits turns the use line from lineStart to lineEnd into an import of
 // module from key. When the file already imports from key, the line goes and
-// the module joins that import; axiom fmt sorts it later.
+// the module joins that import; ev fmt sorts it later.
 function importEdits(source, lineStart, lineEnd, key, module) {
   const group = importGroup(source, key, lineStart, lineEnd);
   if (!group) return { line: `from ${key} use ${module}`, edits: [] };

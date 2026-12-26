@@ -1,0 +1,84 @@
+module m37Hints
+use std.test
+use std.text
+use fixture_support
+
+fn stageHint() {
+	fixture_support.Stage("m37/3705-missing-prefix.ev", "hint.ev")
+}
+
+fn hintedBuild(path text, output text, format text) -> test.CommandResult{
+	return test.RunEvWith(test.Command{ Args: [] text { "build", "-o", output, path},
+		Environment: [] text { "EV_DIAGNOSTIC_FORMAT=" + format}})
+}
+
+fn TestM37Case3705AdvisoryPreservesArtifacts() {
+	stageHint()
+	let standard test.CommandResult = fixture_support.Run([] text { "build", "-o", "default.evb", "hint.ev"}, 0)
+	let enabled test.CommandResult = fixture_support.Run([] text { "build", "--hints", "on", "-o", "on.evb", "hint.ev"}, 0)
+	let disabled test.CommandResult = fixture_support.Run([] text { "build", "--hints", "off", "-o", "off.evb", "hint.ev"}, 0)
+	fixture_support.RequireText(standard.Stderr, "insert $ before the opening quote")
+	test.Assert(standard.Stderr == enabled.Stderr && enabled.Stdout == "" && disabled.Stderr == "")
+	fixture_support.EqualFiles("default.evb", "on.evb")
+	fixture_support.EqualFiles("default.evb", "off.evb")
+	test.Assert(fixture_support.Run([] text { "run", "off.evb"}, 0).Stdout == "Unable to read file ${filename}\n")
+	let source text = fixture_support.ReadFixtureText("hint.ev")
+	let start int = text.Index(source, "\"Unable")
+	fixture_support.WriteText("hint.ev", source[: start] + "$" + source[start:])
+	test.Assert(fixture_support.Run([] text { "build", "-o", "interpolated.evb", "hint.ev"}, 0).Stderr == "")
+	test.Assert(fixture_support.Run([] text { "run", "interpolated.evb"}, 0).Stdout == "Unable to read file post.html\n")
+}
+
+fn TestM37Case3706LexicalEvidenceAndPackageWatch() {
+	fixture_support.Stage("m37/3706-literal-controls.ev", "control.ev")
+	test.Assert(fixture_support.Run([] text { "build", "-o", "control.evb", "control.ev"}, 0).Stderr == "")
+	fixture_support.Stage("m59/adapted/m33/package", "package")
+	stageHint()
+	fixture_support.WriteText("package/src/main.ev", fixture_support.ReadFixtureText("hint.ev"))
+	let built test.CommandResult = fixture_support.Run([] text { "build", "-o", "package.evb", "package"}, 0)
+	fixture_support.RequireText(built.Stderr, "package/src/main.ev:")
+	for index := 0; index < 2; index ++ {
+		var setting text = "on"
+		if index == 1 { setting = "off"}
+		let watched test.CommandResult = test.RunEvWith(test.Command{
+			Args: [] text { "build", "--watch", "--hints", setting, "-o", setting + ".evb", "package"},
+			Environment: [] text { "EV_WATCH_TEST_MODE=1"}})
+		fixture_support.Require(watched.ExitStatus == 0, watched.Stderr)
+		test.Assert(text.Contains(watched.Stderr, "advice.interpolation-prefix") == (index == 0))
+	}
+}
+
+fn TestM37Case3707AdvisorySpansAndErrorParity() {
+	stageHint()
+	let body text = "// 🚀\r\n" + fixture_support.ReadFixtureText("hint.ev")
+	fixture_support.WriteText("hint.ev", body)
+	let expected int = text.Index(body, "\"Unable")
+	let ending int = expected + len("\"Unable to read file ${filename}\\n\"")
+	let value test.CommandResult = hintedBuild("hint.ev", "json.evb", "json-v1")
+	fixture_support.Require(value.ExitStatus == 0, value.Stderr)
+	fixture_support.RequireText(value.Stderr, `"kind":"advice.interpolation-prefix"`)
+	fixture_support.RequireText(value.Stderr, `"primary":{"path":"hint.ev","start":` + raw.Decimal(expected) + `,"end":` + raw.Decimal(ending) + "}")
+	fixture_support.RequireText(value.Stderr, `"insertion":{"offset":` + raw.Decimal(expected) + `,"text":"$"}`)
+	test.Assert(hintedBuild("hint.ev", "legacy.evb", "json").Stderr == "")
+	fixture_support.WriteText("hint.ev", body[: expected] + "$" + body[expected:])
+	test.Assert(hintedBuild("hint.ev", "edited.evb", "json-v1").Stderr == "")
+	test.Assert(fixture_support.Run([] text { "run", "edited.evb"}, 0).Stdout == "Unable to read file post.html\n")
+	fixture_support.WriteText("hint.ev", body + "\nfn bad() -> i32 { return false }\n")
+	let on test.CommandResult = hintedBuild("hint.ev", "rejected.evb", "json-v1")
+	let off test.CommandResult = test.RunEvWith(test.Command{
+		Args: [] text { "build", "--hints", "off", "-o", "rejected.evb", "hint.ev"},
+		Environment: [] text { "EV_DIAGNOSTIC_FORMAT=json-v1"}})
+	test.Assert(on.ExitStatus == 1 && off.ExitStatus == 1 && on.Stderr == off.Stderr)
+	test.Assert(!text.Contains(on.Stderr, "advice.interpolation-prefix") && ! test.WorkspaceExists("rejected.evb"))
+}
+
+fn TestM37Case3708UsageAndPublicationFailure() {
+	stageHint()
+	fixture_support.Run([] text { "build", "--hints", "bad", "-o", "absent.evb", "hint.ev"}, 2)
+	test.Assert(!test.WorkspaceExists("absent.evb"))
+	fixture_support.WriteText("occupied.evb", "sentinel")
+	let denied test.CommandResult = fixture_support.Run([] text { "build", "-o", "occupied.evb", "hint.ev"}, 2)
+	fixture_support.RequireText(denied.Stderr, "output path is occupied: occupied.evb")
+	test.Assert(!text.Contains(denied.Stderr, "advice.interpolation-prefix"))
+	test.Assert(fixture_support.ReadFixtureText("occupied.evb") == "sentinel")
+}

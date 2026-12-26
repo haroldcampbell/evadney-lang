@@ -1,0 +1,5 @@
+module helper
+
+fn Value() -> text {
+	return "// ev:driver is data in an imported unit"
+}

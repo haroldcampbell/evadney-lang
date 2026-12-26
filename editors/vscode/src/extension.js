@@ -20,12 +20,12 @@ let requestNumber = 0;
 let outputChannel;
 
 function config(document) {
-  return vscode.workspace.getConfiguration("axiom", document.uri);
+  return vscode.workspace.getConfiguration("ev", document.uri);
 }
 
 function executable(document) {
-  const configured = String(config(document).get("executable", "axiom")).trim();
-  return configured || "axiom";
+  const configured = String(config(document).get("executable", "ev")).trim();
+  return configured || "ev";
 }
 
 function workspaceFolder(document) {
@@ -38,7 +38,7 @@ function workingDirectory(document) {
 
 function trusted(operation, scheme) {
   if (tooling.toolingAllowed(vscode.workspace.isTrusted, scheme)) return true;
-  void vscode.window.showWarningMessage(`Axiom ${operation} is disabled in Restricted Mode.`);
+  void vscode.window.showWarningMessage(`Evadney ${operation} is disabled in Restricted Mode.`);
   return false;
 }
 
@@ -86,7 +86,7 @@ async function formatDocument(document, cancellation) {
   const version = document.version;
   const source = document.getText();
   const suffix = crypto.randomBytes(8).toString("hex");
-  const scratch = path.join(path.dirname(document.uri.fsPath), `.axiom-format-${process.pid}-${suffix}.ax`);
+  const scratch = path.join(path.dirname(document.uri.fsPath), `.ev-format-${process.pid}-${suffix}.ev`);
   let created = false;
   try {
     const handle = await fsp.open(scratch, "wx", 0o600);
@@ -101,7 +101,7 @@ async function formatDocument(document, cancellation) {
   } catch (error) {
     if (!cancellation.isCancellationRequested) {
       outputChannel?.appendLine(`[${new Date().toISOString()}] ${error.stack || error.message}`);
-      void vscode.window.showErrorMessage(`Axiom formatting failed: ${error.message}`);
+      void vscode.window.showErrorMessage(`Evadney formatting failed: ${error.message}`);
     }
     return [];
   } finally {
@@ -111,7 +111,7 @@ async function formatDocument(document, cancellation) {
 
 function registerStandardLibraryHelp(context) {
   const libraryMembers = stdlibHelp.createLibraryIndex();
-  const selector = { language: "axiom", scheme: "file" };
+  const selector = { language: "evadney", scheme: "file" };
   const allowed = (document, cancellation) =>
     tooling.toolingAllowed(vscode.workspace.isTrusted, document.uri.scheme) &&
     !cancellation.isCancellationRequested &&
@@ -179,7 +179,7 @@ async function findWorkspaceRoute(document) {
   const boundary = path.resolve(folder.uri.fsPath);
   let current = path.dirname(document.uri.fsPath);
   while (current === boundary || current.startsWith(`${boundary}${path.sep}`)) {
-    const manifestPath = path.join(current, "axiom.json");
+    const manifestPath = path.join(current, "ev.json");
     try {
       const manifest = JSON.parse(await fsp.readFile(manifestPath, "utf8"));
       if (typeof manifest?.source !== "string") {
@@ -213,7 +213,7 @@ async function savedSnapshot(route, document) {
     files.set(file, digest(await fsp.readFile(file)));
     return files;
   }
-  const manifest = path.join(route.root, "axiom.json");
+  const manifest = path.join(route.root, "ev.json");
   files.set(manifest, digest(await fsp.readFile(manifest)));
   const directories = [route.sourceRoot];
   while (directories.length) {
@@ -221,7 +221,7 @@ async function savedSnapshot(route, document) {
     for (const entry of await fsp.readdir(directory, { withFileTypes: true })) {
       const file = path.join(directory, entry.name);
       if (entry.isDirectory()) directories.push(file);
-      else if (entry.isFile() && entry.name.endsWith(".ax") && !entry.name.startsWith(".axiom-format-")) {
+      else if (entry.isFile() && entry.name.endsWith(".ev") && !entry.name.startsWith(".ev-format-")) {
         files.set(file, digest(await fsp.readFile(file)));
       }
     }
@@ -280,11 +280,11 @@ async function renderDiagnostics(records, route, document, checked) {
     const uri = primary.document.uri;
     const diagnostic = new vscode.Diagnostic(
       primary.range,
-      record.message || "Axiom source error",
+      record.message || "Evadney source error",
       severity(record.severity)
     );
     diagnostic.code = record.code;
-    diagnostic.source = "Axiom";
+    diagnostic.source = "Evadney";
     const hints = Array.isArray(record.hints) ? record.hints.filter((hint) => !diagnostic.message.includes(hint)) : [];
     if (hints.length) diagnostic.message += `\n${hints.join("\n")}`;
     const missing = route.kind === "package" ? dependencies.missingDependency(record) : undefined;
@@ -305,21 +305,21 @@ async function renderDiagnostics(records, route, document, checked) {
 }
 
 async function checkDocument(document, collection, channel, automatic = false) {
-  if (document.languageId !== "axiom" || document.uri.scheme !== "file") return;
+  if (document.languageId !== "evadney" || document.uri.scheme !== "file") return;
   if (!trusted("checking", document.uri.scheme)) return;
   const request = ++requestNumber;
   documentRequests.set(document, request);
   const version = document.version;
   if (document.isDirty) {
     collection.delete(document.uri);
-    if (!automatic) void vscode.window.showWarningMessage("Save the Axiom file before checking it.");
+    if (!automatic) void vscode.window.showWarningMessage("Save the Evadney file before checking it.");
     return;
   }
   const route = await findWorkspaceRoute(document);
   if (documentRequests.get(document) !== request || document.isClosed || document.isDirty || document.version !== version) return;
   if (route.kind === "unsupported") {
     collection.delete(document.uri);
-    void vscode.window.showErrorMessage(`Axiom check failed: ${route.message}`);
+    void vscode.window.showErrorMessage(`Evadney check failed: ${route.message}`);
     return;
   }
   const scope = `${route.kind}:${route.kind === "file" ? document.uri.fsPath : route.root}`;
@@ -332,7 +332,7 @@ async function checkDocument(document, collection, channel, automatic = false) {
   const current = () => checks.get(scope) === check && !controller.signal.aborted &&
     documentRequests.get(document) === request && !document.isClosed && !document.isDirty && document.version === version;
   const args = ["check", route.kind === "package" ? route.root : document.uri.fsPath];
-  const env = { ...process.env, AXIOM_DIAGNOSTIC_FORMAT: "json-v1" };
+  const env = { ...process.env, EV_DIAGNOSTIC_FORMAT: "json-v1" };
   try {
     const snapshot = await savedSnapshot(route, document);
     if (!current()) return;
@@ -378,18 +378,18 @@ async function checkDocument(document, collection, channel, automatic = false) {
     if (current()) {
       channel.appendLine(`[${new Date().toISOString()}] ${error.stack || error.message}`);
       channel.show(true);
-      void vscode.window.showErrorMessage(`Axiom check failed: ${error.message}`);
+      void vscode.window.showErrorMessage(`Evadney check failed: ${error.message}`);
     }
   } finally {
     if (checks.get(scope) === check) checks.set(scope, { request });
   }
 }
 
-// addDependency records one package in axiom.json. The command line tool owns
+// addDependency records one package in ev.json. The command line tool owns
 // the edit, so the editor and the terminal write the same entry.
 async function addDependency(root, key, target, document, recheck) {
   if (!trusted("package editing", "file")) return false;
-  const manifestPath = path.join(root, "axiom.json");
+  const manifestPath = path.join(root, "ev.json");
   if (vscode.workspace.textDocuments.some((item) => item.isDirty && item.uri.fsPath === manifestPath)) {
     void vscode.window.showWarningMessage(`Save ${manifestPath}, then add ${key} again.`);
     return false;
@@ -406,18 +406,18 @@ async function addDependency(root, key, target, document, recheck) {
     }
     const result = await run(executable(document), args, options);
     if (result.code !== 0) throw new Error(result.stderr.trim() || `toolchain exited ${result.code}`);
-    vscode.window.setStatusBarMessage(`Axiom: added ${key} to axiom.json`, 5000);
+    vscode.window.setStatusBarMessage(`Evadney: added ${key} to ev.json`, 5000);
     await recheck(document);
     return true;
   } catch (error) {
-    void vscode.window.showErrorMessage(`Axiom could not add ${key}: ${error.message}`);
+    void vscode.window.showErrorMessage(`Evadney could not add ${key}: ${error.message}`);
     return false;
   }
 }
 
 function registerDependencies(context, recheck) {
-  const selector = { language: "axiom", scheme: "file" };
-  context.subscriptions.push(vscode.commands.registerCommand("axiom.addDependency",
+  const selector = { language: "evadney", scheme: "file" };
+  context.subscriptions.push(vscode.commands.registerCommand("ev.addDependency",
     (root, key, target, document) => addDependency(root, key, target, document, recheck)));
 
   context.subscriptions.push(vscode.languages.registerCompletionItemProvider(selector, {
@@ -453,10 +453,10 @@ function registerDependencies(context, recheck) {
             vscode.TextEdit.replace(new vscode.Range(document.positionAt(edit.start), document.positionAt(edit.end)), edit.text));
         }
         if (choice.add) {
-          item.detail = "Adds the package to axiom.json";
+          item.detail = "Adds the package to ev.json";
           item.command = {
-            command: "axiom.addDependency",
-            title: "Add to axiom.json",
+            command: "ev.addDependency",
+            title: "Add to ev.json",
             arguments: [route.root, choice.add.key, choice.add.path, document]
           };
         }
@@ -470,10 +470,10 @@ function registerDependencies(context, recheck) {
       return (missingDependencies.get(document.uri.toString()) || [])
         .filter((fix) => fix.range.intersection(range))
         .flatMap(({ dependency, candidates, root }) => candidates.map((target) => {
-          const title = `Add ${dependency} to axiom.json` + (candidates.length > 1 ? ` from ${target}` : "");
+          const title = `Add ${dependency} to ev.json` + (candidates.length > 1 ? ` from ${target}` : "");
           const action = new vscode.CodeAction(title, vscode.CodeActionKind.QuickFix);
           action.isPreferred = candidates.length === 1;
-          action.command = { command: "axiom.addDependency", title, arguments: [root, dependency, target, document] };
+          action.command = { command: "ev.addDependency", title, arguments: [root, dependency, target, document] };
           return action;
         }));
     }
@@ -481,8 +481,8 @@ function registerDependencies(context, recheck) {
 }
 
 function activate(context) {
-  const diagnostics = vscode.languages.createDiagnosticCollection("axiom");
-  const channel = vscode.window.createOutputChannel("Axiom");
+  const diagnostics = vscode.languages.createDiagnosticCollection("evadney");
+  const channel = vscode.window.createOutputChannel("Evadney");
   outputChannel = channel;
   context.subscriptions.push(diagnostics, channel);
   registerStandardLibraryHelp(context);
@@ -490,14 +490,14 @@ function activate(context) {
     if (!document.isDirty) await checkDocument(document, diagnostics, channel, true);
   });
   context.subscriptions.push(vscode.languages.registerDocumentFormattingEditProvider(
-    "axiom",
+    "evadney",
     {
       async provideDocumentFormattingEdits(document, _options, cancellation) {
         return formatDocument(document, cancellation);
       }
     }
   ));
-  context.subscriptions.push(vscode.commands.registerCommand("axiom.checkSource", async () => {
+  context.subscriptions.push(vscode.commands.registerCommand("ev.checkSource", async () => {
     const document = vscode.window.activeTextEditor?.document;
     if (!document) return;
     await checkDocument(document, diagnostics, channel, false);
@@ -511,7 +511,7 @@ function activate(context) {
     missingDependencies.delete(document.uri.toString());
   }
   context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(({ document }) => {
-    if (document.languageId === "axiom" && document.isDirty) clear(document);
+    if (document.languageId === "evadney" && document.isDirty) clear(document);
   }));
   context.subscriptions.push(vscode.workspace.onDidCloseTextDocument((document) => {
     clear(document);

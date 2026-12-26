@@ -1,0 +1,46 @@
+module composedCost
+use std.test
+use fixture_support
+
+fn TestComposedCostBounds() {
+	test.Assert(test.StageFixture("m23/cost", "cost"))
+	fixture_support.Run([] text { "build", "-o", "linear.evb", "cost/linear.ev"}, 0)
+	test.Assert(fixture_support.Run([] text { "run", "linear.evb"}, 0).Stdout == "42\n")
+	let rejected test.CommandResult = fixture_support.Run([] text { "check", "cost/quadratic.ev"}, 1)
+	fixture_support.RequireText(rejected.Stderr, "quadratic work exceeds the declared linear cost bound")
+	fixture_support.RequireText(rejected.Stderr, "main.Visit")
+	fixture_support.WriteText("preserved.evb", "sentinel")
+	fixture_support.Run([] text { "build", "-o", "preserved.evb", "cost/quadratic.ev"}, 1)
+	test.Assert(fixture_support.ReadFixtureText("preserved.evb") == "sentinel")
+}
+
+fn TestCostSummariesAndAdvisory() {
+	test.Assert(test.StageFixture("m23/cost", "cost"))
+	let missing test.CommandResult = fixture_support.Run([] text { "check", "cost/depth.ev"}, 1)
+	fixture_support.RequireText(missing.Stderr, "missing or stale verified cost summary")
+	let report test.CommandResult = fixture_support.Run([] text { "cost", "cost/depth.ev", "main.Leaf"}, 0)
+	fixture_support.WriteText("summary.json", report.Stdout)
+	let digest text = raw.Hex(raw.SHA256([] byte(report.Stdout)))
+	let environment[] text = [] text { "EV_COST_SUMMARY=summary.json", "EV_COST_SUMMARY_SHA256=" + digest}
+	let accepted test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "check", "cost/depth.ev"}, Environment: environment})
+	fixture_support.Require(accepted.ExitStatus == 0, accepted.Stderr)
+	let built test.CommandResult = test.RunEvWith(test.Command{
+		Args: [] text { "build", "-o", "summary.evb", "cost/depth.ev"}, Environment: environment})
+	fixture_support.Require(built.ExitStatus == 0, built.Stderr)
+	test.Assert(fixture_support.Run([] text { "run", "summary.evb"}, 0).Stdout == "42\n")
+	fixture_support.WriteText("cost/depth.ev", fixture_support.ReadFixtureText("cost/depth.ev") + "\n// revised source\n")
+	let stale test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "check", "cost/depth.ev"}, Environment: environment})
+	fixture_support.Require(stale.ExitStatus == 1, stale.Stderr)
+	fixture_support.RequireText(stale.Stderr, "missing or stale verified cost summary")
+
+	let before test.CommandResult = fixture_support.Run([] text { "cost", "cost/linear.ev", "main.Count", "--size", "values"}, 0)
+	fixture_support.WriteText("before.json", before.Stdout)
+	let after test.CommandResult = fixture_support.Run([] text { "cost", "cost/advisory.ev", "main.Count",
+		"--size", "values", "--before", "before.json"}, 0)
+	fixture_support.RequireText(after.Stdout, "\"class\":\"quadratic\"")
+	fixture_support.RequireText(after.Stdout, "\"regression\":\"degree-increased\"")
+	fixture_support.WriteText("cost/unknown.ev", "module main\nfn Count(values []i32) -> i32 { return i32(raw.MonotonicMillis()) }\n")
+	let unknown test.CommandResult = fixture_support.Run([] text { "cost", "cost/unknown.ev", "main.Count",
+		"--size", "values", "--before", "before.json"}, 0)
+	fixture_support.RequireText(unknown.Stdout, "\"regression\":\"known-to-unknown\"")
+}

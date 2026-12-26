@@ -1,7 +1,7 @@
-# Contributing to Axiom
+# Contributing to Evadney
 
 The native runner, compiler, tooling and standard-library implementation is
-Axiom source under `bootstrap/`. Add every release input and output mapping to
+Evadney source under `bootstrap/`. Add every release input and output mapping to
 `toolchain/active-sources.txt`; host primitives must also be declared in
 `toolchain/host-abi.json`. Do not add compiler, command or library policy to
 the native runner boundary.
@@ -11,9 +11,9 @@ fixtures. The checked-in M18 distribution supplies the bootstrap seed.
 [Rebuild and install the current toolchain](README.md#rebuild-the-complete-toolchain).
 
 ```sh
-AXIOM_TEST_DEADLINE_STEP=1 "$prefix/bin/axiom" test --fixtures testdata test/toolchain
-"$prefix/bin/axiom" test --fixtures testdata test/toolchain/m20
-"$prefix/bin/axiom" test --fixtures . test/examples
+EV_TEST_DEADLINE_STEP=1 "$prefix/bin/ev" test --fixtures testdata test/toolchain
+"$prefix/bin/ev" test --fixtures testdata test/toolchain/m20
+"$prefix/bin/ev" test --fixtures . test/examples
 ```
 
 Add `--run PREFIX --json` to rerun a named group or case. Each case stages
@@ -23,15 +23,15 @@ For local bootstrap work, build only the candidate you need. These targets
 take an empty output directory and use the checked-in seed by default:
 
 ```sh
-./scripts/rebuild-m61.sh --compiler /tmp/axiom-compiler-dev
-./scripts/rebuild-m61.sh --toolchain /tmp/axiom-toolchain-dev
-./scripts/rebuild-m62.sh --runner /tmp/axiom-runner-dev
-./scripts/rebuild-m62.sh --native /tmp/axiom-native-proof
+./scripts/rebuild-m61.sh --compiler /tmp/ev-compiler-dev
+./scripts/rebuild-m61.sh --toolchain /tmp/ev-toolchain-dev
+./scripts/rebuild-m62.sh --runner /tmp/ev-runner-dev
+./scripts/rebuild-m62.sh --native /tmp/ev-native-proof
 ```
 
-`--compiler` produces a portable compiler for explicit `axiom run` probes.
-`--toolchain` produces the CLI sidecar. To exercise it through `axiom build`
-or `axiom test`, place the matching runner, `compiler.axb`, and `src/stdlib`
+`--compiler` produces a portable compiler for explicit `ev run` probes.
+`--toolchain` produces the CLI sidecar. To exercise it through `ev build`
+or `ev test`, place the matching runner, `compiler.evb`, and `src/stdlib`
 tree next to the new CLI sidecar, and invoke that runner. `--runner` produces
 and self-tests one native runner. `--native` proves the two native generations and stops before
 the portable rebuild. The development outputs are not complete distributions.

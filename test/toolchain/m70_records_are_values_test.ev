@@ -1,0 +1,255 @@
+module m70RecordsAreValues
+use std.test
+use fixture_support
+
+fn report(file text) -> text {
+	fixture_support.Stage("m70-records-are-values", "m70")
+	let result test.CommandResult = fixture_support.Run([] text { "check", "--records-audit", file}, 0)
+	fixture_support.Require(result.Stdout == "", "audit advice goes to stderr")
+	fixture_support.RequireText(result.Stderr, "\"schemaVersion\":1,\"severity\":\"advice\",\"kind\":\"records.audit\"")
+	return result.Stderr
+}
+
+fn TestM70Case7001RecordParameters() {
+	let output text = report("m70/writes.ev")
+	fixture_support.RequireText(output, "change writes item")
+	fixture_support.RequireText(output, "direct writes item")
+	fixture_support.RequireText(output, "forward writes item through main.change#0")
+	fixture_support.RequireText(output, "\"reason\":\"parameter\"")
+	fixture_support.RequireText(output, "\"start\":108,\"end\":124")
+	fixture_support.RequireText(output, "\"start\":164,\"end\":168")
+	fixture_support.RequireText(output, "\"start\":198,\"end\":208")
+}
+
+fn TestM70Case7002RecordSharing() {
+	let output text = report("m70/writes.ev")
+	fixture_support.RequireText(output, "\"reason\":\"let\"")
+	fixture_support.RequireText(output, "\"reason\":\"alias\"")
+	fixture_support.RequireText(output, "main writes second (may rely on sharing)")
+}
+
+fn TestM70Case7003RecordCycles() {
+	let output text = report("m70/cycles.ev")
+	fixture_support.RequireText(output, "main.One.Next contains main.One")
+	fixture_support.RequireText(output, "main.Left.Right contains main.Right.Left -> main.Left")
+	fixture_support.RequireText(output, "main.Right.Left contains main.Left.Right -> main.Right")
+	test.Assert(!raw.TextContains(output, "main.Tree"))
+}
+
+fn TestM70Case7004RecordAuditOptIn() {
+	fixture_support.Stage("m70-records-are-values", "m70")
+	let normal test.CommandResult = fixture_support.Run([] text { "check", "m70/places.ev"}, 0)
+	test.Assert(normal.Stderr == "")
+	fixture_support.Run([] text { "build", "-o", "before.evb", "m70/places.ev"}, 0)
+	fixture_support.Run([] text { "check", "--records-audit", "m70/places.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "after.evb", "m70/places.ev"}, 0)
+	fixture_support.EqualFiles("before.evb", "after.evb")
+	test.Assert(raw.Remove("before.evb"))
+	test.Assert(raw.Remove("after.evb"))
+}
+
+fn recordSource(body text) -> text {
+	return "module main\ntype Counter struct { N int }\ntype State struct { Inner Counter\nOther Counter }\n" +
+	"fn bump(counter mut Counter) { counter.N ++ }\nfn show(counter Counter) {}\n" +
+	"fn swap(a mut Counter, b mut Counter) {}\nfn pair(s mut State, inner mut Counter) {}\n" +
+	"fn makeCounter() -> Counter { return Counter{ N: 0} }\n" + body + "\n"
+}
+
+fn denied(body text, message text) {
+	fixture_support.WriteText("bad.ev", recordSource(body))
+	let result test.CommandResult = fixture_support.Run([] text { "check", "bad.ev"}, 1)
+	fixture_support.RequireText(result.Stderr, "EV102: " + message)
+}
+
+fn TestM70Case7005Declaration() {
+	fixture_support.Stage("m70-records-are-values", "m70")
+	fixture_support.Run([] text { "check", "m70/places.ev"}, 0)
+	fixture_support.Run([] text { "fmt", "--check", "m70/places.ev"}, 0)
+	fixture_support.WriteText("literal.ev", recordSource("fn F() { var a = Counter{}; let cb = fn(arg mut Counter) { bump(mut arg) }; cb(mut a) }"))
+	fixture_support.Run([] text { "check", "literal.ev"}, 0)
+}
+
+fn TestM70Case7006InvariantCallbacks() {
+	denied("fn F() { let read fn(Counter) = bump }", "cannot use fn(")
+	denied("fn F() { let write fn(mut Counter) = show }", "cannot use fn(")
+}
+
+fn TestM70Case7007WritablePlaces() {
+	fixture_support.Stage("m70-records-are-values", "m70")
+	fixture_support.Run([] text { "build", "-o", "places.evb", "m70/places.ev"}, 0)
+	let result test.CommandResult = fixture_support.Run([] text { "run", "places.evb"}, 0)
+	fixture_support.Require(result.Stdout == "2 4 7\n0\n", result.Stdout)
+	test.Assert(raw.Remove("places.evb"))
+}
+
+fn TestM70Case7008GrantDiagnostics() {
+	denied("fn F() { var a = Counter{}; bump(a) }", "bump changes its argument; pass mut a")
+	denied("fn F() { var a = Counter{}; show(mut a) }", "show does not change its argument; remove mut")
+	denied("fn F() { let a = Counter{}; bump(mut a) }", "a is declared with let; declare it with var to pass it as mut")
+	denied("fn F() { var a = Counter{}; swap(mut a, mut a) }", "a is passed as mut twice in one call")
+	denied("fn F() { bump(mut Counter{}) }", "mut requires a writable record place")
+	denied("fn F() { bump(mut makeCounter()) }", "mut requires a writable record place")
+}
+
+fn TestM70Case7009ExclusiveGrants() {
+	denied("fn F() { var a = Counter{}; swap(mut a, mut a) }", "a is passed as mut twice in one call")
+	denied("fn F() { var s = State{}; pair(mut s, mut s.Inner) }", "s is passed as mut twice in one call")
+	denied("fn F() { var xs = []Counter{Counter{}, Counter{}}; swap(mut xs[0], mut xs[1]) }", "xs is passed as mut twice in one call")
+	fixture_support.WriteText("siblings.ev", recordSource("fn F() { var s = State{}; swap(mut s.Inner, mut s.Other) }"))
+	fixture_support.Run([] text { "check", "siblings.ev"}, 0)
+}
+
+fn TestM70Case7010Forwarding() {
+	fixture_support.WriteText("ok.ev", recordSource("fn F(a mut Counter) { bump(mut a) }"))
+	fixture_support.Run([] text { "check", "ok.ev"}, 0)
+	denied("fn F(a Counter) { bump(mut a) }", "a is a plain parameter")
+}
+
+fn TestM70Case7011Callback() {
+	fixture_support.WriteText("cb.ev", recordSource("fn F(cb fn(mut Counter), a mut Counter) { cb(mut a) }"))
+	fixture_support.Run([] text { "check", "cb.ev"}, 0)
+	denied("fn F(cb fn(mut Counter), a mut Counter) { cb(a) }", "cb changes its argument; pass mut a")
+}
+
+fn TestM70Case7012ArtifactIdentity() {
+	let start text = "module main\ntype Counter struct { N int }\nfn bump(a "
+	let middle text = "Counter) {}\nfn main() -> i32 { var a = Counter{N: 1}; bump("
+	let end text = "a); return i32(a.N) }\n"
+	fixture_support.WriteText("same.ev", start + "       " + middle + "    " + end)
+	fixture_support.Run([] text { "build", "-o", "plain.evb", "same.ev"}, 0)
+	fixture_support.WriteText("same.ev", start + "mut    " + middle + "mut " + end)
+	fixture_support.Run([] text { "build", "-o", "changed.evb", "same.ev"}, 0)
+	fixture_support.EqualFiles("plain.evb", "changed.evb")
+	test.Assert(raw.Remove("plain.evb"))
+	test.Assert(raw.Remove("changed.evb"))
+}
+
+fn TestM70Case7013ModuleAndAPI() {
+	fixture_support.Require(raw.MkdirAll("lib", 493) && raw.MkdirAll("app/src", 493), "create package pair")
+	fixture_support.WriteText("lib/ev.json", "{\"schema\":1,\"package\":\"example.test/lib\",\"release\":\"1.0.0\",\"dependencies\":{},\"apiViews\":{\"1\":[\"lib.Bump\",\"lib.Counter\"]}}\n")
+	fixture_support.WriteText("lib/module.ev", "module lib\ntype Counter struct { Count int }\nfn Bump(item mut Counter) { item.Count ++ }\n")
+	fixture_support.WriteText("app/ev.json", "{\"schema\":1,\"package\":\"example.test/app\",\"release\":\"1.0.0\",\"source\":\"src\",\"dependencies\":{\"lib\":{\"path\":\"../lib\"}},\"apiViews\":{}}\n")
+	fixture_support.WriteText("app/src/main.ev", "module main\nfrom lib use lib\nfn increment(a mut lib.Counter) { lib.Bump(mut a) }\nfn main() -> i32 { var a = lib.Counter{ Count: 1}; increment(mut a); return i32(a.Count - 2) }\n")
+	fixture_support.Run([] text { "build", "-o", "app.evb", "app"}, 0)
+	fixture_support.Run([] text { "run", "app.evb"}, 0)
+	let view test.CommandResult = fixture_support.Run([] text { "api", "emit", "--view", "1", "lib"}, 0)
+	fixture_support.RequireText(view.Stdout, "mut example.test/lib:lib.Counter")
+	fixture_support.Require(raw.MkdirAll("snapshot/src", 493), "create snapshot")
+	fixture_support.WriteText("snapshot/ev.json", "{\"schema\":1,\"package\":\"example.test/snapshot\",\"release\":\"1.0.0\",\"source\":\"src\",\"dependencies\":{},\"apiViews\":{}}\n")
+	fixture_support.WriteText("snapshot/src/main.ev", recordSource("fn main() -> i32 { return 0 }"))
+	let snapshot test.CommandResult = fixture_support.Run([] text { "inspect", "--workspace", "snapshot", "--format", "json"}, 0)
+	fixture_support.RequireText(snapshot.Stdout, "mut main.Counter")
+	test.Assert(raw.Remove("app.evb"))
+}
+
+fn TestM70Case7014PathsAndShadowing() {
+	denied("fn F() { let s = State{}; bump(mut s.Inner) }", "s is declared with let")
+	denied("fn F() { var a = Counter{}; swap(mut (a), mut a) }", "a is passed as mut twice in one call")
+	denied("fn F() { var s = State{}; pair(mut s, mut s.Inner) }", "s is passed as mut twice in one call")
+	denied("fn F() { var a = Counter{}; if true { let a = Counter{}; bump(mut a) } }", "a is declared with let")
+	denied("fn F() { var a = Counter{}; let cb fn(mut Counter) = bump; cb(mut makeCounter()) }", "mut requires a writable record place")
+}
+
+fn TestM70Case7015AliasesAndCallbackGrant() {
+	fixture_support.WriteText("alias.ev", recordSource("type CountAlias = Counter\nfn Move(x mut CountAlias) { bump(mut x) }\nfn Apply(f fn(mut CountAlias), x mut CountAlias) { f(mut x) }\nfn F() { var x = Counter{}; Apply(Move, mut x) }"))
+	fixture_support.Run([] text { "check", "alias.ev"}, 0)
+	denied("fn F() { let boxed any = bump }", "cannot use")
+}
+
+fn TestM70Case7016SyntaxSeedCompatibility() {
+	// S01 accepted the unmarked writer. S02 requires an explicit grant.
+	denied("fn old(item Counter) { item.N ++ }", "item is read-only")
+}
+fn TestM70Case7017ExplicitRecordGrantsAreSilent() {
+	fixture_support.Stage("m70-records-are-values", "m70")
+	let result test.CommandResult = fixture_support.Run([] text { "check", "--records-audit", "m70/places.ev"}, 0)
+	fixture_support.Require(result.Stderr == "", "explicit direct and forwarded writes are already granted: " + result.Stderr)
+}
+
+fn TestM70Case7020ReadOnlyRecordParameter() {
+	denied("fn old(counter Counter) { counter.N = 1 }", "counter is read-only; declare it counter mut Counter to change the caller's record")
+	denied("fn old(s State) { s.Inner.N ++ }", "s is read-only")
+}
+
+fn TestM70Case7021LetRecordAndSlice() {
+	denied("fn F() { let r = State{}; r.Inner.N = 1 }", "r is declared with let; declare it with var to change it")
+	fixture_support.WriteText("slice.ev", recordSource("type Group struct { Members[] Counter }\nfn F() { let g = Group{Members: [] Counter{Counter{}}}; g.Members[0].N ++ }"))
+	fixture_support.Run([] text { "check", "slice.ev"}, 0)
+}
+
+fn TestM70Case7022RecordLayout() {
+	denied("type Loop struct { Again Loop }", "recursive record main.Loop.Again -> main.Loop")
+	denied("type Left struct { Child[2] Right }\ntype Right struct { Parent Left }", "recursive record main.Left.Child -> main.Right.Parent -> main.Left")
+	fixture_support.WriteText("tree.ev", recordSource("type Tree struct { Children[] Tree\nParent *Tree\nNames map[text]Tree }"))
+	fixture_support.Run([] text { "check", "tree.ev"}, 0)
+}
+
+fn expectValues(body text) {
+	fixture_support.WriteText("values.ev", recordSource(body))
+	fixture_support.Run([] text { "build", "-o", "values.evb", "values.ev"}, 0)
+	let result test.CommandResult = fixture_support.Run([] text { "run", "values.evb"}, 0)
+	fixture_support.Require(result.Stdout == "0\n", result.Stdout)
+	test.Assert(raw.Remove("values.evb"))
+}
+
+fn TestM70Case7023ElementPlaces() {
+	expectValues("fn main() -> i32 { var s = State{Inner: Counter{N: 1}}; let list = [] Counter{Counter{N: 2}}; let table = map[text]Counter{\"one\": Counter{N: 3}}; s.Inner.N ++; list[0].N ++; table[\"one\"].N ++; return i32(s.Inner.N + list[0].N + table[\"one\"].N - 9) }")
+}
+
+fn TestM70Case7024StoredRecords() {
+	expectValues("fn copy(c Counter) -> Counter { return c }\nfn main() -> i32 { var a = Counter{N: 3}; var b = a; var s = State{Inner: a}; var list = [] Counter{a}; list = append(list, a); var d = copy(a); b.N ++; s.Inner.N ++; list[0].N ++; list[1].N ++; d.N ++; if a.N != 3 { return 1 }; return i32(b.N + s.Inner.N + list[0].N + list[1].N + d.N - 20) }")
+}
+
+fn TestM70Case7025SharedCollections() {
+	expectValues("type Bag struct { Items[] Counter\nLookup map[text]Counter }\nfn main() -> i32 { let a = Bag{Items: [] Counter{Counter{N: 1}}, Lookup: map[text]Counter{\"k\":Counter{N: 2}}}; let b = a; b.Items[0].N ++; b.Lookup[\"k\"].N ++; return i32(a.Items[0].N + a.Lookup[\"k\"].N - 5) }")
+}
+
+fn TestM70Case7027ArrayInsideRecord() {
+	expectValues("type Grid struct { Cells[2] Counter }\nfn main() -> i32 { let r = Grid{Cells:[2] Counter{Counter{N:1}, Counter{N:3}}}; var s = r; s.Cells[0].N = 9; return i32(r.Cells[0].N - 1) }")
+}
+
+fn TestM70Case7026BorrowedCall() {
+	fixture_support.WriteText("call.ev", recordSource("fn read(c Counter) -> int { return c.N }\nfn main() -> i32 { var c = Counter{N: 8}; bump(mut c); return i32(read(c) - 9) }"))
+	fixture_support.Run([] text { "build", "-o", "call.evb", "call.ev"}, 0)
+	let result test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "run", "call.evb"}, Environment: [] text { "EV_VM_TRACE=1"}})
+	test.Assert(result.ExitStatus == 0 && result.Stdout == "0\n")
+	test.Assert(traceCount(result.Stderr, " 50\n") == 1)
+	test.Assert(traceCount(result.Stderr, " 120\n") == 0)
+	test.Assert(raw.Remove("call.evb"))
+}
+
+fn traceCount(trace text, instruction text) -> int {
+	var count int = 0
+	for at := 0; at + len(instruction) <= len(trace); at ++ {
+		if trace[at: at + len(instruction)] == instruction { count ++}
+	}
+	return count
+}
+
+fn checkSnapshot(body text, clones int) {
+	fixture_support.WriteText("snapshot.ev", recordSource(body))
+	fixture_support.Run([] text { "build", "-o", "snapshot.evb", "snapshot.ev"}, 0)
+	let result test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "run", "snapshot.evb"}, Environment: [] text { "EV_VM_TRACE=1"}})
+	test.Assert(result.ExitStatus == 0 && result.Stdout == "0\n")
+	test.Assert(traceCount(result.Stderr, " 50\n") == 1)
+	test.Assert(traceCount(result.Stderr, " 120\n") == clones)
+	test.Assert(raw.Remove("snapshot.evb"))
+}
+
+fn TestM70Case7031FinalUseTransfer() {
+	checkSnapshot("fn main() -> i32 { var a = Counter{N:3}; var b = a; b.N ++; return i32(b.N - 4) }", 0)
+	checkSnapshot("fn main() -> i32 { var a = Counter{N:3}; var b = a; b.N ++; return i32(a.N + b.N - 7) }", 1)
+}
+
+fn TestM70Case7032LoopCarriedRead() {
+	expectValues("fn main() -> i32 { var a = Counter{N:3}; var sum int = 0; for i := 0; i < 2; i ++ { sum += a.N; var b = a; b.N ++; sum += b.N }; return i32(sum - 14) }")
+}
+
+// Case 7099: the integration replay found compiler code that still relied
+// on record sharing. A return from a catch arm must not pop the caller's
+// handler, and break and continue must reach their loop.
+fn TestM70Case7099CompilerWriteBack() {
+	expectValues("type Failure struct { Code i32 }\nfn inner() -> i32 { try { throw Failure{Code: 1} } catch failure Failure { return failure.Code }; return 0 }\n" +
+	"fn outer() -> i32 { var total i32 = 0; for i := 0; i < 10; i ++ { if i == 3 { continue }; if i == 6 { break }; total += i32(i) }; return total }\n" +
+	"fn main() -> i32 { var caught i32 = 0; try { caught = inner(); throw Failure{Code: 7} } catch failure Failure { caught += failure.Code }; return caught + outer() - 20 }")
+}

@@ -1,4 +1,4 @@
-# M47 orchestration conformance fixtures, read by `axiom qualify conformance`.
+# M47 orchestration conformance fixtures, read by `ev qualify conformance`.
 # They moved here from the recipe in M54 (M54-REC-05). Cases 4703 and 4704
 # tested the retired ownership map and were removed with it.
 cases:
@@ -202,6 +202,6 @@ cases:
     kind: observations
     report: "close-4715.json"
     configured:
-      documentedCommands: ["axiom qualify plan", "axiom qualify release --root ROOT --distribution DIR --evidence EMPTY_DIR --cache DIR", "axiom qualify release --root ROOT --distribution DIR --evidence EMPTY_DIR --cache DIR --no-cache", "axiom qualify cache inspect --cache DIR", "axiom qualify cache evict --cache DIR --maximum N"]
+      documentedCommands: ["ev qualify plan", "ev qualify release --root ROOT --distribution DIR --evidence EMPTY_DIR --cache DIR", "ev qualify release --root ROOT --distribution DIR --evidence EMPTY_DIR --cache DIR --no-cache", "ev qualify cache inspect --cache DIR", "ev qualify cache evict --cache DIR --maximum N"]
       retention: "explicit"
       activation: "explicit"

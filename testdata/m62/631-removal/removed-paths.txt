@@ -13,7 +13,7 @@ historical/go-bootstrap/bootstrap/portable_host.go.txt
 historical/go-bootstrap/bootstrap/runtime.go.txt
 historical/go-bootstrap/bootstrap/runtime_test.go.txt
 historical/go-bootstrap/bootstrap/testing.go.txt
-historical/go-bootstrap/cmd/axiom/main.go
+historical/go-bootstrap/cmd/ev/main.go
 historical/go-bootstrap/go.mod
 historical/go-bootstrap/internal/build/backend.go
 historical/go-bootstrap/internal/build/backend_integration_test.go

@@ -13,7 +13,7 @@ evidence=$(cd "$2" && pwd -P)
 [ -z "$(ls -A "$evidence")" ] || { echo 'evidence directory must be empty' >&2; exit 2; }
 revision=$3
 workloads=$(cd "${4:-$root}" && pwd -P)
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/axiom-m63-bench.XXXXXX")
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/ev-m63-bench.XXXXXX")
 job=
 
 stop_job() {
@@ -54,10 +54,10 @@ guarded_sample() {
   grep -q 'maximum resident set size$' "$evidence/$label.time"
 }
 
-unset AXIOM_STDLIB AXIOM_COMPILER_CACHE AXIOM_COMPILER_TRACE AXIOM_INSTALL_RUNNER
+unset EV_STDLIB EV_COMPILER_CACHE EV_COMPILER_TRACE EV_INSTALL_RUNNER
 prefix=$scratch/prefix
 "$root/scripts/install.sh" "$prefix"
-axiom=$prefix/bin/axiom
+ev=$prefix/bin/ev
 {
   printf 'revision=%s\n' "$revision"
   uname -smrv
@@ -65,23 +65,23 @@ axiom=$prefix/bin/axiom
   sw_vers
   printf 'Fresh process and destination each run. Default OS file cache, no flush or discarded warmups.\n'
   printf 'Resource guard: 25%% free-memory floor and 180s per sample.\n'
-  shasum -a 256 "$axiom" "$prefix/lib/axiom/compiler.axb" "$prefix/lib/axiom/toolchain.axb"
+  shasum -a 256 "$ev" "$prefix/lib/ev/compiler.evb" "$prefix/lib/ev/toolchain.evb"
 } >"$evidence/provenance.txt"
 printf 'workload\tcommand\tsample\treal_s\tuser_s\tsys_s\tpeak_rss_bytes\n' >"$evidence/samples.tsv"
 for workload in fibonacci wire-interchange compiler; do
   case "$workload" in
-    compiler) source=$workloads/bootstrap/compiler.ax ;;
-    *) source=$workloads/lang-examples/$workload/main.ax ;;
+    compiler) source=$workloads/bootstrap/compiler.ev ;;
+    *) source=$workloads/lang-examples/$workload/main.ev ;;
   esac
   shasum -a 256 "$source" >>"$evidence/provenance.txt"
   for trial in 1 2 3 4 5; do
     for command in check build; do
       label=$workload-$command-$trial
-      output=$scratch/$label.axb
+      output=$scratch/$label.evb
       args=("$source")
       if [ "$command" = build ]; then args=(-o "$output" "$source"); fi
-      printf '%s %s %s\n' "$axiom" "$command" "${args[*]}" >>"$evidence/commands.txt"
-      guarded_sample "$label" "$axiom" "$command" "${args[@]}"
+      printf '%s %s %s\n' "$ev" "$command" "${args[*]}" >>"$evidence/commands.txt"
+      guarded_sample "$label" "$ev" "$command" "${args[@]}"
       awk -v w="$workload" -v c="$command" -v s="$trial" '
         $2 == "real" { real=$1; user=$3; sys=$5 }
         /maximum resident set size$/ { rss=$1 }

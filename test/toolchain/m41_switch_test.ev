@@ -1,0 +1,32 @@
+module m41Switch
+use std.test
+use fixture_support
+
+fn stageBuildRun(source text, artifact text) {
+	fixture_support.Stage("m41-switch/" + source, source)
+	fixture_support.Run([] text { "check", source}, 0)
+	fixture_support.Run([] text { "build", "-o", artifact, source}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", artifact}, 0)
+	fixture_support.Require(ran.Stdout == "42\n", "unexpected switch result: " + ran.Stdout)
+}
+
+fn TestM41SwitchDispatch() {
+	stageBuildRun("enum.ev", "enum.evb")
+	stageBuildRun("scalars.ev", "scalars.evb")
+	stageBuildRun("contextual.ev", "contextual.evb")
+}
+
+fn TestM41SwitchDiagnosticsAndFormatting() {
+	fixture_support.Stage("m41-switch/duplicate.ev", "duplicate.ev")
+	let duplicate test.CommandResult = fixture_support.Run([] text { "build", "-o", "duplicate.evb", "duplicate.ev"}, 1)
+	fixture_support.RequireText(duplicate.Stderr, "duplicate switch case")
+	fixture_support.Require(!test.WorkspaceExists("duplicate.evb"), "duplicate switch published an artifact")
+	fixture_support.Stage("m41-switch/missing.ev", "missing.ev")
+	let missing test.CommandResult = fixture_support.Run([] text { "check", "missing.ev"}, 1)
+	fixture_support.RequireText(missing.Stderr, "State.Done")
+	fixture_support.Stage("m41-switch/scalars.ev", "format.ev")
+	let once test.CommandResult = fixture_support.Run([] text { "fmt", "--stdout", "format.ev"}, 0)
+	fixture_support.WriteText("formatted.ev", once.Stdout)
+	let twice test.CommandResult = fixture_support.Run([] text { "fmt", "--stdout", "formatted.ev"}, 0)
+	fixture_support.Require(once.Stdout == twice.Stdout, "switch formatting is not idempotent")
+}

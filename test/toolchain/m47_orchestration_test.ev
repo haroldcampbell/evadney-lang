@@ -1,0 +1,192 @@
+module m47Orchestration
+use std.fs
+use std.test
+use std.text
+use fixture_support
+
+fn TestM47Case4701ObservableGraph() {
+	let result test.CommandResult = fixture_support.Run([] text { "qualify", "plan"}, 2)
+	fixture_support.Require(result.Stdout == "" &&
+	text.Contains(result.Stderr, "qualification recipe must be a regular file inside the checkout"),
+	"missing recipe unexpectedly used a compiled graph")
+}
+
+fn recipeConformance(caseName text, evidence text, expected i32) -> test.CommandResult{
+	fixture_support.Stage("m47/qualification-cases.yml", "policy/testdata/m47/qualification-cases.yml")
+	let workspace text = raw.TestFixtureRoot(".")
+	let result test.CommandResult = test.RunEvWith(test.Command{
+		Args: [] text { "qualify", "conformance", "--root", workspace + "/policy", "--case", caseName, "--evidence", workspace + "/" + evidence},
+		Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	fixture_support.Require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == expected,
+	"fixture " + caseName + " returned " + result.Stdout + result.Stderr)
+	return result
+}
+
+fn TestM47Case4702ControlledFailureEvidence() {
+	recipeConformance("4702", "m47-evidence", 0)
+	let report text = fixture_support.ReadFixtureText("m47-evidence/report.json")
+	fixture_support.RequireText(report, "\"firstFailingStage\":\"controlled-failure\"")
+	fixture_support.RequireText(report, "\"id\":\"owned-child\",\"state\":\"cancelled\"")
+	fixture_support.RequireText(report, "\"id\":\"retention\",\"state\":\"skipped\"")
+	fixture_support.RequireText(fixture_support.ReadFixtureText("m47-evidence/controlled-failure.stderr"), "controlled failure")
+}
+
+fn TestM47Case4705ValidatedCacheAndCorruption() {
+	recipeConformance("4705", "evidence", 0)
+	let report text = fixture_support.ReadFixtureText("evidence/cache-4705.json")
+	fixture_support.RequireText(report, "\"second\":\"hit\"")
+	fixture_support.RequireText(report, "cached output hash mismatch")
+	fixture_support.RequireText(report, "\"restored\":\"hit\"")
+	fixture_support.RequireText(report, "evidenceSHA256")
+}
+
+fn TestM47Case4706ResumeInspectionAndEviction() {
+	recipeConformance("4706", "evidence", 0)
+	let report text = fixture_support.ReadFixtureText("evidence/cache-4706.json")
+	fixture_support.RequireText(report, "\"sameGenerationResume\":\"hit\"")
+	fixture_support.RequireText(report, "manifest identity mismatch")
+	fixture_support.RequireText(report, "\"evicted\":1")
+}
+
+fn TestM47Case4707InvalidationMatrix() {
+	recipeConformance("4707", "evidence", 0)
+	let report text = fixture_support.ReadFixtureText("evidence/cache-4707.json")
+	fixture_support.RequireText(report, "\"native\":[\"native\",\"compiler\",\"toolchain\"")
+	fixture_support.RequireText(report, "\"fixture\":[\"focused-tests\",\"full-regressions\",\"release\"]")
+}
+
+fn TestM47Case4708TestModesAndShards() {
+	fixture_support.Stage("m47/testing", "testing")
+	let repeated test.CommandResult = fixture_support.Run([] text { "test", "--run", "TestPass", "--repeat", "3",
+		"--seed", "m47-seed", "--json", "testing/sample_test.ev"}, 0)
+	fixture_support.Require(text.Contains(repeated.Stdout, "\"event\":\"schedule\"") &&
+	text.Contains(repeated.Stdout, "\"seed\":\"m47-seed\"") &&
+	text.Contains(repeated.Stdout, "\"tests\":6,\"failures\":0"), "repeat schedule evidence is incomplete")
+	let failed test.CommandResult = fixture_support.Run([] text { "test", "--run", "TestExpected", "--fail-fast",
+		"--json", "testing/sample_test.ev"}, 1)
+	fixture_support.Require(text.Contains(failed.Stdout, "\"tests\":1,\"failures\":1"), "fail-fast did not stop after one failure")
+	let serial test.CommandResult = fixture_support.Run([] text { "test", "--run", "TestPass", "--list", "testing/sample_test.ev"}, 0)
+	let first test.CommandResult = fixture_support.Run([] text { "test", "--run", "TestPass", "--list", "--shard", "1/2", "testing/sample_test.ev"}, 0)
+	let second test.CommandResult = fixture_support.Run([] text { "test", "--run", "TestPass", "--list", "--shard", "2/2", "testing/sample_test.ev"}, 0)
+	fixture_support.Require(text.Contains(serial.Stdout, "TestPassA") && text.Contains(serial.Stdout, "TestPassB") &&
+	text.Contains(first.Stdout, "TestPassA") && ! text.Contains(first.Stdout, "TestPassB") &&
+	text.Contains(second.Stdout, "TestPassB") && ! text.Contains(second.Stdout, "TestPassA"),
+	"shard union or deterministic ordering differs from serial inventory")
+	let uncached test.CommandResult = fixture_support.Run([] text { "test", "--run", "TestPassA", "--cache", "artifact-cache",
+		"--json", "testing/sample_test.ev"}, 0)
+	let cached test.CommandResult = fixture_support.Run([] text { "test", "--run", "TestPassA", "--cache", "artifact-cache",
+		"--json", "testing/sample_test.ev"}, 0)
+	fixture_support.Require(uncached.Stdout == cached.Stdout && uncached.Stderr == cached.Stderr,
+	"cached test artifact changed results or diagnostics")
+	let events text = text(fixture_support.ReadBytes("artifact-cache/events.log"))
+	fixture_support.Require(text.Contains(events, "miss ") && text.Contains(events, "hit "), "test artifact cache did not record miss and hit")
+}
+
+fn TestM47Case4709WorkerExperimentDecision() {
+	fixture_support.Stage("m47/testing", "testing")
+	let cold test.CommandResult = fixture_support.Run([] text { "test", "--json", "testing/nested_test.ev"}, 0)
+	let warm test.CommandResult = fixture_support.Run([] text { "test", "--json", "--worker-experiment", "worker.json",
+		"testing/nested_test.ev"}, 0)
+	fixture_support.Require(cold.Stdout == warm.Stdout && cold.Stderr == warm.Stderr,
+	"token reuse changed the nested generic test or its diagnostics")
+	let report text = text(fixture_support.ReadBytes("worker.json"))
+	fixture_support.Require(text.Contains(report, "\"prototype\":\"same-process-repeated-compilation\"") &&
+	text.Contains(report, "\"artifactsEqual\":true") && text.Contains(report, "\"decision\":\"defer\"") &&
+	text.Contains(report, "immutable exact-source lexical tokens") && text.Contains(report, "workspaceIsolation") &&
+	text.Contains(report, "coldMS") && text.Contains(report, "warmMS"),
+	"worker experiment omitted measurements, isolation, or decision")
+}
+
+fn asyncRun(mode text, directory text, extra[] text) -> test.CommandResult{
+	var args[] text = [] text { "run", "async-process.evb", "--", mode, directory}
+	for index := 0; index < len(extra); index ++ { args = append(args, extra[index])}
+	return test.RunEvWith(test.Command{ Args: args, Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+}
+
+fn TestM47Case4710AsyncProcessLifecycle() {
+	fixture_support.Stage("m73-scope-tracing/adapted/m47/async_process.ev", "async-process.ev")
+	fixture_support.Run([] text { "build", "-o", "async-process.evb", "async-process.ev"}, 0)
+	let directory text = raw.TestFixtureRoot(".")
+	let success test.CommandResult = asyncRun("success", directory, [] text {})
+	fixture_support.Require(success.Outcome == test.CommandOutcome.Exited && success.ExitStatus == 0 &&
+	text.Contains(success.Stdout, "exited\nelapsed=") && text.Contains(success.Stdout, "out") &&
+	text.Contains(success.Stdout, "child-exit=7\n") && text.Contains(success.Stdout, "observed-once\n") &&
+	success.Stderr == "err", "async success lost result, metrics, streams, or terminal ownership")
+	let timeout test.CommandResult = asyncRun("timeout", directory, [] text {})
+	fixture_support.Require(timeout.Outcome == test.CommandOutcome.Exited && text.Contains(timeout.Stdout, "timeout\n") &&
+	text.Contains(timeout.Stdout, "observed-once\n"), "async timeout did not reap the group")
+	let cancelled test.CommandResult = asyncRun("cancel", directory, [] text {})
+	fixture_support.Require(cancelled.Outcome == test.CommandOutcome.Exited && text.Contains(cancelled.Stdout, "cancelled\n"),
+	"explicit cancellation did not return a terminal result")
+	let overflow test.CommandResult = asyncRun("overflow", directory, [] text {})
+	fixture_support.Require(overflow.Outcome == test.CommandOutcome.Exited && text.Contains(overflow.Stdout, "overflow\n"),
+	"bounded output overflow did not cancel the child group")
+	let interrupted test.CommandResult = asyncRun("interrupt", directory, [] text {})
+	fixture_support.Require(interrupted.Outcome == test.CommandOutcome.Exited && text.Contains(interrupted.Stdout, "signaled\n") &&
+	text.Contains(interrupted.Stdout, "observed-once\n"), "interruption did not reap the owned process exactly once")
+	let releaseBudget test.CommandResult = asyncRun("release-budget", directory, [] text {})
+	fixture_support.Require(releaseBudget.Outcome == test.CommandOutcome.Exited && releaseBudget.ExitStatus == 0 &&
+	text.Contains(releaseBudget.Stdout, "exited\n") && text.Contains(releaseBudget.Stdout, "child-exit=0\n") &&
+	text.Contains(releaseBudget.Stdout, "observed-once\n"),
+	"async lifecycle rejected the bounded release-verification timeout")
+	let marker text = directory + "/descendant.pid"
+	let leaked test.CommandResult = asyncRun("leak", directory, [] text { marker})
+	fixture_support.Require(leaked.Outcome == test.CommandOutcome.Exited && leaked.ExitStatus == 0 &&
+	text.Contains(leaked.Stdout, "scope-exit\n"), "scope-exit cleanup changed the parent result")
+	let pid text = text.Trim(text(fixture_support.ReadBytes("descendant.pid")))
+	let probe test.CommandResult = asyncRun("probe", directory, [] text { pid})
+	fixture_support.Require(pid != "" && probe.Outcome == test.CommandOutcome.Exited &&
+	text.Contains(probe.Stdout, "child-exit=1\n"), "scope-exit left a live descendant process")
+}
+
+fn TestM47Case4711BoundedQualificationOverlap() {
+	recipeConformance("4711", "evidence", 0)
+	let report text = fixture_support.ReadFixtureText("evidence/qualification-4711.json")
+	fixture_support.RequireText(report, "\"overlap\":[\"candidate-checks\",\"native-r2\",\"portable-t1\"]")
+	fixture_support.RequireText(report, "\"memoryPressure\":\"serialized\"")
+	fixture_support.RequireText(report, "\"concurrency\":\"operating-system-processes\"")
+	fixture_support.RequireText(report, "\"cooperativeThreadsClaimed\":false")
+}
+
+fn TestM47Case4712R2FailureCancelsPortableWork() {
+	recipeConformance("4712", "evidence", 0)
+	let report text = fixture_support.ReadFixtureText("evidence/qualification-4712.json")
+	fixture_support.RequireText(report, "\"firstFailingStage\":\"native-r2\"")
+	fixture_support.RequireText(report, "\"id\":\"portable-t1\",\"outcome\":8")
+	fixture_support.RequireText(report, "\"published\":false")
+	fixture_support.RequireText(report, "\"cleanup\":\"complete\"")
+}
+
+fn TestM47Case4713CachedAndUncachedEquivalence() {
+	let result test.CommandResult = recipeConformance("4713", "evidence", 2)
+	fixture_support.RequireText(result.Stderr, "requires real cached and uncached build evidence")
+	fixture_support.Run([] text { "qualify", "compare-build", "--cached", "missing-cache", "--uncached", "missing-clean"}, 2)
+}
+
+fn TestM47Case4714PerformanceTargets() {
+	let result test.CommandResult = recipeConformance("4714", "evidence", 2)
+	fixture_support.RequireText(result.Stderr, "requires wall-clock measurements from the full workflow")
+}
+
+fn TestM47Case4715RecoveryAndHandoff() {
+	recipeConformance("4715", "evidence", 0)
+	let report text = fixture_support.ReadFixtureText("evidence/close-4715.json")
+	fixture_support.RequireText(report, "--no-cache")
+	fixture_support.RequireText(report, "\"retention\":\"explicit\"")
+	fixture_support.RequireText(report, "\"activation\":\"explicit\"")
+}
+
+fn TestM47Case4718ArtifactReuseChecksBytes() {
+	fixture_support.WriteText("memo.ev", "module main\nfn main() -> i32 {\n\tlet probe bool = false\n\tif probe { Probe() }\n\treturn 0\n}\nfn Probe() { raw.CLIOut(\"probe\\n\") }\n")
+	fixture_support.Run([] text { "build", "-o", "memo.evb", "memo.ev"}, 0)
+	let first, firstDiagnostic, firstStatus = raw.ArtifactTestCall("memo.evb", "Probe", "first", "")
+	let second, secondDiagnostic, secondStatus = raw.ArtifactTestCall("memo.evb", "Probe", "second", "")
+	test.Assert(firstStatus == 0 && first == "probe\n" && firstDiagnostic == "")
+	test.Assert(secondStatus == firstStatus && second == first && secondDiagnostic == firstDiagnostic)
+	let corrupted[] byte = fixture_support.ReadBytes("memo.evb")
+	let last int = len(corrupted) - 1
+	corrupted[last] = corrupted[last] ^ byte(1)
+	test.Assert(raw.AtomicWrite("memo.evb", corrupted))
+	let output, diagnostic, status = raw.ArtifactTestCall("memo.evb", "Probe", "replaced", "")
+	test.Assert(status == 2 && output == "" && text.Contains(diagnostic, "invalid Evadney binary checksum"))
+}

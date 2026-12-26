@@ -1,6 +1,6 @@
 exit 0
 --- stdout
-PASS regression/collections_test.ax:TestCollectionStages
+PASS regression/collections_test.ev:TestCollectionStages
 1 tests, 0 failures
 
 --- stderr

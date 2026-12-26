@@ -3,8 +3,8 @@
 Run these through the installed toolchain's tests from the child checkout.
 
 ```sh
-axiom test --fixtures testdata test/toolchain
-axiom test --fixtures testdata testdata/m16/runner
+ev test --fixtures testdata test/toolchain
+ev test --fixtures testdata testdata/m16/runner
 ```
 
 The split producer is the adaptation of `testdata/m14/producer/2.0.0`

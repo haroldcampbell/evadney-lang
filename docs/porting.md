@@ -1,7 +1,7 @@
-# Porting Axiom to a new platform
+# Porting Evadney to a new platform
 
-This guide is for contributors who bring Axiom to another operating system
-or processor. The compiler, the toolchain and every `.axb` artifact are
+This guide is for contributors who bring Evadney to another operating system
+or processor. The compiler, the toolchain and every `.evb` artifact are
 portable: they run unchanged on any platform that has a runner. Only the
 runner is native.
 
@@ -18,10 +18,10 @@ apart from the [assumptions](#assumptions-outside-the-three-modules) listed
 at the end. The same processor on another operating system needs the other
 two.
 
-The runner (`bootstrap/native.runner.ax`) holds the register VM, its garbage
+The runner (`bootstrap/native.runner.ev`) holds the register VM, its garbage
 collector, artifact loading, JSON and the host functions. It is itself an
-Axiom program, in the native subset. The native backend
-(`bootstrap/native.backend.ax`) turns it into an executable using the encoder
+Evadney program, in the native subset. The native backend
+(`bootstrap/native.backend.ev`) turns it into an executable using the encoder
 and the executable writer. You build a new platform's runner on a platform
 that already has one.
 
@@ -168,7 +168,7 @@ the program.
   `BranchRegister`, `Return`
 
 `native.listing` renders the encoded words as assembly text for
-`AXIOM_NATIVE_LISTING`. It is a debugging aid; a port can add it later.
+`EV_NATIVE_LISTING`. It is a debugging aid; a port can add it later.
 
 ## The executable-writer interface
 
@@ -192,7 +192,7 @@ code.
   short-lived values use `x0`-`x15`, call targets and intermediate results
   `x16` and `x17`, the runner's state `x19`-`x21`, and a function's most used
   values `x22`-`x28`. A processor with fewer registers needs changes in
-  `bootstrap/native.backend.ax`.
+  `bootstrap/native.backend.ev`.
 - C calls pass at most six integer or pointer arguments in registers, and
   never variable arguments.
 - Memory is little-endian and pages are at most 64 KB.
@@ -200,7 +200,7 @@ code.
   (`cInspectImage` in the runner). Another executable format needs its own
   check.
 - The runner loads SQLite from `/usr/lib/libsqlite3.dylib`, and
-  `axiom verify release` reads free memory from `/usr/bin/memory_pressure`.
+  `ev verify release` reads free memory from `/usr/bin/memory_pressure`.
 
 ## Bringing up a port
 
@@ -210,19 +210,19 @@ code.
    the runner:
 
    ```sh
-   axiom build -o backend.axb bootstrap/native.backend.ax
-   axiom build -o runner.axb bootstrap/native.runner.ax
-   axiom run backend.axb -- build -o axiom runner.axb
+   ev build -o backend.evb bootstrap/native.backend.ev
+   ev build -o runner.evb bootstrap/native.runner.ev
+   ev run backend.evb -- build -o ev runner.evb
    ```
 
-3. Copy `axiom` to the new platform, next to `compiler.axb` and
-   `toolchain.axb`. `axiom --native-self-test` exits with status 42, and
-   `axiom --native-test-supervisor` with 0.
+3. Copy `ev` to the new platform, next to `compiler.evb` and
+   `toolchain.evb`. `ev --native-self-test` exits with status 42, and
+   `ev --native-test-supervisor` with 0.
 4. Run the suites:
 
    ```sh
-   axiom test --fixtures testdata test/toolchain
-   axiom test --fixtures . testdata/m17/release
+   ev test --fixtures testdata test/toolchain
+   ev test --fixtures . testdata/m17/release
    ```
 
    They cover the VM, JSON, paths, processes and packages, and expect the

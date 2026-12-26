@@ -1,0 +1,197 @@
+{
+  "name": "Evadney",
+  "scopeName": "source.evadney",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#literals" },
+    { "include": "#declarations" },
+    { "include": "#macros" },
+    { "include": "#words" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.evadney", "begin": "//", "end": "$" },
+        { "name": "comment.block.evadney", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "literals": {
+      "patterns": [
+        {
+          "name": "string.interpolated.evadney",
+          "begin": "\\$\"",
+          "end": "\"",
+          "patterns": [{ "include": "#escapes" }, { "include": "#placeholder" }]
+        },
+        {
+          "name": "string.quoted.double.evadney",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [{ "include": "#escapes" }]
+        },
+        {
+          "name": "string.quoted.single.evadney",
+          "begin": "'",
+          "end": "'",
+          "patterns": [{ "include": "#escapes" }]
+        },
+        { "name": "string.quoted.other.raw.evadney", "begin": "`", "end": "`" },
+        {
+          "name": "constant.numeric.integer.evadney",
+          "match": "(?<![A-Za-z0-9_])(?:0[xX]_?[0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*|0[oO]_?[0-7]+(?:_[0-7]+)*|0[bB]_?[01]+(?:_[01]+)*|[0-9]+(?:_[0-9]+)*)(?![A-Za-z0-9_])"
+        }
+      ]
+    },
+    "placeholder": {
+      "begin": "\\$\\{",
+      "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.evadney" } },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.section.embedded.end.evadney" } },
+      "patterns": [{ "include": "#placeholder-spec" }, { "include": "#placeholder-expression" }]
+    },
+    "placeholder-expression": {
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#literals" },
+        { "begin": "\\(", "end": "\\)", "patterns": [{ "include": "#placeholder-expression" }] },
+        { "begin": "\\[", "end": "\\]", "patterns": [{ "include": "#placeholder-expression" }] },
+        { "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#placeholder-expression" }] },
+        { "include": "#macros" },
+        { "include": "#words" },
+        { "include": "#operators" }
+      ]
+    },
+    "placeholder-spec": {
+      "name": "constant.other.placeholder.evadney",
+      "begin": ":",
+      "end": "(?=\\})",
+      "patterns": [{ "match": "\\{([A-Za-z_][A-Za-z0-9_]*)\\}", "captures": { "1": { "name": "variable.other.evadney" } } }]
+    },
+    "escapes": {
+      "name": "constant.character.escape.evadney",
+      "match": "\\\\(?:x[0-9A-Fa-f]{2}|.)"
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "^[ \\t]*(use)[ \\t]+([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)(?:[ \\t]+(as)[ \\t]+([A-Za-z_][A-Za-z0-9_]*))?(?![A-Za-z0-9_])",
+          "captures": {
+            "1": { "name": "keyword.other.module.evadney" },
+            "2": { "name": "entity.name.namespace.evadney" },
+            "3": { "name": "keyword.other.module.evadney" },
+            "4": { "name": "entity.name.namespace.evadney" }
+          }
+        },
+        {
+          "begin": "^[ \\t]*(from)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)[ \\t]+(use)[ \\t]*(\\{)",
+          "beginCaptures": {
+            "1": { "name": "keyword.other.module.evadney" },
+            "2": { "name": "entity.name.namespace.evadney" },
+            "3": { "name": "keyword.other.module.evadney" },
+            "4": { "name": "punctuation.section.block.begin.evadney" }
+          },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.block.end.evadney" } },
+          "patterns": [
+            { "include": "#comments" },
+            { "match": "(?<![A-Za-z0-9_.])(as)(?![A-Za-z0-9_])", "captures": { "1": { "name": "keyword.other.module.evadney" } } },
+            { "name": "entity.name.namespace.evadney", "match": "[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*" },
+            { "name": "punctuation.separator.evadney", "match": "," }
+          ]
+        },
+        {
+          "match": "^[ \\t]*(from)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)(?:[ \\t]+(use)(?:[ \\t]+([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)(?:[ \\t]+(as)[ \\t]+([A-Za-z_][A-Za-z0-9_]*))?)?)?(?![A-Za-z0-9_])",
+          "captures": {
+            "1": { "name": "keyword.other.module.evadney" },
+            "2": { "name": "entity.name.namespace.evadney" },
+            "3": { "name": "keyword.other.module.evadney" },
+            "4": { "name": "entity.name.namespace.evadney" },
+            "5": { "name": "keyword.other.module.evadney" },
+            "6": { "name": "entity.name.namespace.evadney" }
+          }
+        },
+        {
+          "match": "^[ \\t]*(module)[ \\t]+([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)",
+          "captures": {
+            "1": { "name": "keyword.other.module.evadney" },
+            "2": { "name": "entity.name.namespace.evadney" }
+          }
+        },
+        {
+          "match": "(?<![A-Za-z0-9_.])(fn|macro)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)(?=[ \\t]*\\()",
+          "captures": {
+            "1": { "name": "storage.type.function.evadney" },
+            "2": { "name": "entity.name.function.evadney" }
+          }
+        },
+        {
+          "match": "(?<![A-Za-z0-9_.])(type)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.declaration.evadney" },
+            "2": { "name": "entity.name.type.evadney" }
+          }
+        }
+      ]
+    },
+    "macros": {
+      "patterns": [
+        {
+          "name": "keyword.other.quote.evadney",
+          "match": "(?<![A-Za-z0-9_.])quote!(?=\\s*\\{|\\s*$)"
+        },
+        {
+          "name": "support.function.splice.evadney",
+          "match": "(?<![A-Za-z0-9_.])splice(?=[ \\t]*\\()"
+        },
+        {
+          "name": "entity.name.function.macro.evadney",
+          "match": "(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*!(?=\\s*\\(|\\s*$)"
+        }
+      ]
+    },
+    "words": {
+      "patterns": [
+        {
+          "name": "storage.modifier.evadney",
+          "match": "(?<![A-Za-z0-9_.])mut(?![A-Za-z0-9_])"
+        },
+        {
+          "name": "keyword.control.evadney",
+          "match": "(?<![A-Za-z0-9_.])(?:if|else|for|return|break|continue)(?![A-Za-z0-9_])"
+        },
+        {
+          "name": "keyword.other.module.evadney",
+          "match": "(?<![A-Za-z0-9_.])(?:module|use)(?![A-Za-z0-9_])"
+        },
+        {
+          "match": "(?<![A-Za-z0-9_.])(enum)\\s*<\\s*((?:[A-Za-z_][A-Za-z0-9_]*\\.)*[A-Za-z_][A-Za-z0-9_]*)\\s*>",
+          "captures": {
+            "1": { "name": "storage.type.evadney" },
+            "2": { "name": "entity.name.type.evadney" }
+          }
+        },
+        {
+          "name": "storage.type.evadney",
+          "match": "(?<![A-Za-z0-9_.])(?:fn|macro|type|struct|enum|map|let|var)(?![A-Za-z0-9_])"
+        },
+        {
+          "name": "support.type.primitive.evadney",
+          "match": "(?:(?<=\\.\\.\\.)|(?<![A-Za-z0-9_.]))(?:i32|int|byte|bool|text|char|any)(?![A-Za-z0-9_])"
+        },
+        {
+          "name": "constant.language.evadney",
+          "match": "(?<![A-Za-z0-9_.])(?:true|false|nil)(?![A-Za-z0-9_])"
+        },
+        {
+          "name": "support.function.builtin.evadney",
+          "match": "(?<![A-Za-z0-9_.])(?:len|cap|make|append|copy|delete|new)(?=[ \\t]*\\()"
+        }
+      ]
+    },
+    "operators": {
+      "name": "keyword.operator.evadney",
+      "match": "\\.\\.\\.|->|:=|\\|>|<<|>>|&&|\\|\\||\\+\\+|--|[=!<>+*/%\\-]=|[+*/%&|^!<>=\\-]"
+    }
+  }
+}

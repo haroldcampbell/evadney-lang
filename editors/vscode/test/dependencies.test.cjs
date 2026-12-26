@@ -61,7 +61,7 @@ test("M61 6121: accepting a module joins the file's import from its dependency",
 });
 
 test("M59 5921: unusable tool output offers nothing", () => {
-  assert.deepEqual(packageList("axiom: unknown command"), []);
+  assert.deepEqual(packageList("ev: unknown command"), []);
   assert.deepEqual(packageList('{"schema":2,"packages":[1]}'), []);
   assert.equal(packageList(JSON.stringify({ schema: 1, packages })).length, 3);
 });

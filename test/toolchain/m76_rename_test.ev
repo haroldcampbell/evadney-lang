@@ -1,0 +1,109 @@
+module m76Rename
+use std.fs
+use std.test
+use std.text
+use fixture_support
+
+// M76: Axiom is renamed Evadney. The toolchain is ev, sources are .ev
+// files, artifacts .evb files of generation 7, packages ev.json and ev.lock,
+// and variables EV_*. The old names are not recognized.
+
+fn folder(path text) {
+	fixture_support.Require(fs.MakeDirectories(path) == fs.Status.Ok, "could not create " + path)
+}
+
+// program writes a two-module program with a directory module, named with
+// extension suffix.
+fn program(root text, suffix text) {
+	folder(root + "/greet")
+	fixture_support.WriteText(root + "/main" + suffix, "module main\nuse greet\n\nfn main() -> i32 { return greet.Answer()}\n")
+	fixture_support.WriteText(root + "/greet/module" + suffix, "module greet\n\nfn Answer() -> i32 { return 42}\n")
+}
+
+fn answers(artifact text) {
+	let result test.CommandResult = fixture_support.Run([] text { "run", artifact}, 0)
+	fixture_support.Require(result.Stdout == "42\n", artifact + " returned " + result.Stdout)
+}
+
+fn TestM76Case7620EvSources() {
+	program("answer", ".ev")
+	fixture_support.Run([] text { "build", "-o", "answer.evb", "answer/main.ev"}, 0)
+	answers("answer.evb")
+	fixture_support.Run([] text { "fmt", "--check", "answer/main.ev"}, 0)
+	fixture_support.Run([] text { "check", "answer/main.ev"}, 0)
+	folder("suite")
+	fixture_support.WriteText("suite/answer_test.ev", "module answer\nuse std.test\n\nfn TestAnswer() { test.Assert(6 * 7 == 42)}\n")
+	let result test.CommandResult = fixture_support.Run([] text { "test", "suite"}, 0)
+	fixture_support.RequireText(result.Stdout, "1 tests, 0 failures")
+}
+
+fn TestM76Case7621CommandName() {
+	let result test.CommandResult = fixture_support.Run([] text { "--version"}, 0)
+	fixture_support.Require(text.HasPrefix(result.Stdout, "ev "), "version line: " + result.Stdout)
+}
+
+fn TestM76Case7622OldNamesIgnored() {
+	program("modules", ".ev")
+	fixture_support.Require(raw.Remove("modules/greet/module.ev"), "could not remove modules/greet/module.ev")
+	fixture_support.WriteText("modules/greet/module.ax", "module greet\n\nfn Answer() -> i32 { return 42}\n")
+	let module test.CommandResult = fixture_support.Run([] text { "check", "modules/main.ev"}, 1)
+	fixture_support.RequireText(module.Stderr, "EV104")
+	folder("old/src")
+	fixture_support.WriteText("old/axiom.json", manifest("old"))
+	fixture_support.WriteText("old/src/main.ev", "module main\n\nfn main() -> i32 { return 42}\n")
+	fixture_support.Run([] text { "pkg", "resolve", "old"}, 1)
+	fixture_support.Require(!raw.Exists("old/ev.lock") && ! raw.Exists("old/axiom.lock"), "a lock was written for axiom.json")
+	guard()
+	fixture_support.Require(granted([] text { "AXIOM_CAPABILITIES=reports.read"}) == "1\n", "AXIOM_CAPABILITIES is still read")
+}
+
+fn TestM76Case7621EvbArtifacts() {
+	program("answer", ".ev")
+	fixture_support.Run([] text { "build", "-o", "answer.evb", "answer/main.ev"}, 0)
+	answers("answer.evb")
+	let listing test.CommandResult = fixture_support.Run([] text { "inspect", "answer.evb"}, 0)
+	fixture_support.RequireText(listing.Stdout, "ABF v3 generation 7")
+}
+
+fn manifest(root text) -> text {
+	return "{\n    \"schema\": 1,\n    \"package\": \"example.com/" + root + "\",\n    \"release\": \"1.0.0\",\n    \"source\": \"src\",\n    \"dependencies\": {},\n    \"apiViews\": {}\n}\n"
+}
+
+fn TestM76Case7622Manifest() {
+	folder("answer/src")
+	fixture_support.WriteText("answer/ev.json", manifest("answer"))
+	fixture_support.WriteText("answer/src/main.ev", "module main\n\nfn main() -> i32 { return 42}\n")
+	fixture_support.Run([] text { "pkg", "resolve", "answer"}, 0)
+	fixture_support.Require(raw.IsRegular("answer/ev.lock"), "pkg resolve did not write ev.lock")
+	fixture_support.Run([] text { "build", "-o", "answer.evb", "answer"}, 0)
+	answers("answer.evb")
+}
+
+fn guard() {
+	fixture_support.WriteText("guard.ev", "module main\nuse std.authority\n\ntype Reports enum<authority.Scope> {\n\tRead: \"reports.read\"\n}\n\n" +
+	"fn main() -> i32 {\n\tlet grant, ok = authority.Request(Reports.Read)\n\tif ! ok { return 1}\n\treturn 42\n}\n")
+	fixture_support.Run([] text { "build", "-o", "guard.evb", "guard.ev"}, 0)
+}
+
+fn granted(environment[] text) -> text {
+	let result test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "run", "guard.evb"}, Environment: environment[:]})
+	fixture_support.Require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 0,
+	"run failed\nstdout: " + result.Stdout + "\nstderr: " + result.Stderr)
+	return result.Stdout
+}
+
+fn TestM76Case7623Environment() {
+	guard()
+	fixture_support.Require(granted([] text { "EV_CAPABILITIES=reports.read"}) == "42\n", "EV_CAPABILITIES is not read")
+	fixture_support.Require(granted([] text { "EV_CAPABILITIES=reports.write"}) == "1\n", "EV_CAPABILITIES grants the wrong scope")
+}
+
+fn TestM76Case7625Generation7() {
+	program("answer", ".ev")
+	fixture_support.Run([] text { "build", "-o", "answer.evb", "answer/main.ev"}, 0)
+	let bytes[] byte = fixture_support.ReadBytes("answer.evb")
+	fixture_support.Require(len(bytes) > 8 && text(bytes[: 8]) == "EVADNEYB", "artifact does not start with EVADNEYB")
+	fixture_support.Stage("m76-rename/generation-6.evb", "old.evb")
+	let old test.CommandResult = fixture_support.Run([] text { "run", "old.evb"}, 2)
+	fixture_support.RequireText(old.Stderr, "rebuild it with this ev")
+}

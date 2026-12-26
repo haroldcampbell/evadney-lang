@@ -70,19 +70,19 @@ def verify_fixture(runner, fixtures, work, environment, legacy_runner):
         "read_other": "(handle)->i32:Other",
         "release": "(release)->void:Fixture",
     }
-    policy = Path(environment["AXIOM_FFI_POLICY"])
+    policy = Path(environment["EV_FFI_POLICY"])
     write_policy(policy, "fixture", library, "1.0.0", bindings)
-    artifact = work / "fixture.axb"
-    run([runner, "build", "-o", artifact, fixtures.parent / "m73-scope-tracing/adapted/m19/fixture.ax"])
+    artifact = work / "fixture.evb"
+    run([runner, "build", "-o", artifact, fixtures.parent / "m73-scope-tracing/adapted/m19/fixture.ev"])
     assert artifact.read_bytes()[8:12] == b"\x03\x00\x0b\x00"
     marker = work / "loaded"
-    environment = {**environment, "AXIOM_FFI_LOAD_MARKER": str(marker)}
+    environment = {**environment, "EV_FFI_LOAD_MARKER": str(marker)}
 
     def scalar(mode, status, with_environment):
         result = run([runner, "run", artifact, "--", mode], environment=with_environment)
         assert result.stdout == f"status {status}\n", (mode, result.stdout, result.stderr)
 
-    scalar("denied", 2, {**environment, "AXIOM_CAPABILITIES": ""})
+    scalar("denied", 2, {**environment, "EV_CAPABILITIES": ""})
     scalar("undeclared", 2, environment)
     scalar("unsupported", 0, environment)
     scalar("range", 5, environment)
@@ -109,27 +109,27 @@ def verify_fixture(runner, fixtures, work, environment, legacy_runner):
     assert result.stdout == "42\n", result.stdout
     if legacy_runner:
         rejected = run([legacy_runner, "run", artifact], environment=environment, exit_code=2)
-        assert "unsupported Axiom" in rejected.stderr, rejected.stderr
+        assert "unsupported Evadney" in rejected.stderr, rejected.stderr
     print("scalar approval, ABF version, and ownership passed")
 
 
 def verify_scope(runner, fixtures, work, environment):
     policy = work / "scope.json"
     policy.write_text('{"allowedScopes":["memory"]}')
-    sentinel = work / "preserve.axb"
+    sentinel = work / "preserve.evb"
     sentinel.write_text("preserve\n")
-    absent = work / "absent.axb"
-    environment = {**environment, "AXIOM_DIAGNOSTIC_FORMAT": "json-v1"}
+    absent = work / "absent.evb"
+    environment = {**environment, "EV_DIAGNOSTIC_FORMAT": "json-v1"}
     cases = [
-        ([], fixtures / "scoped.ax"),
-        (["--scope-policy", policy], fixtures / "scope-executable.ax"),
+        ([], fixtures / "scoped.ev"),
+        (["--scope-policy", policy], fixtures / "scope-executable.ev"),
     ]
     for options, source in cases:
         for arguments in (["check", *options, source],
                           ["build", *options, "-o", sentinel, source],
                           ["build", *options, "-o", absent, source]):
             denied = run([runner, *arguments], environment=environment, exit_code=1)
-            assert "AX106" in denied.stderr and "unclassifiedBoundary" in denied.stderr, denied.stderr
+            assert "EV106" in denied.stderr and "unclassifiedBoundary" in denied.stderr, denied.stderr
     assert sentinel.read_text() == "preserve\n" and not absent.exists()
     print("group and executable scope gates passed")
 
@@ -140,12 +140,12 @@ def verify_ffmpeg(runner, fixtures, work, environment, library):
         "av_frame_alloc": "()->owned:AVFrame:av_frame_free",
         "av_frame_free": "(release)->void:AVFrame",
     }
-    write_policy(Path(environment["AXIOM_FFI_POLICY"]), "avutil", library, "59.39.100", signatures)
+    write_policy(Path(environment["EV_FFI_POLICY"]), "avutil", library, "59.39.100", signatures)
     reference = work / "ffmpeg-reference"
     run(["clang", "-arch", "arm64", "-o", reference, fixtures / "ffmpeg-reference.c"])
     expected = run([reference, library]).stdout
-    artifact = work / "ffmpeg.axb"
-    run([runner, "build", "-o", artifact, fixtures.parent / "m73-scope-tracing/adapted/m19/ffmpeg.ax"])
+    artifact = work / "ffmpeg.evb"
+    run([runner, "build", "-o", artifact, fixtures.parent / "m73-scope-tracing/adapted/m19/ffmpeg.ev"])
     result = run([runner, "run", artifact], environment=environment)
     assert result.stdout == expected, (expected, result.stdout, result.stderr)
     print(f"FFmpeg matched C version {expected.strip()} and released AVFrame")
@@ -153,18 +153,18 @@ def verify_ffmpeg(runner, fixtures, work, environment, library):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("axiom", type=Path)
+    parser.add_argument("ev", type=Path)
     parser.add_argument("--ffmpeg-libavutil", type=Path)
     parser.add_argument("--legacy-runner", type=Path)
     args = parser.parse_args()
-    runner = args.axiom.resolve()
+    runner = args.ev.resolve()
     fixtures = Path(__file__).resolve().parent
-    with tempfile.TemporaryDirectory(prefix="axiom-m19-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="ev-m19-") as temporary:
         work = Path(temporary).resolve()
         environment = {
             **os.environ,
-            "AXIOM_CAPABILITIES": "ffi.c",
-            "AXIOM_FFI_POLICY": str(work / "ffi.json"),
+            "EV_CAPABILITIES": "ffi.c",
+            "EV_FFI_POLICY": str(work / "ffi.json"),
         }
         verify_fixture(runner, fixtures, work, environment, args.legacy_runner)
         verify_scope(runner, fixtures, work, environment)

@@ -1,7 +1,7 @@
 exit 0
 --- stdout
-PASS deadlineSteps/deadline_test.ax:TestDeadlineBoundaries
-PASS deadlineSteps/deadline_test.ax:TestDeadlineCleanupOnce
+PASS deadlineSteps/deadline_test.ev:TestDeadlineBoundaries
+PASS deadlineSteps/deadline_test.ev:TestDeadlineCleanupOnce
 2 tests, 0 failures
 
 --- stderr

@@ -62,31 +62,31 @@ test("the module index retains public types and complete function signatures", (
 });
 
 test("lookup reads the selected distribution, refreshes, and handles unavailable sources", async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "axiom-editor-index-"));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "ev-editor-index-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const lookup = createLibraryIndex();
   const installed = path.join(root, "installed");
   const bin = path.join(installed, "bin");
   const distribution = path.join(root, "unpacked");
-  const installedSource = path.join(installed, "lib", "axiom", "src", "stdlib");
+  const installedSource = path.join(installed, "lib", "ev", "src", "stdlib");
   const unpackedSource = path.join(distribution, "src", "stdlib");
   for (const directory of [bin, path.join(installedSource, "fs"), path.join(unpackedSource, "fs")]) {
     await fs.mkdir(directory, { recursive: true });
   }
-  await fs.writeFile(path.join(bin, "axiom"), "never executed", { mode: 0o700 });
-  await fs.writeFile(path.join(distribution, "axiom"), "never executed", { mode: 0o700 });
-  const installedFS = path.join(installedSource, "fs", "module.ax");
+  await fs.writeFile(path.join(bin, "ev"), "never executed", { mode: 0o700 });
+  await fs.writeFile(path.join(distribution, "ev"), "never executed", { mode: 0o700 });
+  const installedFS = path.join(installedSource, "fs", "module.ev");
   await fs.writeFile(installedFS, "module stdlib.fs\nfn Open() {}");
-  await fs.writeFile(path.join(unpackedSource, "fs", "module.ax"), "module stdlib.fs\nfn Other() {}");
+  await fs.writeFile(path.join(unpackedSource, "fs", "module.ev"), "module stdlib.fs\nfn Other() {}");
   const alias = path.join(root, "current");
   await fs.symlink(installed, alias);
-  assert.equal((await lookup("axiom", root, "fs", path.join(alias, "bin")))[0].name, "Open");
+  assert.equal((await lookup("ev", root, "fs", path.join(alias, "bin")))[0].name, "Open");
   await fs.writeFile(installedFS, "module stdlib.fs\nfn Updated() {}");
-  assert.equal((await lookup(path.join(bin, "axiom"), root, "fs"))[0].name, "Updated");
+  assert.equal((await lookup(path.join(bin, "ev"), root, "fs"))[0].name, "Updated");
   await fs.unlink(alias);
   await fs.symlink(distribution, alias);
-  assert.equal((await lookup(path.join(alias, "axiom"), root, "fs"))[0].name, "Other");
-  assert.deepEqual(await lookup(path.join(alias, "axiom"), root, "enums"), []);
+  assert.equal((await lookup(path.join(alias, "ev"), root, "fs"))[0].name, "Other");
+  assert.deepEqual(await lookup(path.join(alias, "ev"), root, "enums"), []);
   assert.deepEqual(await lookup(path.join(root, "missing"), root, "fs"), []);
 });
 

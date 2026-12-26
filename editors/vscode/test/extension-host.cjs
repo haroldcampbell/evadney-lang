@@ -38,7 +38,7 @@ async function signature(document, trigger = "(") {
 }
 
 async function verifyStandardLibraryHelp(root, config, executable) {
-  const sourcePath = path.join(root, "editor-help.ax");
+  const sourcePath = path.join(root, "editor-help.ev");
   const saved = "module main\r\nfn main() -> i32 { return 0 }\r\n";
   fs.writeFileSync(sourcePath, saved);
   const document = await open(vscode.Uri.file(sourcePath));
@@ -94,16 +94,16 @@ async function verifyStandardLibraryHelp(root, config, executable) {
 async function verifyDependencies(root, manifestPath, previous) {
   const library = path.join(root, "html-views");
   fs.mkdirSync(path.join(library, "src", "template"), { recursive: true });
-  fs.writeFileSync(path.join(library, "axiom.json"), JSON.stringify({
-    schema: 1, package: "example.axiom/html_views", release: "1.0.0", source: "src", dependencies: {},
+  fs.writeFileSync(path.join(library, "ev.json"), JSON.stringify({
+    schema: 1, package: "example.evadney/html_views", release: "1.0.0", source: "src", dependencies: {},
     apiViews: { "1": ["template.Answer"] }
   }));
-  const libraryFile = path.join(library, "src", "template", "module.ax");
+  const libraryFile = path.join(library, "src", "template", "module.ev");
   const librarySource = "module template\n\nfn Answer() -> i32 { return 1}\n\nfn Other() -> i32 { return 2}\n";
   fs.writeFileSync(libraryFile, librarySource);
 
   const app = path.dirname(manifestPath);
-  const file = path.join(app, "src", "views", "module.ax");
+  const file = path.join(app, "src", "views", "module.ev");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const source = "module views\nfrom html_views use template\n\nfn Show() -> i32 { return template.Answer()}\n";
   fs.writeFileSync(file, "module views\n");
@@ -114,7 +114,7 @@ async function verifyDependencies(root, manifestPath, previous) {
   let items = (await completion(editing, editing.getText().length - 1, " ")).items;
   let item = items.find((entry) => (entry.label.label || entry.label) === "html_views");
   assert.ok(item, "a nearby package was not offered after from");
-  assert.equal(item.command.command, "axiom.addDependency");
+  assert.equal(item.command.command, "ev.addDependency");
   await replaceBuffer(editing, "module views\nuse \n");
   items = (await completion(editing, editing.getText().length - 1, " ")).items;
   item = items.find((entry) => (entry.label.label || entry.label) === "template");
@@ -123,17 +123,17 @@ async function verifyDependencies(root, manifestPath, previous) {
   await replaceBuffer(editing, "module views\nfrom html_views use { \n");
   items = (await completion(editing, editing.getText().length - 1, " ")).items;
   assert.ok(items.some((entry) => (entry.label.label || entry.label) === "template"), "exported modules were not offered in braces");
-  assert.equal(fs.readFileSync(manifestPath, "utf8"), before, "completion changed axiom.json");
+  assert.equal(fs.readFileSync(manifestPath, "utf8"), before, "completion changed ev.json");
 
   await replaceBuffer(editing, source);
   assert.equal(await editing.save(), true);
-  await vscode.commands.executeCommand("axiom.checkSource");
+  await vscode.commands.executeCommand("ev.checkSource");
   const [diagnostic] = vscode.languages.getDiagnostics(editing.uri);
-  assert.match(diagnostic.message, /no dependency "html_views" in axiom\.json/u);
+  assert.match(diagnostic.message, /no dependency "html_views" in ev\.json/u);
   assert.equal(diagnostic.message.split("found ../html-views").length, 2, "the hint is repeated");
   assert.equal(editing.getText(diagnostic.range), "html_views");
   const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", editing.uri, diagnostic.range);
-  const action = actions.find((entry) => entry.title === "Add html_views to axiom.json");
+  const action = actions.find((entry) => entry.title === "Add html_views to ev.json");
   assert.ok(action, "the missing dependency has no quick fix");
   await vscode.commands.executeCommand(action.command.command, ...action.command.arguments);
   assert.deepEqual(JSON.parse(fs.readFileSync(manifestPath, "utf8")).dependencies, { html_views: { path: "../html-views" } });
@@ -152,10 +152,10 @@ async function verifyDependencies(root, manifestPath, previous) {
   await replaceBuffer(editing, source);
   assert.equal(await editing.save(), true);
   fs.writeFileSync(libraryFile, librarySource.replace("return 1", "return nope()"));
-  await vscode.commands.executeCommand("axiom.checkSource");
+  await vscode.commands.executeCommand("ev.checkSource");
   assert.equal(vscode.languages.getDiagnostics(vscode.Uri.file(libraryFile)).length, 1, "a dependency's error was dropped");
   fs.writeFileSync(libraryFile, librarySource);
-  await vscode.commands.executeCommand("axiom.checkSource");
+  await vscode.commands.executeCommand("ev.checkSource");
   assert.equal(vscode.languages.getDiagnostics(vscode.Uri.file(libraryFile)).length, 0);
 
   await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
@@ -166,8 +166,8 @@ async function verifyDependencies(root, manifestPath, previous) {
 }
 
 async function run() {
-  const executable = process.env.AXIOM_PINNED_EXECUTABLE;
-  assert.ok(executable && path.isAbsolute(executable), "AXIOM_PINNED_EXECUTABLE must be absolute");
+  const executable = process.env.EV_PINNED_EXECUTABLE;
+  assert.ok(executable && path.isAbsolute(executable), "EV_PINNED_EXECUTABLE must be absolute");
   const folder = vscode.workspace.workspaceFolders?.[0];
   assert.ok(folder, "acceptance workspace is missing");
   const root = folder.uri.fsPath;
@@ -176,9 +176,9 @@ async function run() {
   fs.mkdirSync(directRoot, { recursive: true });
   fs.mkdirSync(path.join(packageRoot, "src"), { recursive: true });
 
-  const formatPath = path.join(packageRoot, "src", "main.ax");
-  const concretePath = path.join(directRoot, "concrete.ax");
-  const workspacePath = path.join(packageRoot, "src", "quote", "module.ax");
+  const formatPath = path.join(packageRoot, "src", "main.ev");
+  const concretePath = path.join(directRoot, "concrete.ev");
+  const workspacePath = path.join(packageRoot, "src", "quote", "module.ev");
   fs.mkdirSync(path.dirname(workspacePath), { recursive: true });
   const saved = "module main\n\nuse quote\n\nfn main() -> i32 {\n    return quote.Quote(40)\n}\n";
   const compact = "module main\nuse quote\nfn main()->i32{return quote.Quote(41)}\n";
@@ -186,9 +186,9 @@ async function run() {
   fs.writeFileSync(formatPath, saved);
   fs.writeFileSync(concretePath,
     directSource);
-  fs.writeFileSync(path.join(packageRoot, "axiom.json"), JSON.stringify({
+  fs.writeFileSync(path.join(packageRoot, "ev.json"), JSON.stringify({
     schema: 1,
-    package: "example.axiom/editor",
+    package: "example.evadney/editor",
     release: "1.0.0",
     source: "src",
     dependencies: {},
@@ -198,26 +198,26 @@ async function run() {
   const fixedQuote = brokenQuote.replace("Missing(seed())", "amount + seed()");
   fs.writeFileSync(workspacePath, fixedQuote);
 
-  const extension = vscode.extensions.getExtension("axiom-language.axiom-language");
+  const extension = vscode.extensions.getExtension("evadney-language.evadney-language");
   assert.ok(extension, "installed extension was not discovered");
   assert.equal(extension.packageJSON.version, "0.3.0");
   assert.equal(extension.packageJSON.capabilities.untrustedWorkspaces.supported, "limited");
-  assert.ok(extension.packageJSON.contributes.grammars.some((item) => item.language === "axiom"));
+  assert.ok(extension.packageJSON.contributes.grammars.some((item) => item.language === "evadney"));
   const extensionAPI = await extension.activate();
-  const restricted = process.env.AXIOM_TEST_RESTRICTED === "1";
-  const controlDir = process.env.AXIOM_TEST_PROBE_DIR;
+  const restricted = process.env.EV_TEST_RESTRICTED === "1";
+  const controlDir = process.env.EV_TEST_PROBE_DIR;
   const control = (name) => path.join(controlDir, name);
   const noScratch = () => assert.ok(fs.readdirSync(path.dirname(formatPath))
-    .every((name) => !name.startsWith(".axiom-format-")), "formatter left scratch source behind");
+    .every((name) => !name.startsWith(".ev-format-")), "formatter left scratch source behind");
 
   assert.equal(vscode.workspace.isTrusted, !restricted);
   if (restricted) {
     const document = await open(vscode.Uri.file(formatPath));
-    assert.equal(document.languageId, "axiom");
+    assert.equal(document.languageId, "evadney");
     const edits = await vscode.commands.executeCommand(
       "vscode.executeFormatDocumentProvider", document.uri, { tabSize: 4, insertSpaces: true });
     assert.equal(edits?.length ?? 0, 0);
-    await vscode.commands.executeCommand("axiom.checkSource");
+    await vscode.commands.executeCommand("ev.checkSource");
     assert.equal(vscode.languages.getDiagnostics(document.uri).length, 0);
     await replaceBuffer(document, "module main\r\nuse std.fs\r\nfn main() -> i32 {\r\n\tfs.\r\n}\r\n");
     const completionResult = await completion(document, document.getText().indexOf("fs.") + 3);
@@ -232,23 +232,23 @@ async function run() {
     return;
   }
 
-  const configuration = vscode.workspace.getConfiguration("axiom", folder.uri);
-  const probe = process.env.AXIOM_TEST_PROBE;
+  const configuration = vscode.workspace.getConfiguration("ev", folder.uri);
+  const probe = process.env.EV_TEST_PROBE;
   await configuration.update("checkOnSave", false, vscode.ConfigurationTarget.Workspace);
   await verifyStandardLibraryHelp(directRoot, configuration, executable);
   await configuration.update("executable", probe, vscode.ConfigurationTarget.Workspace);
 
   const languages = await vscode.languages.getLanguages();
-  assert.ok(languages.includes("axiom"), "Axiom language contribution is missing");
+  assert.ok(languages.includes("evadney"), "Evadney language contribution is missing");
 
   const formatDocument = await open(vscode.Uri.file(formatPath));
-  assert.equal(formatDocument.languageId, "axiom");
+  assert.equal(formatDocument.languageId, "evadney");
   assert.equal(vscode.workspace.isTrusted, true, "acceptance workspace is unexpectedly restricted");
-  assert.equal(vscode.workspace.getConfiguration("axiom", formatDocument.uri).get("executable"), probe);
+  assert.equal(vscode.workspace.getConfiguration("ev", formatDocument.uri).get("executable"), probe);
   const beforeDisk = fs.readFileSync(formatPath, "utf8");
   await replaceBuffer(formatDocument, compact);
   assert.equal(formatDocument.isDirty, true);
-  const stockPath = path.join(path.dirname(formatPath), ".stock-format.ax");
+  const stockPath = path.join(path.dirname(formatPath), ".stock-format.ev");
   fs.writeFileSync(stockPath, compact);
   const stock = spawnSync(executable, ["fmt", "--stdout", stockPath], { cwd: root, encoding: "utf8" });
   fs.unlinkSync(stockPath);
@@ -287,64 +287,64 @@ async function run() {
   await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
 
   const concreteDocument = await open(vscode.Uri.file(concretePath));
-  await vscode.commands.executeCommand("axiom.checkSource");
+  await vscode.commands.executeCommand("ev.checkSource");
   let diagnostics = vscode.languages.getDiagnostics(concreteDocument.uri);
   assert.equal(diagnostics.length, 1, "direct check did not publish one diagnostic");
-  assert.equal(diagnostics[0].code, "AX101");
+  assert.equal(diagnostics[0].code, "EV101");
   assert.match(diagnostics[0].message, /write 'var values \[\]i32 = \.\.\.'/u);
   assert.equal(concreteDocument.getText(diagnostics[0].range), "[]i32 ");
   assert.equal(diagnostics[0].range.start.line, 4);
   const editor = vscode.window.activeTextEditor;
   await editor.edit((edit) => edit.insert(new vscode.Position(0, 0), "// unsaved\n"));
-  await vscode.commands.executeCommand("axiom.checkSource");
+  await vscode.commands.executeCommand("ev.checkSource");
   diagnostics = vscode.languages.getDiagnostics(concreteDocument.uri);
   assert.equal(diagnostics.length, 0, "unsaved source retained stale diagnostics");
   await replaceBuffer(concreteDocument, directSource.replace("var []i32 values", "var values []i32"));
   assert.equal(await concreteDocument.save(), true);
-  await vscode.commands.executeCommand("axiom.checkSource");
+  await vscode.commands.executeCommand("ev.checkSource");
   assert.equal(vscode.languages.getDiagnostics(concreteDocument.uri).length, 0);
 
   const workspaceDocument = await open(vscode.Uri.file(workspacePath));
   await replaceBuffer(workspaceDocument, brokenQuote);
   assert.equal(await workspaceDocument.save(), true);
-  await vscode.commands.executeCommand("axiom.checkSource");
+  await vscode.commands.executeCommand("ev.checkSource");
   diagnostics = vscode.languages.getDiagnostics(workspaceDocument.uri);
   assert.equal(diagnostics.length, 1, "workspace inspection did not publish one diagnostic");
-  assert.equal(diagnostics[0].code, "AX102");
+  assert.equal(diagnostics[0].code, "EV102");
   assert.equal(workspaceDocument.getText(diagnostics[0].range), "Missing");
 
   await replaceBuffer(workspaceDocument, fixedQuote);
   const main = await open(vscode.Uri.file(formatPath));
-  await vscode.commands.executeCommand("axiom.checkSource");
+  await vscode.commands.executeCommand("ev.checkSource");
   assert.equal(vscode.languages.getDiagnostics(workspaceDocument.uri).length, 0,
     "saved-source diagnostic republished into dirty sibling");
 
   fs.writeFileSync(control("hold"), "stale-check");
-  const older = vscode.commands.executeCommand("axiom.checkSource");
+  const older = vscode.commands.executeCommand("ev.checkSource");
   await waitFor(() => fs.existsSync(control("stale-check.ready")), "old workspace check never ran");
   assert.equal(await workspaceDocument.save(), true);
   await vscode.window.showTextDocument(main);
-  await vscode.commands.executeCommand("axiom.checkSource");
+  await vscode.commands.executeCommand("ev.checkSource");
   await waitFor(() => fs.existsSync(control("stale-check.cancelled")), "new check did not cancel old check");
   fs.writeFileSync(control("stale-check.release"), "");
   await older;
   assert.equal(vscode.languages.getDiagnostics(workspaceDocument.uri).length, 0,
     "superseded workspace diagnostic replaced the current result");
-  assert.deepEqual(fs.readdirSync(packageRoot).sort(), ["axiom.json", "src"]);
+  assert.deepEqual(fs.readdirSync(packageRoot).sort(), ["ev.json", "src"]);
 
   const peer = vscode.workspace.workspaceFolders?.[1];
   assert.ok(peer, "acceptance requires a second workspace folder");
-  const peerFile = path.join(peer.uri.fsPath, "other.ax");
+  const peerFile = path.join(peer.uri.fsPath, "other.ev");
   fs.writeFileSync(peerFile, directSource);
   const peerDocument = await open(vscode.Uri.file(peerFile));
-  await vscode.commands.executeCommand("axiom.checkSource");
+  await vscode.commands.executeCommand("ev.checkSource");
   assert.equal(vscode.languages.getDiagnostics(peerDocument.uri).length, 1);
   await vscode.window.showTextDocument(main);
-  await vscode.commands.executeCommand("axiom.checkSource");
+  await vscode.commands.executeCommand("ev.checkSource");
   assert.equal(vscode.languages.getDiagnostics(peerDocument.uri).length, 1,
     "package check cleared another workspace folder's diagnostics");
 
-  const manifestPath = path.join(packageRoot, "axiom.json");
+  const manifestPath = path.join(packageRoot, "ev.json");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   await verifyDependencies(root, manifestPath, main);
   fs.writeFileSync(manifestPath, JSON.stringify(manifest));
@@ -360,7 +360,7 @@ async function run() {
   await waitFor(() => vscode.languages.getDiagnostics(peerDocument.uri).length === 1,
     "check on save did not publish the new diagnostic");
 
-  await configuration.update("executable", path.join(controlDir, "missing-axiom"), vscode.ConfigurationTarget.Workspace);
+  await configuration.update("executable", path.join(controlDir, "missing-ev"), vscode.ConfigurationTarget.Workspace);
   await replaceBuffer(main, compact);
   const failedEdits = await vscode.commands.executeCommand(
     "vscode.executeFormatDocumentProvider", main.uri, { tabSize: 4, insertSpaces: true });

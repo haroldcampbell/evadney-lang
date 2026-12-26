@@ -13,10 +13,10 @@ build:
   seedDirectory: "release/darwin-arm64"
   seedPolicy: "installed"
   seedFiles:
-    distribution: ["axiom", "compiler.axb"]
-    installed: ["bin/axiom", "lib/axiom/compiler.axb"]
+    distribution: ["ev", "compiler.evb"]
+    installed: ["bin/ev", "lib/ev/compiler.evb"]
     distributionProvenance: "PROVENANCE.json"
-    installedProvenance: "share/axiom/PROVENANCE.json"
+    installedProvenance: "share/ev/PROVENANCE.json"
   sourceGroups: {}
   stages:
     - id: "renamed-job"

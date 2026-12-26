@@ -1,6 +1,6 @@
 exit 3
 --- stdout
-check a.ax
+check a.ev
 
 --- stderr
 

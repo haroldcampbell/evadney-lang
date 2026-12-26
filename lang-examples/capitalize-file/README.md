@@ -5,19 +5,19 @@ with ASCII lowercase letters converted to uppercase. All other bytes
 pass through unchanged, including line endings and UTF-8 bytes outside
 ASCII.
 
-With the [example setup](../README.md) in place, run from `axiom-lang`.
+With the [example setup](../README.md) in place, run from `evadney-lang`.
 
 ```sh
-axiom build -o "$out/capitalize-file" lang-examples/capitalize-file/main.ax
-printf 'Hello, Axiom!\nAlready UPPER.\n' > "$out/input.txt"
-axiom run "$out/capitalize-file" -- "$out/input.txt" > "$out/uppercase.txt"
+ev build -o "$out/capitalize-file" lang-examples/capitalize-file/main.ev
+printf 'Hello, Evadney!\nAlready UPPER.\n' > "$out/input.txt"
+ev run "$out/capitalize-file" -- "$out/input.txt" > "$out/uppercase.txt"
 cat "$out/uppercase.txt"
 ```
 
 Expected output
 
 ```text
-HELLO, AXIOM!
+HELLO, EVADNEY!
 ALREADY UPPER.
 ```
 

@@ -7,8 +7,8 @@ squares=200 144=n12/112 145 present=false
 yes=true no=false maybe=false
 red green other
 classify 1 2 7
-contains=true decimal=-42 digest=0acbf84757d057b4
-joined=a/b/c.ax
+contains=true decimal=-42 digest=67d35554c1f60638
+joined=a/b/c.ev
 0
 
 --- stderr

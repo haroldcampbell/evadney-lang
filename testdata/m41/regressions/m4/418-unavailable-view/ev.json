@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "package": "example.evadney/client",
+  "release": "1.0.0",
+  "source": "src",
+  "dependencies": {
+    "answer": {
+      "package": "example.evadney/answer",
+      "release": "2.0.0",
+      "api": "3"
+    }
+  },
+  "apiViews": {}
+}

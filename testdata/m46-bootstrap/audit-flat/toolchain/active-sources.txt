@@ -1,2 +1,2 @@
-bootstrap/compiler.ax -> compiler.axb
-bootstrap/compiler.frontend.ax -> compiler.axb
+bootstrap/compiler.ev -> compiler.evb
+bootstrap/compiler.frontend.ev -> compiler.evb

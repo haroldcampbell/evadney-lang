@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "package": "example.evadney/right",
+  "release": "1.0.0",
+  "source": "src",
+  "dependencies": {
+    "answer": {
+      "package": "example.evadney/answer",
+      "release": "2.0.0",
+      "api": "1"
+    }
+  },
+  "apiViews": {
+    "1": ["right.Value"]
+  }
+}

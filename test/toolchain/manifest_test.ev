@@ -1,0 +1,212 @@
+module manifestEditing
+use std.test
+use fixture_support
+use package_fixture
+use semantic_fixture
+
+fn edit(project text, arguments[] text, expected i32) -> test.CommandResult{
+	var args[] text = [] text { "pkg", "manifest"}
+	for i := 0; i < len(arguments); i ++ {
+		args = append(args, arguments[i])
+	}
+	if project != "" {
+		args = append(args, "--workspace")
+		args = append(args, project)
+	}
+	return fixture_support.Run(args, expected)
+}
+
+fn show(project text) -> text {
+	return edit(project, [] text { "show", "--format", "json"}, 0).Stdout
+}
+
+fn stageProducer(project text) {
+	fixture_support.Stage("m46-adapted/m4/producer/2.0.0", project)
+}
+
+fn TestM13ManifestDiscoveryAndValidation() {
+	fixture_support.Stage("m41/regressions/m4/producer/2.0.0/ev.json", "ev.json")
+	fixture_support.Stage("m46-adapted/m4/producer/2.0.0/src", "src")
+	fixture_support.RequireText(edit("", [] text { "show"}, 0).Stdout, "  \"apiViews\": {\n")
+	fixture_support.RequireText(show("."),
+	"\"apiViews\":{\"1\":[\"answer.Answer\",\"answer.Value\"],\"2\":[\"answer.Answer\",\"answer.Double\",\"answer.Value\"]}")
+	edit(".", [] text { "validate"}, 0)
+	edit(".", [] text { "show", "--format", "invalid"}, 2)
+
+	let original text = fixture_support.ReadFixtureText("ev.json")
+	fixture_support.Stage("m41/regressions/m4/producer/2.0.0/ev.json", "bad/ev.json")
+	let values[] text = [] text { "\"schema\": 9", "\"source\": \"lib\"", "\"schema\": 1, \"schema\": 1",
+		"\"schema\": 1, \"maintainer\": \"someone\""}
+	let diagnostics[] text = [] text { "schema must be 1", "source must be \".\" or \"src\"", "duplicate JSON field", "unknown manifest field maintainer"}
+	for i := 0; i < len(values); i ++ {
+		var target text = "\"schema\": 1"
+		if i == 1 {
+			target = "\"source\": \"src\""
+		}
+		let invalid text = semantic_fixture.Replace(original, target, values[i])
+		fixture_support.WriteText("bad/ev.json", invalid)
+		fixture_support.RequireText(edit("bad", [] text { "validate"}, 1).Stderr, diagnostics[i])
+		fixture_support.Require(fixture_support.ReadFixtureText("bad/ev.json") == invalid, "validation changed invalid input")
+	}
+}
+
+fn jsonObjectField(source text, field text) -> text {
+	let fields, parsed = raw.JSONObject(source)
+	fixture_support.Require(parsed, "invalid object: " + source)
+	for i := 0; i + 1 < len(fields); i += 2 {
+		if fields[i] == field {
+			return fields[i + 1]
+		}
+	}
+	fixture_support.Require(false, "missing field " + field + " in " + source)
+	return ""
+}
+
+fn TestM13ManifestPreviewAndCanonicalEdits() {
+	let input text = "m46-adapted/m4/producer/2.0.0"
+	stageProducer("edit")
+	stageProducer("equivalent")
+	stageProducer("original")
+	fixture_support.WriteText("equivalent/ev.json", show("original"))
+	let mode int = raw.Mode("edit/ev.json")
+	let preview text = edit("edit", [] text { "set", "--release", "2.0.1", "--dry-run", "--format", "json"}, 0).Stdout
+	fixture_support.EqualFiles("edit/ev.json", "original/ev.json")
+	fixture_support.Require(fixture_support.JSONTextField(preview, "status") == "preview", "wrong preview status")
+	fixture_support.Require(fixture_support.JSONTextField(jsonObjectField(preview, "before"), "release") == "2.0.0",
+	"wrong before release in preview")
+	let applied text = edit("edit", [] text { "set", "--release", "2.0.1", "--format", "json"}, 0).Stdout
+	fixture_support.RequireText(applied, "\"status\":\"changed\"")
+	edit("equivalent", [] text { "set", "--release", "2.0.1"}, 0)
+	fixture_support.EqualFiles("edit/ev.json", "equivalent/ev.json")
+	let saved text = fixture_support.ReadFixtureText("edit/ev.json")
+	let planned, plannedOK = raw.JSONCanonical(jsonObjectField(preview, "after"))
+	let actual, actualOK = raw.JSONCanonical(saved)
+	fixture_support.Require(plannedOK && actualOK && planned == actual, "applied edit differs from preview")
+	fixture_support.RequireText(edit("edit", [] text { "set", "--release", "2.0.1", "--format", "json"}, 0).Stdout,
+	"\"status\":\"unchanged\"")
+	fixture_support.Require(fixture_support.ReadFixtureText("edit/ev.json") == saved, "no-op rewrote edited manifest")
+	fixture_support.Require(raw.Mode("edit/ev.json") == mode, "edit changed the manifest mode")
+	edit("original", [] text { "set", "--release", "2.0.0"}, 0)
+	fixture_support.Stage(input + "/ev.json", "unmodified.json")
+	fixture_support.EqualFiles("original/ev.json", "unmodified.json")
+}
+
+fn TestM13ManifestMetadataAndDependencyLifecycle() {
+	stageProducer("requests")
+	stageProducer("original")
+	edit("requests", [] text { "set", "--package", "example.other/library", "--release", "3.0.0"}, 0)
+	let metadata text = show("requests")
+	fixture_support.RequireText(metadata, "\"package\":\"example.other/library\",\"release\":\"3.0.0\"")
+	let before text = fixture_support.ReadFixtureText("requests/ev.json")
+	edit("requests", [] text { "set", "--package", "bad", "--release", "3.0.1"}, 1)
+	edit("requests", [] text { "set", "--package", "example.other/rejected", "--release", "bad"}, 1)
+	fixture_support.Require(fixture_support.ReadFixtureText("requests/ev.json") == before, "bad edit changed manifest")
+	fixture_support.EqualFiles("requests/src/answer/answer.ev", "original/src/answer/answer.ev")
+	let add[] text = [] text { "dependency", "add", "answer", "--package", "example.evadney/answer", "--release", "1.0.0", "--api", "1"}
+	edit("requests", add, 0)
+	edit("requests", add, 1)
+	edit("requests", [] text { "dependency", "set", "answer", "--release", "2.0.0"}, 0)
+	fixture_support.RequireText(show("requests"), "\"answer\":{\"api\":\"1\",\"package\":\"example.evadney/answer\",\"release\":\"2.0.0\"}")
+	edit("requests", [] text { "dependency", "set", "answer", "--api", "01"}, 1)
+	edit("requests", [] text { "dependency", "set", "answer", "--api", "2"}, 0)
+	edit("requests", [] text { "dependency", "add", "collision", "--package", "example.evadney/other", "--release", "1.0.0", "--api", "1"}, 0)
+	edit("requests", [] text { "dependency", "rename", "answer", "collision"}, 1)
+	edit("requests", [] text { "dependency", "rename", "answer", "library"}, 0)
+	fixture_support.RequireText(show("requests"), "\"library\":{\"api\":\"2\",\"package\":\"example.evadney/answer\",\"release\":\"2.0.0\"}")
+	edit("requests", [] text { "dependency", "remove", "library"}, 0)
+	edit("requests", [] text { "dependency", "remove", "collision"}, 0)
+	fixture_support.Require(fixture_support.ReadFixtureText("requests/ev.json") == metadata, "removed dependencies left metadata changes")
+}
+
+fn TestM13ManifestExtensions() {
+	fixture_support.Stage("m59/adapted/m41/regressions/m4/consumer/416-release-2", "extensions")
+	fixture_support.Stage("m13/extensions/ev.json", "extension-input.json")
+	fixture_support.WriteText("extensions/ev.json", fixture_support.ReadFixtureText("extension-input.json"))
+	edit("extensions", [] text { "dependency", "set", "answer", "--release", "2.0.1"}, 0)
+	edit("extensions", [] text { "dependency", "rename", "answer", "library"}, 0)
+	fixture_support.WriteText("value.json", "{\"z\":[true,{\"z\":9007199254740993.1,\"a\":\"x\"}],\"a\":null,\"A\":[]}\n")
+	edit("extensions", [] text { "extension", "set", "x-structured", "--dependency", "library", "--value-file", "value.json"}, 0)
+	edit("extensions", [] text { "extension", "set", "x-empty", "--string", ""}, 0)
+	edit("extensions", [] text { "extension", "set", "x-ready", "--bool", "false"}, 0)
+	edit("extensions", [] text { "extension", "set", "x-score", "--number", "-1.25e2"}, 0)
+	edit("extensions", [] text { "extension", "set", "x-review", "--null"}, 0)
+	let saved text = fixture_support.ReadFixtureText("extensions/ev.json")
+	fixture_support.RequireText(saved, "\"x-origin\":{\"channels\":[\"stable\",\"offline\"],\"reviewed\":true}")
+	fixture_support.RequireText(saved, "\"x-maintainer\":{\"checks\":[\"api\",\"build\"],\"contact\":null}")
+	fixture_support.RequireText(saved, "\"x-structured\":{\"A\":[],\"a\":null,\"z\":[true,{\"a\":\"x\",\"z\":9007199254740993.1}]}")
+	fixture_support.RequireText(saved, "\"x-empty\":\"\"")
+	fixture_support.RequireText(saved, "\"x-ready\":false")
+	fixture_support.RequireText(saved, "\"x-score\":-1.25e2")
+	fixture_support.RequireText(saved, "\"x-review\":null")
+	edit("extensions", [] text { "extension", "set", "schema", "--null"}, 1)
+	fixture_support.WriteText("value.json", "{\"unfinished\":\n")
+	edit("extensions", [] text { "extension", "set", "x-bad", "--value-file", "value.json"}, 1)
+	fixture_support.Require(fixture_support.ReadFixtureText("extensions/ev.json") == saved, "rejected extension changed manifest")
+	edit("extensions", [] text { "extension", "remove", "x-structured", "--dependency", "library"}, 0)
+	edit("extensions", [] text { "extension", "remove", "x-score"}, 0)
+	let removed text = fixture_support.ReadFixtureText("extensions/ev.json")
+	fixture_support.Require(!raw.TextContains(removed, "x-structured") && ! raw.TextContains(removed, "x-score"), "extension removal failed")
+}
+
+fn TestM13ManifestEditsRetainLockUntilResolve() {
+	package_fixture.StageRepository("repo", [] text { "m46-adapted/m4/producer/1.0.0", "m46-adapted/m4/producer/2.0.0"})
+	fixture_support.Stage("m59/adapted/m46-adapted/m4/consumer/release-1", "client")
+	package_fixture.Resolve("repo", "cache", "client", 0)
+	let before text = fixture_support.ReadFixtureText("client/ev.lock")
+	fixture_support.RequireText(edit("client", [] text { "dependency", "set", "answer", "--release", "2.0.0"}, 0).Stdout,
+	"ev pkg resolve")
+	fixture_support.Require(fixture_support.ReadFixtureText("client/ev.lock") == before, "edit rewrote lock")
+	package_fixture.RejectLocked("cache", "client", "stale.evb", "stale or invalid lockfile")
+	package_fixture.Resolve("repo", "cache", "client", 0)
+	package_fixture.BuildLocked("cache", "client", "client.evb", 0)
+	package_fixture.Require42("client.evb")
+}
+
+fn TestM13ManifestAPIViewChanges() {
+	stageProducer("producer")
+	let original text = show("producer")
+	edit("producer", [] text { "view", "remove", "2"}, 0)
+	let baseline text = fixture_support.Run([] text { "api", "emit", "--view", "1", "producer"}, 0).Stdout
+	fixture_support.WriteText("base-api.json", baseline)
+	let digest text = semantic_fixture.Digest(baseline)
+	edit("producer", [] text { "view", "create", "2", "--export", "answer.Value", "--export", "answer.Double", "--export", "answer.Answer"}, 0)
+	fixture_support.Require(show("producer") == original, "recreated view differs from baseline")
+	let one text = fixture_support.Run([] text { "api", "emit", "--view", "1", "producer"}, 0).Stdout
+	let two text = fixture_support.Run([] text { "api", "emit", "--view", "2", "producer"}, 0).Stdout
+	fixture_support.RequireText(two, ",\"Double\"]")
+	fixture_support.Require(!raw.TextContains(one, ",\"Double\"]"), "view 1 changed")
+	fixture_support.RequireText(fixture_support.Run(
+	[] text { "api", "check", "--baseline", "base-api.json", "--digest", digest, "producer"}, 0).Stdout, "\"status\":\"compatible\"")
+
+	let before text = fixture_support.ReadFixtureText("producer/ev.json")
+	let invalid[][] text = [][] text {
+		[] text { "view", "create", "01", "--empty"},
+		[] text { "view", "create", "!", "--empty"},
+		[] text { "view", "create", "3", "--export", "answer.Answer", "--export", "answer.Answer"},
+		[] text { "view", "create", "3", "--export", "answer.private"},
+		[] text { "view", "create", "3", "--export", "answer.Missing"},
+		[] text { "view", "remove-export", "1", "answer.Double"},
+	}
+	for i := 0; i < len(invalid); i ++ {
+		edit("producer", invalid[i], 1)
+	}
+	fixture_support.Require(fixture_support.ReadFixtureText("producer/ev.json") == before, "rejected view edit changed manifest")
+	stageProducer("hidden-type")
+	fixture_support.WriteText("hidden-type/ev.json", before)
+	semantic_fixture.Append("hidden-type/src/answer/answer.ev", "\nfn Read(v Value) -> i32 { return v.Number }\n")
+	edit("hidden-type", [] text { "view", "create", "3", "--export", "answer.Read"}, 1)
+	fixture_support.EqualFiles("hidden-type/ev.json", "producer/ev.json")
+	stageProducer("bad-view")
+	fixture_support.WriteText("bad-view/ev.json", semantic_fixture.Replace(before, "\"answer.Double\"", "\"answer.Missing\""))
+	fixture_support.RequireText(edit("bad-view", [] text { "validate"}, 1).Stderr, "answer.Missing")
+
+	edit("producer", [] text { "view", "create", "3", "--empty"}, 0)
+	edit("producer", [] text { "view", "add-export", "3", "answer.Answer"}, 0)
+	edit("producer", [] text { "view", "remove-export", "3", "answer.Answer"}, 0)
+	edit("producer", [] text { "view", "replace", "3", "--export", "answer.Value"}, 0)
+	fixture_support.RequireText(fixture_support.Run([] text { "api", "emit", "--view", "3", "producer"}, 0).Stdout, ",\"Value\"]")
+	fixture_support.RequireText(edit("producer", [] text { "view", "replace", "1", "--export", "answer.Value"}, 0).Stdout,
+	"View 1 membership changed. Run the pinned ev api check")
+	fixture_support.RequireText(fixture_support.Run(
+	[] text { "api", "check", "--baseline", "base-api.json", "--digest", digest, "producer"}, 1).Stdout, "\"status\":\"incompatible\"")
+}

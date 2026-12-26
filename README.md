@@ -7,7 +7,7 @@ are maintained in Evadney source. Installation, use and complete native-runner
 and portable-toolchain rebuilds require no Go, Python, Apple SDK, native
 compiler, assembler, linker or network access.
 
-Evadney was called Axiom until M76; see the [release history](release.md).
+Evadney was called Axiom until `m76-d627bc6`; this repository was `axiom-lang`. See the [release history](release.md).
 
 ## Install and use
 

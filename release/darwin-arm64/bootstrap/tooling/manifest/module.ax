@@ -42,7 +42,7 @@ fn Command(args[] text) -> int {
 	} else if format != "" && format != "json" { return usage()}
 	var root text = "."
 	if options.Flags["--workspace"] != "" { root = raw.PathClean(options.Flags["--workspace"])}
-	let path text = raw.PathJoin(root, "axiom.json")
+	let path text = common.ManifestPath(root)
 	if ! raw.IsRegular(path) { return common.Operational("manifest", "expected a regular file at " + path)}
 	let before, read = raw.ReadText(path, 1048576)
 	if ! read { return common.Operational("manifest", "cannot read " + path)}
@@ -82,7 +82,7 @@ fn Command(args[] text) -> int {
 	if after != canonical && action == "view" && operation != "create" {
 		notice = "View " + options.Words[0] + " membership changed. Run the pinned axiom api check before publishing."
 	}
-	if after != canonical && raw.Exists(raw.PathJoin(root, "axiom.lock")) {
+	if after != canonical && raw.Exists(common.LockPath(root)) {
 		if notice != "" { notice += " "}
 		notice += "Review the lock separately with axiom pkg resolve."
 	}

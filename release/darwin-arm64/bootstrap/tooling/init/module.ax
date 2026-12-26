@@ -34,7 +34,7 @@ fn Command(args[] text) -> int {
 	}
 	let problem text = common.PackageProblem(packageName)
 	if problem != "" { return common.Operational("init", problem)}
-	let manifestPath text = raw.PathJoin(root, "axiom.json")
+	let manifestPath text = common.ManifestPath(root)
 	var sourceDirectory text = raw.PathJoin(root, "src")
 	var sourcePath text = raw.PathJoin(sourceDirectory, "main.ax")
 	// A library keeps its source next to axiom.json, in its root module.

@@ -660,7 +660,7 @@ fn loadDirectNamespace(program mut FrontProgram, path text, source text, require
 	let first int = len(program.Units)
 	if ! loadUnit(mut program, path, source, requireEntry, entry) { return false}
 	if ! entry {
-		let members[] text = raw.ListFiles(directory, ".ax")
+		let members[] text = sourceFiles(directory)
 		for index := 0; index < len(members); index ++ {
 			let candidate text = raw.PathClean(members[index])
 			if raw.PathDir(candidate) != directory { continue}
@@ -714,7 +714,7 @@ fn validatePackageLayouts(program mut FrontProgram) -> bool {
 		let policy PackagePolicy = program.PackagePolicies[policyIndex]
 		for fileIndex := 0; fileIndex < len(policy.Files); fileIndex ++ {
 			let member text = policy.Files[fileIndex]
-			if ! hasSuffix(member, ".ax") { continue}
+			if ! isSourceFile(member) { continue}
 			let candidate text = raw.PathJoin(policy.SourceRoot, member)
 			let body ModuleSource = readModule(mut program, candidate)
 			if body.Status != 0 {
@@ -802,7 +802,7 @@ fn loadPackageNamespace(program mut FrontProgram, path text, source text, requir
 	if module != "" {
 		for index := 0; index < len(policy.Files); index ++ {
 			let member text = policy.Files[index]
-			if ! hasSuffix(member, ".ax") { continue}
+			if ! isSourceFile(member) { continue}
 			let candidate text = raw.PathJoin(policy.SourceRoot, member)
 			if raw.PathDir(candidate) != directory || (entry && candidate == path) { continue}
 			let body ModuleSource = readModule(mut program, candidate)
@@ -824,6 +824,11 @@ fn loadPackageNamespace(program mut FrontProgram, path text, source text, requir
 }
 
 fn loadUnit(program mut FrontProgram, clean text, source text, requireEntry bool, entry bool) -> bool {
+	let twin text = twinSource(clean) // m76:old
+	if twin != "" { // m76:old
+		reject(mut program, clean, source, 0, 0, "AX104", "both " + clean + " and " + twin + " exist; keep one", "resolver") // m76:old
+		return false // m76:old
+	} // m76:old
 	if len(program.Units) >= 1024 {
 		reject(mut program, clean, source, 0, tokenEnd(source, 0), "AX105", "module limit exceeds 1024", "resolver")
 		return false
@@ -1326,7 +1331,7 @@ fn resolvePackageFrom(program mut FrontProgram, policy PackagePolicy, directory 
 	var first text = ""
 	for index := 0; index < len(policy.Files); index ++ {
 		let member text = policy.Files[index]
-		if ! hasSuffix(member, ".ax") { continue}
+		if ! isSourceFile(member) { continue}
 		let inRoot bool = raw.PathDir(member) == "" || raw.PathDir(member) == "."
 		if ! (rootModule && inRoot) && ! fileInModule(member, dependency) { continue}
 		let candidate text = raw.PathJoin(policy.SourceRoot, member)
@@ -1336,7 +1341,7 @@ fn resolvePackageFrom(program mut FrontProgram, policy PackagePolicy, directory 
 		if module == dependency && first == "" { first = candidate}
 	}
 	if first != "" { return first, program.Sources[first].Text, 0}
-	return raw.PathJoin(expectedDir, dependency + ".ax"), "", 1
+	return sourcePath(raw.PathJoin(expectedDir, dependency)), "", 1
 }
 
 // fileInModule reports whether a source file, named relative to the source
@@ -1372,7 +1377,7 @@ fn packageNamespaceDirectory(root text, module text) -> text {
 
 fn resolveFrom(program mut FrontProgram, directory text, dependency text) -> (text, text, int) {
 	let expectedDir text = packageNamespaceDirectory(directory, dependency)
-	let members[] text = raw.ListFiles(expectedDir, ".ax")
+	let members[] text = sourceFiles(expectedDir)
 	var first text = ""
 	for index := 0; index < len(members); index ++ {
 		let candidate text = raw.PathClean(members[index])
@@ -1384,7 +1389,7 @@ fn resolveFrom(program mut FrontProgram, directory text, dependency text) -> (te
 		if packageModuleHeader(source.Text) == dependency { return candidate, source.Text, 0}
 	}
 	if first != "" { return first, program.Sources[first].Text, 0}
-	return raw.PathJoin(expectedDir, "module.ax"), "", 1
+	return sourcePath(raw.PathJoin(expectedDir, "module")), "", 1
 }
 
 // dependencyPolicy finds the package that an import's from word names, or
@@ -1446,7 +1451,7 @@ fn importableModules(policy PackagePolicy) -> [] text {
 	}
 	for index := 0; index < len(policy.Files); index ++ {
 		let directory text = raw.PathDir(policy.Files[index])
-		if ! hasSuffix(policy.Files[index], ".ax") || directory == "" || directory == "." { continue}
+		if ! isSourceFile(policy.Files[index]) || directory == "" || directory == "." { continue}
 		let module text = moduleForDirectory(directory)
 		if ! seen[module]{ modules = append(modules, module)}
 		seen[module] = true
@@ -1516,10 +1521,10 @@ fn recursiveModuleFiles(directory text) -> [] text {
 	var relative[] text = [] text {}
 	var ok bool = false
 	relative, ok = raw.ListTree(directory)
-	if ! ok { return raw.ListFiles(directory, ".ax")}
+	if ! ok { return sourceFiles(directory)}
 	var files[] text = [] text {}
 	for index := 0; index < len(relative); index ++ {
-		if hasSuffix(relative[index], ".ax") { files = append(files, raw.PathJoin(directory, relative[index]))}
+		if isSourceFile(relative[index]) { files = append(files, raw.PathJoin(directory, relative[index]))}
 	}
 	return files
 }
@@ -2757,7 +2762,7 @@ fn sharedModules(policies[] PackagePolicy) -> map[int] bool {
 		}
 		for item := 0; item < len(policies[index].Files); item ++ {
 			let directory text = raw.PathDir(policies[index].Files[item])
-			if ! hasSuffix(policies[index].Files[item], ".ax") || directory == "" || directory == "." { continue}
+			if ! isSourceFile(policies[index].Files[item]) || directory == "" || directory == "." { continue}
 			let module text = moduleForDirectory(directory)
 			let owner, found = owners[module]
 			if found && owner != index { shared[owner] = true; shared[index] = true}
@@ -2924,7 +2929,7 @@ fn checkDeclarationsWith(program mut FrontProgram, requireEntry bool, testing bo
 	}
 	if program.Failed{ return declarationFailure(program, quiet)}
 	if requireEntry && ! testing {
-		let driverEntry bool = contains(program.Units[0].Source, "// axiom:driver")
+		let driverEntry bool = contains(program.Units[0].Source, "// ev:driver") || contains(program.Units[0].Source, "// axiom:driver")
 		var found bool = false
 		for functionIndex := 0; functionIndex < len(program.Units[0].Functions); functionIndex ++ {
 			let function FunctionInfo = program.Units[0].Functions[functionIndex]
@@ -3398,6 +3403,35 @@ fn letter(value byte) -> bool { return value >= 'a' && value <= 'z' || value >= 
 fn identifierByte(value byte) -> bool { return value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z' || value == '_' || value >= '0' && value <= '9'}
 fn digit(value byte) -> bool { return value >= '0' && value <= '9'}
 fn hasPrefix(value text, prefix text) -> bool { return len(value) >= len(prefix) && value[: len(prefix)] == prefix}
+
+// M76 S01: the toolchain reads Evadney (.ev) and Axiom (.ax) sources while
+// the tree is renamed. S02 narrows these to .ev.
+fn isSourceFile(path text) -> bool {
+	return hasSuffix(path, ".ev") || hasSuffix(path, ".ax")
+}
+
+// twinSource names the other spelling of a source file when both exist. // m76:old
+fn twinSource(path text) -> text { // m76:old
+	var other text = "" // m76:old
+	if hasSuffix(path, ".ev") { other = path[: len(path) - 3] + ".ax"} // m76:old
+	if hasSuffix(path, ".ax") { other = path[: len(path) - 3] + ".ev"} // m76:old
+	if other != "" && raw.IsRegular(other) { return other} // m76:old
+	return "" // m76:old
+} // m76:old
+
+fn sourceFiles(directory text) -> [] text {
+	var files[] text = raw.ListFiles(directory, ".ev")
+	let older[] text = raw.ListFiles(directory, ".ax") // m76:old
+	for index := 0; index < len(older); index ++ { files = append(files, older[index])} // m76:old
+	return files
+}
+
+// sourcePath picks base.ev when it exists, otherwise base.ax.
+fn sourcePath(base text) -> text {
+	if raw.IsRegular(base + ".ev") { return base + ".ev"}
+	return base + ".ax"
+}
+
 fn hasSuffix(value text, suffix text) -> bool { return len(value) >= len(suffix) && value[len(value) - len(suffix):] == suffix}
 
 fn tokenEnd(source text, start int) -> int {

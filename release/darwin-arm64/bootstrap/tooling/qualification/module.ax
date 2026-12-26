@@ -193,6 +193,49 @@ fn formatClean(paths[] text) -> (bool, text) {
 	return true, ""
 }
 
+// SeedLayout names a distribution seed's entry sources and the files they
+// build, as the seed's own toolchain/active-sources.txt records them. A
+// seed is checked against what it ships, so a release can build from a
+// seed whose files use older names (M76).
+type SeedLayout struct {
+	Runner text
+	Compiler text
+	Toolchain text
+	RunnerSource text
+	LinkerSource text
+	CompilerSource text
+	ToolchainSource text
+}
+
+fn seedLayout(seed text) -> (SeedLayout, bool) {
+	var layout SeedLayout = SeedLayout{ Runner: "", Compiler: "", Toolchain: "", RunnerSource: "", LinkerSource: "",
+		CompilerSource: "", ToolchainSource: ""}
+	let contents, status = fs.ReadText(raw.PathJoin(seed, "toolchain/active-sources.txt"), 1048576)
+	if status != fs.ReadStatus.Ok{ return layout, false}
+	let rows[] text = splitLines(contents)
+	for index := 0; index < len(rows); index ++ {
+		let row text = rows[index]
+		let split int = text.Index(row, " -> ")
+		if split <= 10 || row[: 10] != "bootstrap/" || text.Index(row[10: split], "/") >= 0 { continue}
+		let source text = row[: split]
+		let owners[] text = splitComma(row[split + 4:])
+		if len(owners) == 2 && owners[0] == "native-runner" {
+			layout.RunnerSource = source
+			layout.Runner = owners[1]
+		} else if len(owners) == 2 && owners[0] == "native-backend" {
+			layout.LinkerSource = source
+		} else if len(owners) == 1 && text.HasPrefix(owners[0], "compiler.") {
+			layout.CompilerSource = source
+			layout.Compiler = owners[0]
+		} else if len(owners) == 1 && text.HasPrefix(owners[0], "toolchain.") {
+			layout.ToolchainSource = source
+			layout.Toolchain = owners[0]
+		}
+	}
+	return layout, layout.Runner != "" && layout.Compiler != "" && layout.Toolchain != "" &&
+	layout.RunnerSource != "" && layout.LinkerSource != "" && layout.CompilerSource != "" && layout.ToolchainSource != ""
+}
+
 fn activeInventoryAt(root text, manifest text) -> (text, text, bool) {
 	let manifestPath text = raw.PathJoin(root, manifest)
 	let contents, status = fs.ReadText(manifestPath, 1048576)
@@ -281,7 +324,7 @@ fn changedSourcePaths(root text, changed[] text) -> ([] text, bool) {
 		let relative text = changed[index]
 		if relative == "" || relative == "." || relative == ".." || raw.IsAbs(relative) || raw.PathClean(relative) != relative ||
 		len(relative) > 3 && relative[: 3] == "../" { return sources, false}
-		if len(relative) >= 3 && relative[len(relative) - 3:] == ".ax" {
+		if common.IsSource(relative) {
 			var path text = raw.PathJoin(root, relative)
 			if len(relative) >= 15 && relative[: 15] == "docs-generated/" { path = raw.PathJoin(raw.PathDir(root), relative)}
 			if raw.IsRegular(path) { sources = append(sources, path)}
@@ -1242,6 +1285,11 @@ config qualificationrecipe.Graph, nodes[] Stage, bindings map[text] text) -> (Bu
 	! publishText(raw.PathJoin(evidence, "fixture.inventory"), fixtureInventoryText) { return run, "", false}
 	var runner text = raw.PathJoin(seed, config.DistributionSeed[0])
 	var compiler text = raw.PathJoin(seed, config.DistributionSeed[1])
+	let layout, laidOut = seedLayout(seed)
+	if laidOut {
+		runner = raw.PathJoin(seed, layout.Runner)
+		compiler = raw.PathJoin(seed, layout.Compiler)
+	}
 	if ! raw.IsRegular(runner) {
 		runner = raw.PathJoin(seed, config.InstalledSeed[0])
 		compiler = raw.PathJoin(seed, config.InstalledSeed[1])
@@ -1835,6 +1883,7 @@ type SeedCheck struct {
 	Failed bool
 	Handles[] process.AsyncPrimitive
 	Names[] text
+	Layout SeedLayout
 }
 
 // The seed must rebuild itself byte for byte from the sources it ships.
@@ -1844,10 +1893,14 @@ type SeedCheck struct {
 // beside the build graph.
 fn startSeedCheck(token text, seed text, cache text, work text, noCache bool, environment mut []text) -> SeedCheck{
 	var check SeedCheck = SeedCheck{ Key: "", Seed: seed, Work: work, Record: "", Reused: false, Failed: true,
-		Handles: [] process.AsyncPrimitive{}, Names: [] text {}}
-	let runner, runnerOK = fileSHA256(raw.PathJoin(seed, "axiom"), 16777216)
-	let compiler, compilerOK = fileSHA256(raw.PathJoin(seed, "compiler.axb"), 16777216)
-	let toolchain, toolchainOK = fileSHA256(raw.PathJoin(seed, "toolchain.axb"), 16777216)
+		Handles: [] process.AsyncPrimitive{}, Names: [] text {}, Layout: SeedLayout{ Runner: "", Compiler: "", Toolchain: "",
+			RunnerSource: "", LinkerSource: "", CompilerSource: "", ToolchainSource: ""}}
+	let layout, laidOut = seedLayout(seed)
+	if ! laidOut { return check}
+	check.Layout = layout
+	let runner, runnerOK = fileSHA256(raw.PathJoin(seed, layout.Runner), 16777216)
+	let compiler, compilerOK = fileSHA256(raw.PathJoin(seed, layout.Compiler), 16777216)
+	let toolchain, toolchainOK = fileSHA256(raw.PathJoin(seed, layout.Toolchain), 16777216)
 	let inventory, sources, listed = activeInventoryAt(seed, "toolchain/active-sources.txt")
 	if ! runnerOK || ! compilerOK || ! toolchainOK || ! listed || inventory == "" { return check}
 	check.Key = digestText("seed-check-v2\nenvironment=" + common.Join(environment, " ") + "\nrunner=" + runner + "\ncompiler=" + compiler + "\ntoolchain=" + toolchain + "\nsources=" + sources + "\n")
@@ -1859,11 +1912,11 @@ fn startSeedCheck(token text, seed text, cache text, work text, noCache bool, en
 		return check
 	}
 	if fs.MakeDirectories(work) != fs.Status.Ok{ return check}
-	let compilerPath text = raw.PathJoin(seed, "compiler.axb")
-	let outputs[] text = [] text { "runner.axb", "linker.axb", "compiler.axb", "toolchain.axb"}
-	let inputs[] text = [] text { "bootstrap/native.runner.ax", "bootstrap/native.backend.ax", "bootstrap/compiler.ax", "bootstrap/toolchain.ax"}
+	let compilerPath text = raw.PathJoin(seed, layout.Compiler)
+	let outputs[] text = [] text { "runner.payload", "linker.payload", layout.Compiler, layout.Toolchain}
+	let inputs[] text = [] text { layout.RunnerSource, layout.LinkerSource, layout.CompilerSource, layout.ToolchainSource}
 	for index := 0; index < len(outputs); index ++ {
-		var request process.Request = qualificationRequest(raw.PathJoin(seed, "axiom"), seed,
+		var request process.Request = qualificationRequest(raw.PathJoin(seed, layout.Runner), seed,
 		mut []text { "run", compilerPath, "--", "build", "-o", raw.PathJoin(work, outputs[index]), inputs[index]}, 900000)
 		request.Environment = environment
 		let handle process.AsyncPrimitive = process.Start(token, request)
@@ -1893,10 +1946,11 @@ fn finishSeedCheck(token text, check SeedCheck) -> text {
 		if ! seedStep(check, check.Names[index], terminal) { passed = false}
 	}
 	if ! passed { return ""}
-	let linked process.AsyncPrimitive = qualificationRun(token, raw.PathJoin(check.Seed, "axiom"), check.Seed,
-	mut []text { "run", raw.PathJoin(check.Work, "linker.axb"), "--", "build", "-o", raw.PathJoin(check.Work, "axiom"), raw.PathJoin(check.Work, "runner.axb")}, 900000)
-	if ! seedStep(check, "axiom", linked) { return ""}
-	let names[] text = [] text { "axiom", "compiler.axb", "toolchain.axb"}
+	let layout SeedLayout = check.Layout
+	let linked process.AsyncPrimitive = qualificationRun(token, raw.PathJoin(check.Seed, layout.Runner), check.Seed,
+	mut []text { "run", raw.PathJoin(check.Work, "linker.payload"), "--", "build", "-o", raw.PathJoin(check.Work, layout.Runner), raw.PathJoin(check.Work, "runner.payload")}, 900000)
+	if ! seedStep(check, layout.Runner, linked) { return ""}
+	let names[] text = [] text { layout.Runner, layout.Compiler, layout.Toolchain}
 	for index := 0; index < len(names); index ++ {
 		if ! exactFiles(raw.PathJoin(check.Seed, names[index]), raw.PathJoin(check.Work, names[index])) {
 			publishText(raw.PathJoin(check.Work, "mismatch"), names[index] + " differs from the seed\n")
@@ -2008,7 +2062,7 @@ fn qualifyChange(requestedRoot text, runner text, evidence text, cache text, cha
 	var sources[] text = [] text {}
 	for index := 0; index < len(changed); index ++ {
 		let path text = changed[index]
-		if len(path) > 3 && path[len(path) - 3:] == ".ax" && raw.Exists(raw.PathJoin(root, path)) {
+		if common.IsSource(path) && raw.Exists(raw.PathJoin(root, path)) {
 			sources = append(sources, raw.PathJoin(root, path))
 		}
 	}

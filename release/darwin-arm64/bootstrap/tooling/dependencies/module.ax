@@ -47,7 +47,7 @@ fn fix(args[] text) -> int {
 // fixNames writes _ for - in the name part of the package's own identity and
 // of the packages it requests. Every other byte stays as it was.
 fn fixNames(root text) -> (bool, int) {
-	let path text = raw.PathJoin(root, "axiom.json")
+	let path text = common.ManifestPath(root)
 	let before, read = raw.ReadText(path, 1048576)
 	if ! read { return false, 0}
 	let after, changes = withPackageNames(before)
@@ -110,7 +110,7 @@ fn valueStart(source text, end int) -> int {
 }
 
 fn noteLock(root text) {
-	if raw.Exists(raw.PathJoin(root, "axiom.lock")) { cli.Out("axiom.lock is now out of date; update it with axiom pkg resolve\n")}
+	if raw.Exists(common.LockPath(root)) { cli.Out("axiom.lock is now out of date; update it with axiom pkg resolve\n")}
 }
 
 fn fixOne(root text, key text, named[] nearby.Match) -> bool {
@@ -146,7 +146,7 @@ fn add(args[] text) -> int {
 	if len(words) != 2 { return usage("axiom pkg add KEY PATH [--api VIEW] [--workspace ROOT]")}
 	if ! common.Identifier(words[0]) { return reject("invalid dependency name " + words[0] + "; use letters, digits and _")}
 	// PATH is relative to the current folder, like any command argument.
-	if ! raw.IsRegular(raw.PathJoin(words[1], "axiom.json")) { return reject("no package at " + words[1])}
+	if ! common.HasManifest(words[1]) { return reject("no package at " + words[1])}
 	return insert(root, words[0], nearby.Relative(root, words[1]), api)
 }
 
@@ -160,12 +160,12 @@ fn insert(root text, key text, path text, api text) -> int {
 	}
 	var target text = path
 	if ! raw.IsAbs(target) { target = raw.PathJoin(package.CanonicalRoot(root), path)}
-	if ! raw.IsRegular(raw.PathJoin(target, "axiom.json")) { return reject("no package at " + path)}
+	if ! common.HasManifest(target) { return reject("no package at " + path)}
 	let library, ok, message = package.Read(target)
 	if ! ok { return reject(message)}
 	let view, viewMessage = package.SelectedView(library.Manifest, api)
 	if viewMessage != "" { return reject(viewMessage)}
-	let manifestPath text = raw.PathJoin(root, "axiom.json")
+	let manifestPath text = common.ManifestPath(root)
 	let before, read = raw.ReadText(manifestPath, 1048576)
 	if ! read { return common.Operational("manifest", "cannot read " + manifestPath)}
 	var entry text = json.Quote(key) + ": { \"path\": " + json.Quote(path)

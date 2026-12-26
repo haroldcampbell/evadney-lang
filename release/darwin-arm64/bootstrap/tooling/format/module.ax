@@ -342,8 +342,8 @@ fn formatPaths(args[] text, preview bool) -> ([] text, bool) {
 		}
 		var files[] text = [] text { path}
 		if ! preview && raw.IsDir(path) {
-			files = raw.ListFiles(path, ".ax")
-		} else if ! text.HasSuffix(path, ".ax") {
+			files = common.SourceFiles(path, "")
+		} else if ! common.IsSource(path) {
 			common.Operational("usage", "expected an .ax file, got " + path)
 			return result, false
 		}

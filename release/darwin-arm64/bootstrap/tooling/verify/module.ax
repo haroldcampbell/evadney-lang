@@ -166,7 +166,7 @@ fn ModuleAudit(args[] text) -> int {
 		let separator int = text.Index(row, " -> ")
 		if separator <= 0 { continue}
 		let relative text = row[: separator]
-		if ! text.HasPrefix(relative, "bootstrap/") || ! text.HasSuffix(relative, ".ax") { continue}
+		if ! text.HasPrefix(relative, "bootstrap/") || ! common.IsSource(relative) { continue}
 		let sourcePath text = raw.PathJoin(root, relative)
 		var source text = ""
 		source, read = raw.ReadText(sourcePath, 1048576)
@@ -568,7 +568,7 @@ fn twoDigits(value int) -> text {
 fn RegressionFileJobs(job ReleaseJob, scratch text, isolated[] text, durationsPath text) -> (FileJobs, bool) {
 	var result FileJobs = FileJobs{ ByPath: [] ReleaseJob{}, Files: [] text {}, Schedule: [] ReleaseJob{}}
 	let target text = job.Arguments[len(job.Arguments) - 1]
-	let found[] text = raw.SortText(raw.ListFiles(target, "_test.ax"))
+	let found[] text = raw.SortText(common.SourceFiles(target, "_test"))
 	if len(found) == 0 || len(found) > 99 { return result, failure("regression target must hold between 1 and 99 test files")}
 	let byFile map[text] ReleaseJob = make(map[text] ReleaseJob)
 	for index := 0; index < len(found); index ++ {

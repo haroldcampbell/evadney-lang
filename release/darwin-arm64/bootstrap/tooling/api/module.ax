@@ -165,7 +165,7 @@ fn annotateExceptions(packageData package.PackageData, symbols mut []Symbol) {
 	if listed {
 		var enabled bool = false
 		for index := 0; index < len(files); index ++ {
-			if ! text.HasSuffix(files[index], ".ax") { continue}
+			if ! common.IsSource(files[index]) { continue}
 			let source, read = raw.ReadText(raw.PathJoin(root, files[index]), 1048576)
 			if read && (text.Contains(source, "throw") || text.Contains(source, "finally") || text.Contains(source, "defer")) {
 				enabled = true
@@ -173,7 +173,7 @@ fn annotateExceptions(packageData package.PackageData, symbols mut []Symbol) {
 		}
 		if enabled {
 			for index := 0; index < len(files); index ++ {
-				if ! text.HasSuffix(files[index], ".ax") { continue}
+				if ! common.IsSource(files[index]) { continue}
 				let path text = raw.PathJoin(root, files[index])
 				let source, read = raw.ReadText(path, 1048576)
 				if ! read { continue}
@@ -236,7 +236,7 @@ fn symbolsFor(packageData package.PackageData, listed[] text) -> ([] Symbol, boo
 	var modules[] text = [] text {}
 	var paths[] text = [] text {}
 	for index := 0; index < len(files); index ++ {
-		if ! text.HasSuffix(files[index], ".ax") { continue}
+		if ! common.IsSource(files[index]) { continue}
 		var source text = ""
 		source, ok = raw.ReadText(raw.PathJoin(sourceRoot, files[index]), 1048576)
 		if ! ok { return[] Symbol{}, false, files[index] + ": unavailable"}

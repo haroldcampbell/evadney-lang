@@ -79,7 +79,7 @@ fn options(args[] text) -> (TestOptions, bool) {
 		} else if argument == "--file" && index + 1 < len(args) && len(settings.FileNames) < 256 {
 			index ++
 			let selected text = raw.PathClean(args[index])
-			if selected == "" || raw.IsAbs(selected) || ! text.HasSuffix(selected, "_test.ax") || settings.Files[selected]{ return settings, false}
+			if selected == "" || raw.IsAbs(selected) || ! common.IsTestSource(selected) || settings.Files[selected]{ return settings, false}
 			settings.Files[selected] = true
 			settings.FileNames = append(settings.FileNames, selected)
 		} else if argument == "--cache" && settings.Cache == "" && index + 1 < len(args) {
@@ -105,7 +105,7 @@ fn options(args[] text) -> (TestOptions, bool) {
 // a package directory, or root itself.
 fn packageTests(root text) -> text {
 	if ! raw.IsDir(root) { return root}
-	let source, read = raw.ReadText(raw.PathJoin(root, "axiom.json"), 1048576)
+	let source, read = raw.ReadText(common.ManifestPath(root), 1048576)
 	if ! read { return root}
 	let fields, valid = json.Object(source)
 	if ! valid { return root}
@@ -133,8 +133,8 @@ fn Command(args[] text, compileTest fn(text, text, map[text] frontend.LexedSourc
 	if settings.Cache != "" && ! raw.IsAbs(settings.Cache) { settings.Cache = raw.PathClean(raw.PathJoin(".", settings.Cache))}
 	var files[] text = [] text {}
 	if raw.IsDir(root) {
-		files = raw.ListFiles(root, "_test.ax")
-	} else if text.HasSuffix(root, "_test.ax") && raw.IsRegular(root) {
+		files = common.SourceFiles(root, "_test")
+	} else if common.IsTestSource(root) && raw.IsRegular(root) {
 		files = append(files, root)
 		root = raw.PathDir(root)
 		if root == "" { root = "."}
@@ -305,7 +305,7 @@ fn fixtureDigest(root text) -> (text, bool) {
 fn digest(value text) -> text { return raw.Hex(raw.SHA256([] byte(value)))}
 
 fn artifactCacheKey(settings TestOptions, root text, file text) -> (text, bool) {
-	let sources[] text = raw.ListFiles(root, ".ax")
+	let sources[] text = common.SourceFiles(root, "")
 	var material text = "m47-test-artifact-v1\n" + raw.ArtifactFingerprint() + "\n" +
 	"LC_ALL=" + raw.Getenv("LC_ALL") + "\nLANG=" + raw.Getenv("LANG") +
 	"\nAXIOM_CAPABILITIES=" + raw.Getenv("AXIOM_CAPABILITIES") + "\nfile=" + file + "\n"

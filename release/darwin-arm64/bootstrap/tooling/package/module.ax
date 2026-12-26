@@ -117,7 +117,7 @@ fn BuildCommand(args[] text, compileSource CompileSource, checkSource CompileSou
 		// A library has no main module, so it builds to nothing: check every
 		// module and say so.
 		let data, readable, _ = readPackage(canonicalRoot(input))
-		if readable && data.RootModule != "main" && ! raw.IsRegular(raw.PathJoin(packageSourceRoot(data), "main.ax")) {
+		if readable && data.RootModule != "main" && ! raw.IsRegular(common.SourceFile(raw.PathJoin(packageSourceRoot(data), "main"))) {
 			if output != "" { return common.Operational("build", data.Manifest.Package + " is a library and has no main module, so there is no artifact for -o")}
 			var options frontend.BuildOptions = frontend.BuildOptions{ Managed: true, Hints: hints != "off"}
 			let status int = buildLockedPackageWithOptions(input, "*", "", "", cache, locked || offline, locked, scopePolicy, mut options, checkSource)
@@ -130,7 +130,7 @@ fn BuildCommand(args[] text, compileSource CompileSource, checkSource CompileSou
 	}
 	// A package can name its build folder in axiom.json.
 	if output == "" && raw.IsDir(input) {
-		let manifestSource, read = raw.ReadText(raw.PathJoin(input, "axiom.json"), 1048576)
+		let manifestSource, read = raw.ReadText(common.ManifestPath(input), 1048576)
 		if read {
 			let manifest, valid, _ = ParseManifest(manifestSource)
 			if valid && manifest.Build != "" {
@@ -201,7 +201,7 @@ fn managedOutput(output text) -> bool {
 		return false
 	}
 	let clean text = raw.PathClean(output)
-	if ! text.HasSuffix(path.Base(clean), ".axb") { return false}
+	if ! common.IsArtifact(path.Base(clean)) { return false}
 	let parent text = raw.PathDir(clean)
 	if parent == "build" { return true}
 	if ! raw.IsAbs(parent) { return false}
@@ -222,7 +222,7 @@ fn inferredOutput(input text) -> text {
 	}
 	let file text = path.Base(clean)
 	if file == "" { return ""}
-	if text.HasSuffix(file, ".ax") { return "build/" + file[: len(file) - 3] + ".axb"}
+	if common.IsSource(file) { return "build/" + common.SourceStem(file) + ".axb"}
 	return "build/" + file + ".axb"
 }
 
@@ -238,8 +238,8 @@ fn watchFingerprint(root text) -> (text, bool, text) {
 	let clean text = raw.PathClean(root)
 	var manifest[] byte = [] byte {}
 	var ok bool = false
-	manifest, ok = raw.ReadBytes(raw.PathJoin(clean, "axiom.json"), 1048576)
-	if ! ok { return "", false, "cannot observe " + raw.PathJoin(clean, "axiom.json")}
+	manifest, ok = raw.ReadBytes(common.ManifestPath(clean), 1048576)
+	if ! ok { return "", false, "cannot observe " + common.ManifestPath(clean)}
 	// The watched files are the package's files, read from the manifest as it
 	// is now. A manifest that doesn't parse yet watches no source.
 	var files[] text = [] text {}
@@ -256,7 +256,7 @@ fn watchFingerprint(root text) -> (text, bool, text) {
 	var total int = len(manifest)
 	for index := 0; index < len(files); index ++ {
 		let relative text = files[index]
-		if ! text.HasSuffix(relative, ".ax") || text.Index(relative, "/.axiom-format-") >= 0 { continue}
+		if ! common.IsSource(relative) || text.Index(relative, "/.axiom-format-") >= 0 { continue}
 		let sourcePath text = raw.PathJoin(clean, relative)
 		var source[] byte = [] byte {}
 		var status fs.ReadStatus = fs.ReadStatus.IOFailure
@@ -588,7 +588,7 @@ fn resolve(root text, repository text, requestedCache text) -> int {
 	var canonicalLock text = ""
 	canonicalLock, ok = json.Canonical(lockSource)
 	if ! ok { return reject("could not render lockfile")}
-	if ! raw.AtomicWrite(raw.PathJoin(root, "axiom.lock"), [] byte(canonicalLock)) { return reject("could not publish lockfile")}
+	if ! raw.AtomicWrite(common.LockPath(root), [] byte(canonicalLock)) { return reject("could not publish lockfile")}
 	return 0
 }
 
@@ -632,7 +632,7 @@ fn buildLockedPackageWithOptions(requestedRoot text, file text, replaced text, o
 		for item := 0; item < len(requests); item ++ { if requests[item].Path == "" { released = true}}
 	}
 	var records[] LockedRecord = [] LockedRecord{}
-	let lockPath text = raw.PathJoin(root, "axiom.lock")
+	let lockPath text = common.LockPath(root)
 	if raw.IsRegular(lockPath) {
 		var lockSource text = ""
 		lockSource, ok = raw.ReadText(lockPath, 1048576)
@@ -688,7 +688,7 @@ fn buildLockedPackageWithOptions(requestedRoot text, file text, replaced text, o
 	options.SourceRoot = sourceRoot
 	if file == "*" { return compileModules(rootPackage, sourceRoot, mut policies, mut options, compileSource)}
 	var entry text = file
-	if entry == "" { entry = raw.PathJoin(sourceRoot, "main.ax")}
+	if entry == "" { entry = common.SourceFile(raw.PathJoin(sourceRoot, "main"))}
 	if ! raw.IsRegular(entry) {
 		cli.Err(root + ":1:1: AX104: expected src/main.ax with an executable main declaration\n")
 		return 1
@@ -707,7 +707,7 @@ fn compileModules(data PackageData, sourceRoot text, policies mut []frontend.Pac
 	var advice[] diagnostics.Advisory = [] diagnostics.Advisory{}
 	let reported map[text] bool = make(map[text] bool)
 	for index := 0; index < len(data.Files); index ++ {
-		if ! text.HasSuffix(data.Files[index], ".ax") { continue}
+		if ! common.IsSource(data.Files[index]) { continue}
 		let module, valid = common.ModuleForFile(data.Files[index])
 		if seen[module]{ continue}
 		seen[module] = true
@@ -740,7 +740,7 @@ fn localPackages(rootPackage PackageData) -> ([] PackageData, [] LockedRecord, b
 			var target text = request.Path
 			if ! raw.IsAbs(target) { target = raw.PathJoin(owner.Root, target)}
 			let folder text = canonicalRoot(target)
-			if ! raw.IsRegular(raw.PathJoin(folder, "axiom.json")) { return packages, selections, false, label + ": no package at " + request.Path}
+			if ! common.HasManifest(folder) { return packages, selections, false, label + ": no package at " + request.Path}
 			if folder == rootPackage.Root{ return packages, selections, false, label + ": the path is the package being built"}
 			var found int =-1
 			for item := 1; item < len(packages); item ++ { if packages[item].Root == folder { found = item}}
@@ -886,12 +886,12 @@ fn CheckCommand(args[] text, compileSource CompileSource, checkHintsOn fn(text) 
 fn CheckFile(path text, replaced text, hints bool, checkSource fn(text) -> int, compileSource CompileSource) -> int {
 	let file text = canonicalRoot(path)
 	var folder text = raw.PathDir(file)
-	for ! raw.IsRegular(raw.PathJoin(folder, "axiom.json")) {
+	for ! common.HasManifest(folder) {
 		let parent text = raw.PathDir(folder)
 		if parent == folder { return checkSource(path)}
 		folder = parent
 	}
-	let source, ok = raw.ReadText(raw.PathJoin(folder, "axiom.json"), 1048576)
+	let source, ok = raw.ReadText(common.ManifestPath(folder), 1048576)
 	let manifest, valid, message = ParseManifest(source)
 	if ! ok || ! valid { return checkSource(path)}
 	let relative, related = raw.PathRelative(raw.PathClean(raw.PathJoin(folder, manifest.Source)), file)
@@ -929,7 +929,7 @@ fn layoutDirectory(manifest Manifest, module text) -> text {
 
 // layoutHint names the axiom.json key that fixes a layout error, when one does.
 fn layoutHint(manifest Manifest, path text) -> text {
-	if text.HasSuffix(path, "_test.ax") { return "; if this is a test, name its folder in axiom.json: \"test\": \"" + firstFolder(path) + "\""}
+	if common.IsTestSource(path) { return "; if this is a test, name its folder in axiom.json: \"test\": \"" + firstFolder(path) + "\""}
 	if ! manifest.SourceGiven && text.HasPrefix(path, "src/") { return "; the source is next to axiom.json unless it says \"source\": \"src\""}
 	return ""
 }
@@ -983,7 +983,9 @@ fn FixHint(root text, problem text) -> text {
 
 fn readPackage(root text) -> (PackageData, bool, text) {
 	if ! raw.IsDir(root) { return PackageData{}, false, root + " is not a package directory"}
-	let manifestPath text = raw.PathJoin(root, "axiom.json")
+	let twin text = common.TwinManifest(root) // m76:old
+	if twin != "" { return PackageData{}, false, twin} // m76:old
+	let manifestPath text = common.ManifestPath(root)
 	var source text = ""
 	var ok bool = false
 	source, ok = raw.ReadText(manifestPath, 1048576)
@@ -1008,7 +1010,7 @@ fn readPackage(root text) -> (PackageData, bool, text) {
 		var body text = ""
 		body, ok = raw.ReadText(raw.PathJoin(sourceRoot, files[index]), 1048576)
 		if ! ok { return PackageData{}, false, path + ": unavailable"}
-		if text.HasSuffix(files[index], ".ax") {
+		if common.IsSource(files[index]) {
 			let _, valid = common.ModuleForFile(files[index])
 			if ! valid { return PackageData{}, false, path + ": invalid module directory segment"}
 			let declared text = frontend.PackageModuleHeader(body)
@@ -1360,7 +1362,7 @@ fn seedPackage(cache text, packageData PackageData) -> bool {
 		return ok && existing.Digest == packageData.Digest
 	}
 	if ! raw.MkdirAll(destination, 448) { return false}
-	var files[] text = [] text { "axiom.json"}
+	var files[] text = [] text { common.ManifestName(packageData.Root)}
 	var sources, ok, problem = common.PackageFiles(packageData.Root, packageData.Manifest.Source, packageData.Manifest.Test, packageData.Manifest.Build)
 	if ! ok { return false}
 	for index := 0; index < len(sources); index ++ { files = append(files, common.SourcePath(packageData.Manifest.Source, sources[index]))}

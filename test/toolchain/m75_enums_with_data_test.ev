@@ -157,7 +157,7 @@ fn TestM75Case7512MissingEntry() {
 // Case 7513: no map keys, interpolation or write grants.
 fn TestM75Case7513KeysTextAndGrants() {
 	body("let m = map[R]i32{}", "EV102: map key must be text, bool, an integer or an enum, not R")
-	body("let r = R.Pending\ncli.Out($\"${r}\")", "EV102: interpolation placeholder requires text, i32, i64, byte, bool or text.Cell; got main.R")
+	body("let r = R.Pending\ncli.Out($\"${r}\")", "EV102: interpolation placeholder requires text, an integer, bool or text.Cell; got main.R")
 	declares("fn f(r mut R) { }", "EV102: mut requires a slice parameter or a record parameter")
 }
 

@@ -531,6 +531,9 @@ fn needsSpace(previous Token, current Token, previousUnary bool, genericDepth i6
 	if current.Value == "," || current.Value == ":" || current.Value == ")" || current.Value == "]" || current.Value == "}" || current.Value == ";" || current.Value == "." { return false}
 	if previous.Value == "(" || previous.Value == "[" || previous.Value == "." { return false}
 	if previous.Value == "mut" { return true}
+	// ~ is only a prefix operator: a & ~b, and return ~a.
+	if previous.Value == "~" { return false}
+	if current.Value == "~" { return true}
 	if current.Value == "(" && (previous.Kind == "word" || previous.Value == ")" || previous.Value == "]") { return false}
 	if current.Value == "(" && (previous.Value == ">" || previous.Value == ">>") { return false}
 	if current.Value == "[" && (previous.Kind == "word" || previous.Value == ")" || previous.Value == "]") { return false}

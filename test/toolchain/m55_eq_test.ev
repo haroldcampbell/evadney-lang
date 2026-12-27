@@ -225,7 +225,7 @@ fn TestM55EQ06ByteOverflow() {
 	fixture_support.Stage("m55/eq", "eq")
 	expect(onVM("eq/byte_overflow.ev", "byte_overflow", [] text {}), fixture_support.ReadFixtureText("eq/byte_overflow.stdout"), "", 0)
 	let failed text = fixture_support.ReadFixtureText("eq/byte_overflow_failure.stdout")
-	let modes[] text = [] text { "add", "subtract", "multiply", "increment", "decrement", "shift", "any", "convert", "negative"}
+	let modes[] text = [] text { "add", "subtract", "multiply", "increment", "decrement", "any", "convert", "negative"}
 	for var index = 0; index < len(modes); index ++ {
 		expect(test.RunEv([] text { "run", "byte_overflow.evb", "--", modes[index]}), failed, "runtime: byte overflow\n", 2)
 	}

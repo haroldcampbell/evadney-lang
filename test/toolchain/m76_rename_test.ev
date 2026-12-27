@@ -5,7 +5,7 @@ use std.text
 use fixture_support
 
 // M76: Axiom is renamed Evadney. The toolchain is ev, sources are .ev
-// files, artifacts .evb files of generation 7, packages ev.json and ev.lock,
+// files, artifacts .evb files of generation 8, packages ev.json and ev.lock,
 // and variables EV_*. The old names are not recognized.
 
 fn folder(path text) {
@@ -62,7 +62,7 @@ fn TestM76Case7621EvbArtifacts() {
 	fixture_support.Run([] text { "build", "-o", "answer.evb", "answer/main.ev"}, 0)
 	answers("answer.evb")
 	let listing test.CommandResult = fixture_support.Run([] text { "inspect", "answer.evb"}, 0)
-	fixture_support.RequireText(listing.Stdout, "ABF v3 generation 7")
+	fixture_support.RequireText(listing.Stdout, "ABF v3 generation 8")
 }
 
 fn manifest(root text) -> text {

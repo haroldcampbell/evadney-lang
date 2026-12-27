@@ -60,11 +60,12 @@ fn checkPosition(context mut SemanticContext, node BodyNode, position Expression
 
 // checkMapKey checks the key of a map read, write, two-result lookup or
 // delete.
-fn checkMapKey(context mut SemanticContext, wanted text, node BodyNode, key ExpressionInfo) -> bool {
+fn checkMapKey(context mut SemanticContext, wanted text, node mut BodyNode, key ExpressionInfo) -> bool {
 	if ! indexTypeKnown(context, node, key) { return true}
 	if key.Literal > 0 {
 		fixLiteral(mut context, key.Literal, wanted, key.Start, 0)
 	}
+	if concreteInteger(wanted) && literalNumber(key.Type) && checkIntegerLiteral(mut context, mut node, wanted) { return true}
 	if narrows(wanted, key.Type) && signedDecimal(node) == "" { rejectNarrowing(mut context, wanted, key); return false}
 	if key.Type != "any" && (assignable(wanted, key.Type) || widensEnum(context.Program, wanted, key.Type)) { return true}
 	return rejectIndex(mut context, key, "cannot use " + indexTypeName(context, key.Type) + " as " + indexTypeName(context, wanted) + " map key")

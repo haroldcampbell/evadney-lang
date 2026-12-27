@@ -79,7 +79,7 @@ fn TestM64AdapterMetadataInventory() {
 	stage()
 	build("m64/inventory.ev", "inventory.evb")
 	let inspected test.CommandResult = fixture_support.Run([] text { "inspect", "inventory.evb"}, 0)
-	fixture_support.RequireText(inspected.Stdout, "ABF v3 generation 7")
+	fixture_support.RequireText(inspected.Stdout, "ABF v3 generation 8")
 	fixture_support.RequireText(inspected.Stdout, "adapters 45")
 	let expected[] text = expectedInventory()
 	fixture_support.Require(len(expected) == 45, "inventory case must name 45 function/scope pairs")
@@ -178,7 +178,7 @@ fn TestM64TraceConfigurationAndCapacity() {
 	"limited trace did not report a dropped suffix")
 }
 
-fn u32(bytes[] byte, at i64) -> i64 {
+fn readU32(bytes[] byte, at i64) -> i64 {
 	return i64(bytes[at]) | i64(bytes[at + 1]) << 8 | i64(bytes[at + 2]) << 16 | i64(bytes[at + 3]) << 24
 }
 
@@ -195,7 +195,7 @@ fn TestM64MalformedMetadataAndErrorResult() {
 	stage()
 	build("m64/inventory.ev", "inventory.evb")
 	var bytes[] byte = fixture_support.ReadBytes("inventory.evb")
-	let adapterOffset i64 = 52 + u32(bytes, 52 + 20 + 10 * 16 + 4)
+	let adapterOffset i64 = 52 + readU32(bytes, 52 + 20 + 10 * 16 + 4)
 	bytes[adapterOffset + 4] = 9
 	fixture_support.WriteText("malformed.evb", text(resealed(mut bytes)))
 	let malformed test.CommandResult = fixture_support.Run([] text { "run", "malformed.evb"}, 2)

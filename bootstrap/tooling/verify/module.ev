@@ -1090,7 +1090,7 @@ fn unresolvedArtifact() -> [] byte {
 	let refs[] byte = appendU32(mut []byte {}, 0)
 	let sizes[] i64 = [] i64 { len(texts), 0, 0, len(functions), len(code), 0, 0, 0, len(names), len(refs), 0}
 	let counts[] i64 = [] i64 { 1, 0, 0, 1, 2, 0, 0, 0, 1, 1, 0}
-	var payload[] byte = appendU32(mut appendU32(mut appendU32(mut appendU32(mut []byte("ABF3"), 7), 1), 0), 11)
+	var payload[] byte = appendU32(mut appendU32(mut appendU32(mut appendU32(mut []byte("ABF3"), 8), 1), 0), 11)
 	var offset i64 = 20 + 11 * 16
 	for var index = 0; index < 11; index ++ {
 		payload = appendU32(mut appendU32(mut appendU32(mut appendU32(mut payload, index + 1), offset), sizes[index]), counts[index])

@@ -93,7 +93,7 @@ fn TestM64PortableCompatibility() {
 			if fixture == "lang-examples/wire-interchange" {
 				actual = wirePayloadDigest(data)
 				// Same normalized generation-6 payload from two independent roots.
-				expected = "d1928f199cc19aa4a8f0eaecc078e0a2586be92a3dfc8da39a3ba7266bdd77f1"
+				expected = "e3ae35184e341ce404fc5bcca8fedecd19d39454d43806c18ad410652a20d5bf"
 			}
 			if actual != expected {
 				raw.TestFail(fixture + " differs from the approved artifact: " + actual)

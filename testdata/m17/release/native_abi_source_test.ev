@@ -44,8 +44,8 @@ fn operations(source text, uses map[text] bool, declared map[text] bool, lowered
 			}
 			if end > i + 4 {
 				let operation text = source[i: end]
-				if path == "bootstrap/compiler/intrinsics/module.ev" && lowered[operation]{
-					// The compiler also recognizes operations lowered directly by the native backend.
+				if(path == "bootstrap/compiler/intrinsics/module.ev" || path == "bootstrap/stdlib/bits/module.ev") && lowered[operation]{
+					// The native backend or the emitter lowers these operations itself.
 					require(!declared[operation], operation + " unexpectedly also has runner dispatch")
 				} else {
 					require(declared[operation], path + " uses undeclared ABI operation " + operation)
@@ -70,6 +70,13 @@ fn TestHostABIActiveUseInventory() {
 		let name text = nativeOps[i]
 		require(raw.TextContains(backend, "targetName == \"" + name + "\""), "native backend does not lower " + name)
 		lowered["raw." + name] = true
+	}
+	// std.bits reaches the typed instructions by name; no host call is made.
+	let emitter text = read("bootstrap/compiler/bytecode/module.ev")
+	let typedOps[] text = [] text { "WrappingAdd", "WrappingSub", "WrappingMul", "CheckedAdd", "CheckedSub", "CheckedMul", "SaturatingAdd", "SaturatingSub"}
+	for var i = 0; i < len(typedOps); i ++ {
+		require(raw.TextContains(emitter, "\"" + typedOps[i] + "\""), "the emitter does not lower " + typedOps[i])
+		lowered["raw." + typedOps[i]] = true
 	}
 	let declared map[text] bool = make(map[text] bool)
 	for var i = 0; i < len(dispatch); i ++ {

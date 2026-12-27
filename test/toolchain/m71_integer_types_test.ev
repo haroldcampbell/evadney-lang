@@ -1,0 +1,226 @@
+module m71IntegerTypes
+use std.test
+use std.text
+use fixture_support
+
+type Range struct {
+	Name text
+	Shown text
+	Least text
+	Most text
+	Bits i64
+	Signed bool
+}
+
+fn ranges() -> [] Range{
+	return[] Range{
+		Range{ Name: "i8", Shown: "i8", Least: "-128", Most: "127", Bits: 8, Signed: true},
+		Range{ Name: "i16", Shown: "i16", Least: "-32768", Most: "32767", Bits: 16, Signed: true},
+		Range{ Name: "i32", Shown: "i32", Least: "-2147483648", Most: "2147483647", Bits: 32, Signed: true},
+		Range{ Name: "i64", Shown: "i64", Least: "-9223372036854775808", Most: "9223372036854775807", Bits: 64, Signed: true},
+		Range{ Name: "u8", Shown: "byte", Least: "0", Most: "255", Bits: 8},
+		Range{ Name: "byte", Shown: "byte", Least: "0", Most: "255", Bits: 8},
+		Range{ Name: "u16", Shown: "u16", Least: "0", Most: "65535", Bits: 16},
+		Range{ Name: "u32", Shown: "u32", Least: "0", Most: "4294967295", Bits: 32},
+		Range{ Name: "u64", Shown: "u64", Least: "0", Most: "18446744073709551615", Bits: 64},
+	}
+}
+
+fn source(head text, body text) -> text {
+	return "module main\nuse std.cli\n" + head + "\nfn main() -> i32 {\n" + body + "\nreturn 0\n}\n"
+}
+
+fn printsWith(name text, head text, body text, wanted text) {
+	fixture_support.WriteText(name + ".ev", source(head, body))
+	fixture_support.Run([] text { "build", "-o", name + ".evb", name + ".ev"}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", name + ".evb"}, 0)
+	fixture_support.Require(ran.Stdout == wanted + "0\n", name + ":\n" + ran.Stdout + "\nexpected:\n" + wanted)
+}
+
+fn prints(name text, body text, wanted text) { printsWith(name, "", body, wanted)}
+
+fn stopsWith(name text, head text, body text, wanted text) {
+	fixture_support.WriteText(name + ".ev", source(head, body))
+	fixture_support.Run([] text { "build", "-o", name + ".evb", name + ".ev"}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", name + ".evb"}, 2)
+	fixture_support.Require(ran.Stderr == "runtime: " + wanted + "\n", name + ": " + ran.Stderr)
+}
+
+fn stops(name text, body text, wanted text) { stopsWith(name, "", body, wanted)}
+
+fn refusedWith(name text, head text, body text, wanted text) {
+	fixture_support.WriteText(name + ".ev", source(head, body))
+	let checked test.CommandResult = test.RunEv([] text { "check", name + ".ev"})
+	fixture_support.Require(checked.ExitStatus == 1, name + ": exit " + raw.Decimal(checked.ExitStatus))
+	fixture_support.RequireText(checked.Stderr, wanted)
+}
+
+fn refused(name text, body text, wanted text) { refusedWith(name, "", body, wanted)}
+
+// Case 7145: each type holds its range; a literal outside it is refused.
+fn TestM71Case7145Ranges() {
+	let types = ranges()
+	var body text = ""
+	var wanted text = ""
+	for var index = 0; index < len(types); index ++ {
+		let at text = raw.Decimal(index)
+		let type Range = types[index]
+		body += "let a" + at + " " + type.Name + " = " + type.Least + "\nlet b" + at + " " + type.Name + " = " + type.Most + "\ncli.Out($\"${a" + at + "} ${b" + at + "}\\n\")\n"
+		wanted += type.Least + " " + type.Most + "\n"
+		let message text = "EV102: integer literal out of " + type.Shown + " range"
+		refused("over" + at, "let a " + type.Name + " = " + past(type.Most), message)
+		if type.Signed{ refused("under" + at, "let a " + type.Name + " = " + past(type.Least), message)
+		} else { refused("negative" + at, "let a " + type.Name + " = -1", message)}
+	}
+	prints("ranges", body, wanted)
+	prints("bases", "let a u16 = 0xff_ff\nlet b i8 = 0b111_1111\nlet c u32 = 0o7\nlet d u64 = 0xffff_ffff_ffff_ffff\nlet e u8 = byte(7)\ncli.Out($\"${a} ${b} ${c} ${d} ${e}\\n\")", "65535 127 7 18446744073709551615 7\n")
+	refused("folded", "let a u8 = 200 + 100", "EV102: constant overflows byte")
+	prints("constants", "let a u8 = 300 - 100\nlet b i8 = -100 - 28\nlet c u8 = byte(300 & 255)\ncli.Out($\"${a} ${b} ${c}\\n\")", "200 -128 44\n")
+}
+
+// past is a decimal one further from zero. No case here carries past 9s.
+fn past(value text) -> text {
+	let last i64 = len(value) - 1
+	return value[: last] + raw.Decimal(i64(value[last] - '0') + 1)
+}
+
+// Case 7146: every operation that leaves a type's range stops.
+fn TestM71Case7146Overflow() {
+	let types = ranges()
+	for var index = 0; index < len(types); index ++ {
+		let type Range = types[index]
+		let name text = "overflow" + type.Name
+		let most text = "var x " + type.Name + " = " + type.Most + "\nlet two " + type.Name + " = 2\n"
+		let least text = "var x " + type.Name + " = " + type.Least + "\nlet one " + type.Name + " = 1\n"
+		let message text = type.Shown + " overflow"
+		stops(name + "add", most + "x = x + two", message)
+		stops(name + "step", most + "x ++", message)
+		stops(name + "times", most + "x *= two", message)
+		stops(name + "minus", least + "x -= one", message)
+		stops(name + "back", least + "x --", message)
+		stops(name + "zero", most + "x = x / (two - two)", "division by zero")
+		stops(name + "rest", most + "x = x % (two - two)", "division by zero")
+		if type.Signed{
+			stops(name + "negate", least + "x = -x", message)
+			stops(name + "least", least + "x = x / (one - one - one)", message)
+		} else { refused(name + "negate", most + "x = -x", "EV102: operator - requires a signed integer, not " + type.Shown)}
+	}
+}
+
+// Case 7147: the top half of an unsigned range is not negative.
+fn TestM71Case7147Unsigned() {
+	let head text = "let top u64 = 18446744073709551615\nlet half u64 = 9223372036854775808\nlet one u64 = 1\n"
+	prints("division", head + "cli.Out($\"${top / 2} ${top % 10} ${half / top} ${top / half} ${half % 3}\\n\")", "9223372036854775807 5 0 1 2\n")
+	prints("comparison", head + "cli.Out($\"${top > one} ${half < one} ${one <= half} ${half >= top} ${1 < top} ${top == 18446744073709551615}\\n\")\nif top > one { cli.Out(\"branch\\n\")}\nif half < 5 { cli.Out(\"wrong\\n\")}\nvar n = 0\nfor var i u64 = 18446744073709551613; i < top; i ++ { n ++}\ncli.Out($\"${n}\\n\")", "true false true false true true\nbranch\n2\n")
+	prints("shift", head + "let w u32 = 4294967295\ncli.Out($\"${top >> 63} ${half >> 1} ${w >> 31} ${w / 2}\\n\")", "1 4611686018427387904 1 2147483647\n")
+	prints("widen", "let w u32 = 4294967295\nlet x i64 = w\nlet y u64 = w\nlet b u8 = 255\nlet z i16 = b\ncli.Out($\"${x} ${y} ${z}\\n\")", "4294967295 4294967295 255\n")
+}
+
+// Case 7148: a bitwise operator keeps the type.
+fn TestM71Case7148Bitwise() {
+	prints("complement", "let a u8 = 5\nlet b i8 = 5\nlet c u16 = 5\nlet d u64 = 0\nlet e i64 = 5\nlet f u32 = 0xff00\nlet s i32 = 5\ncli.Out($\"${~a} ${~b} ${~c} ${~d} ${~e} ${~s} ${f & ~0xf000} ${~~a}\\n\")", "250 -6 65530 18446744073709551615 -6 -6 3840 5\n")
+	prints("dropped", "let a u8 = 200\nlet b u16 = 0xffff\nlet c u32 = 0x8000_0001\nlet d u64 = 0x8000_0000_0000_0001\nlet e byte = 129\ncli.Out($\"${a << 1} ${b << 8} ${c << 1} ${d << 1} ${e << 1}\\n\")", "144 65280 2 2 2\n")
+	prints("mixed", "let a u32 = 0xf0\nlet b u32 = 0x3c\ncli.Out($\"${a & b} ${a | b} ${a ^ b}\\n\")", "48 252 204\n")
+	let types = ranges()
+	for var index = 0; index < len(types); index ++ {
+		let type Range = types[index]
+		let start text = "let x " + type.Name + " = 1\nvar n = " + raw.Decimal(type.Bits) + "\n"
+		stops("left" + type.Name, start + "let y = x << n", "fixed-width shift count out of range")
+		stops("right" + type.Name, start + "let y = x >> n", "fixed-width shift count out of range")
+		if type.Signed{ stops("lost" + type.Name, start + "n --\nlet y = x << n", type.Shown + " overflow")}
+	}
+	refused("logical", "let x = ~true", "EV102: numeric unary operator requires a number")
+}
+
+// Case 7149: widening is implicit everywhere a value moves; narrowing is
+// written, and checked when it runs.
+fn TestM71Case7149Conversions() {
+	let types = ranges()
+	for var from = 0; from < len(types); from ++ {
+		for var to = 0; to < len(types); to ++ {
+			let a Range = types[from]
+			let b Range = types[to]
+			if a.Shown == b.Shown{ continue}
+			let name text = a.Name + "to" + b.Name
+			let head text = "fn take(v " + b.Name + ") -> " + b.Name + " { return v}\nfn give(v " + a.Name + ") -> " + b.Name + " { return v}\n"
+			let wide bool = b.Bits > a.Bits && (b.Signed || ! a.Signed)
+			if wide {
+				printsWith(name, head, "let v " + a.Name + " = " + a.Least + "\nlet w " + b.Name + " = v\nlet xs = []" + b.Name + "{v}\ncli.Out($\"${w} ${take(v)} ${give(" + a.Most + ")} ${xs[0]}\\n\")", a.Least + " " + a.Least + " " + a.Most + " " + a.Least + "\n")
+			} else { refusedWith(name, "", "let v " + a.Name + " = 1\nlet w " + b.Name + " = v", "EV102: " + a.Shown + " to " + b.Shown + " may lose data; write " + b.Shown + "(v), which traps if v does not fit")}
+		}
+	}
+	let sites[] text = [] text { "a = b", "a += b", "take(b)", "let xs = []i8{b}", "let m = make(map[i8]i8)\nm[b] = 1", "let m = make(map[i8]i8)\nm[1] = b"}
+	for var index = 0; index < len(sites); index ++ { refusedWith("site" + raw.Decimal(index), "fn take(v i8) {}\nfn give(v i64) -> i8 { return 1}", "var a i8 = 20\nlet b i64 = 100\n" + sites[index], "may lose data; write i")}
+	prints("fits", "let b i64 = -128\nlet c u64 = 127\nlet d i32 = 65535\ncli.Out($\"${i8(b)} ${i8(c)} ${u16(d)} ${i64(c)} ${u8(c)}\\n\")", "-128 127 65535 127 127\n")
+	stops("i8", "let b i64 = 128\nlet a = i8(b)", "i8 overflow")
+	stops("u8", "let b i64 = -1\nlet a = u8(b)", "byte overflow")
+	stops("u16", "let b i32 = 65536\nlet a = u16(b)", "u16 overflow")
+	stops("u32", "let b i32 = -1\nlet a = u32(b)", "u32 overflow")
+	stops("u64", "let b i64 = -1\nlet a = u64(b)", "u64 overflow")
+	stops("i64", "let b u64 = 9223372036854775808\nlet a = i64(b)", "i64 overflow")
+	stops("i32", "let b u64 = 18446744073709551615\nlet a = i32(b)", "i32 overflow")
+}
+
+// Case 7153: mixed operands use the wider type, or are refused.
+fn TestM71Case7153Mixed() {
+	prints("wider", "let a i8 = 100\nlet b i64 = 100\nlet c u8 = 200\nlet d i16 = 100\nlet e u32 = 4294967295\ncli.Out($\"${a + b} ${c + d} ${e + b} ${a < b} ${c > d}\\n\")", "200 300 4294967395 false true\n")
+	refused("signs", "let a i8 = 1\nlet b u8 = 1\nlet c = a + b", "EV102: neither i8 nor byte holds every value of the other; convert one of them")
+	refused("long", "let a u64 = 1\nlet b i64 = 1\nlet c = a + b", "EV102: neither u64 nor i64 holds every value of the other; convert one of them")
+	refused("compared", "let a u64 = 1\nlet b i32 = 1\nif a == b {}", "EV102: neither u64 nor i32 holds every value of the other; convert one of them")
+	refused("compound", "var a i8 = 1\nlet b i64 = 1\na += b", "EV102: i64 to i8 may lose data")
+	refused("other", "let a u16 = 1\nif a == true {}", "EV102: neither u16 nor bool")
+}
+
+// Case 7154: only a value widens.
+fn TestM71Case7154NoConversion() {
+	refused("slice", "let a = []i8{1}\nlet b []i64 = a", "EV102: cannot use []i8 as []i64")
+	refused("function", "let f = fn(v i8) {}\nlet g fn(i64) = f", "EV102: cannot use fn(i8)->() as fn(i64)->()")
+	refusedWith("generic", "fn Max<T: Integer>(a T, b T) -> T { if a > b { return a}\nreturn b}", "let a i8 = 1\nlet b i64 = 1\nlet c = Max(a, b)", "EV102: ")
+}
+
+// Case 7150: a slice packs its elements in their own width.
+fn TestM71Case7150Storage() {
+	let types = ranges()
+	for var index = 0; index < len(types); index ++ {
+		let type Range = types[index]
+		let name text = "store" + type.Name
+		prints(name, "var xs = make([]" + type.Name + ", 2)\nxs[0] = " + type.Least + "\nxs[1] = " + type.Most + "\nxs = append(xs, " + type.Most + ")\nvar total i64 = 0\nfor var i = 0; i < 100; i ++ { xs = append(xs, 1)}\nlet pair = [2]" + type.Name + "{" + type.Most + ", " + type.Least + "}\nvar copied = make([]" + type.Name + ", 3)\ncopy(copied, xs[: 3])\ncli.Out($\"${xs[0]} ${xs[1]} ${xs[2]} ${xs[102]} ${len(xs)} ${pair[0]} ${pair[1]} ${copied[2]}\\n\")",
+		type.Least + " " + type.Most + " " + type.Most + " 1 103 " + type.Most + " " + type.Least + " " + type.Most + "\n")
+	}
+	let codes[] text = [] text { "17", "18", "4", "8", "1", "1", "2", "20", "8"}
+	for var index = 0; index < len(types); index ++ {
+		fixture_support.WriteText("size.ev", source("", "let n = 3\nlet xs = make([]" + types[index].Name + ", n)"))
+		fixture_support.Run([] text { "build", "-o", "size" + raw.Decimal(index) + ".evb", "size.ev"}, 0)
+		let listing test.CommandResult = fixture_support.Run([] text { "inspect", "size" + raw.Decimal(index) + ".evb"}, 0)
+		fixture_support.RequireText(listing.Stdout, "element " + codes[index] + " ")
+	}
+	printsWith("fields", "type R struct { A u8\nB u64\nC i8\nD []u16}", "var r = R{A: 255, B: 18446744073709551615, C: -1, D: []u16{65535}}\nr.C --\nvar p = &r\nvar d = (*p).D\nd[0] -= 1\nlet m = make(map[u32]i16)\nm[4294967295] = -4\nm[4294967295] += 1\ncli.Out($\"${r.A} ${r.B} ${r.C} ${r.D[0]} ${m[4294967295]}\\n\")", "255 18446744073709551615 -2 65534 -3\n")
+}
+
+// Case 7151: constraints and enum backings name every type.
+fn TestM71Case7151GenericsAndEnums() {
+	let head text = "fn Max<T: Integer>(a T, b T) -> T { if a > b { return a}\nreturn b}\nfn Sum<T: Integer>(xs []T) -> T { var s T = 0\nfor var i = 0; i < len(xs); i ++ { s += xs[i]}\nreturn s}\nfn Low<T: u16|u64>(a T) -> T { return a & ~1 | a >> 1 % 2}\n"
+	printsWith("generic", head, "let a u64 = 18446744073709551615\nlet b i8 = -3\nlet c u16 = 7\ncli.Out($\"${Max(a, 5)} ${Max(b, 4)} ${Max(b, -4)} ${Sum([]u8{100, 155})} ${Sum([]i16{-5, 2})} ${Low(c)}\\n\")", "18446744073709551615 4 -3 255 -3 7\n")
+	stopsWith("sum", head, "Sum([]u8{100, 156})", "byte overflow")
+	stopsWith("sum64", head, "Sum([]u64{18446744073709551615, 1})", "u64 overflow")
+	refusedWith("member", "fn F<T: u8|i16>(a T) -> T { return a + 300}", "F(u8(1))", "EV102: integer literal out of T range: T can be byte")
+	refusedWith("negate", "fn F<T: Integer>(a T) -> T { return -a}", "F(1)", "EV102: operator - requires a signed integer, and T can be byte")
+	printsWith("enums", "use std.enums\ntype Small enum<u8> { A: 1\nB: 255}\ntype Low enum<i16> { A: -32768\nB: 300}\ntype Big enum<u64> { A: 18446744073709551615\nB: 2}", "let top u64 = 18446744073709551615\nlet found, ok = enums.TryParse(Big, top)\ncli.Out(text(enums.Value(Small.B)) + \" \" + text(enums.Value(Low.A)) + \" \" + text(enums.Value(Big.A)) + $\" ${ok && found == Big.A} ${Low.B == 300}\\n\")", "255 -32768 18446744073709551615 true true\n")
+	refusedWith("backing", "type Small enum<u8> { A: 256}", "", "EV101: expected an in-range byte backing literal")
+	prints("switch", "let a u16 = 5\nswitch a { case 5: cli.Out(\"five \")\ndefault: cli.Out(\"no \")}\nlet b u64 = 18446744073709551615\nswitch b { case 1: cli.Out(\"one\\n\")\ncase 18446744073709551615: cli.Out(\"top\\n\")\ndefault: cli.Out(\"no\\n\")}", "five top\n")
+	prints("any", "let a any = u16(5)\nlet b u16 = a\nlet c any = u64(18446744073709551615)\nlet d u64 = c\ncli.Out($\"${a} ${b} ${c} ${d}\\n\")", "5 5 18446744073709551615 18446744073709551615\n")
+}
+
+// Case 7152: every type prints, an unsigned one unsigned.
+fn TestM71Case7152Printing() {
+	let types = ranges()
+	for var index = 0; index < len(types); index ++ {
+		let type Range = types[index]
+		prints("print" + type.Name, "let a " + type.Name + " = " + type.Most + "\nlet b " + type.Name + " = 10\ncli.Out($\"${a} ${b:x} ${b:06} ${b:>4} ${b:+}\" + \" \" + a + \" \" + text(a) + \"\\n\")", type.Most + " a 000010   10 +10 " + type.Most + " " + type.Most + "\n")
+	}
+}
+
+// The packed names are the same type: u8 is byte in every position.
+fn TestM71UnsignedByteName() {
+	printsWith("u8", "fn f(v []u8) -> []byte { return []byte{v..., 33}}\nfn g(v u8) -> byte { return v}", "let xs []byte = f([]byte(\"hi\"))\nlet h fn(byte) -> u8 = g\nlet m map[u8]u8 = make(map[byte]byte)\nm['a'] = h('b')\ncli.Out(text(xs) + $\" ${m['a']} ${u8(98) == 'b'}\\n\")", "hi! 98 true\n")
+}

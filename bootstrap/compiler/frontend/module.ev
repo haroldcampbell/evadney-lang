@@ -2048,8 +2048,8 @@ fn declarationEnum(cursor mut Cursor, module text, path text) -> EnumInfo{
 	var baseName text = ""
 	if cursor.Token.Value == "<" {
 		advance(mut cursor)
-		backing = qualified(mut cursor)
-		if backing != "i32" && backing != "text" {
+		backing = normalizeType(qualified(mut cursor))
+		if ! concreteInteger(backing) && backing != "text" {
 			baseName = backing
 			backing = "text"
 		}
@@ -2073,7 +2073,7 @@ fn declarationEnum(cursor mut Cursor, module text, path text) -> EnumInfo{
 			expect(mut cursor, ":")
 			let literalStart i64 = cursor.Token.Start
 			var sign text = ""
-			if backing == "i32" && cursor.Token.Value == "-" {
+			if concreteInteger(backing) && cursor.Token.Value == "-" {
 				advance(mut cursor)
 				sign = "-"
 			}
@@ -2094,19 +2094,13 @@ fn declarationEnum(cursor mut Cursor, module text, path text) -> EnumInfo{
 
 fn enumLiteral(backing text, token FrontToken, sign text) -> (text, bool) {
 	if backing == "text" && token.Class == "string" { return DecodeLiteral(token.Value), true}
-	if backing != "i32" || token.Class != "number" { return "", false}
-	var limit i64 = 2147483647
-	if sign == "-" { limit ++}
-	var number i64 = 0
+	if ! concreteInteger(backing) || token.Class != "number" { return "", false}
 	let value text = IntegerValue(token.Value)
-	for var index = 0; index < len(value); index ++ {
-		let character byte = value[index]
-		if ! digit(character) { return "", false}
-		number = number * 10 + i64(character - '0')
-		if number > limit { return "", false}
-	}
-	if sign == "-" { number =-number}
-	return raw.Decimal(number), true
+	if len(value) == 0 || ! decimalMagnitudeFits(value, integerLimit(backing, sign == "-")) { return "", false}
+	var start i64 = 0
+	for start < len(value) - 1 && value[start] == '0' { start ++}
+	if value[start:] == "0" { return "0", true}
+	return sign + value[start:], true
 }
 
 fn PublishedFunctions(path text, source text) -> ([] FunctionInfo, text) {
@@ -3217,8 +3211,8 @@ fn constraintMembers(program mut FrontProgram, unit UnitInfo, spelling text, vis
 	for var armIndex = 0; armIndex < len(arms) && ! program.Failed; armIndex ++ {
 		let arm text = arms[armIndex]
 		if arm == "Integer" {
-			result = appendConstraintMember(mut result, "i32")
-			result = appendConstraintMember(mut result, "i64")
+			let types[] text = integerTypes()
+			for var type = 0; type < len(types); type ++ { result = appendConstraintMember(mut result, types[type])}
 			continue
 		}
 		if primitive(arm) {
@@ -3374,6 +3368,7 @@ fn fail(cursor mut Cursor, start i64, end i64, message text) {
 fn removedInt() -> text { return "int was removed; use i64 for sizes and indexes, or a narrower type"}
 fn normalizeType(value text) -> text {
 	if value == "I32" || value == "int32" { return "i32"}
+	if value == "u8" { return "byte"}
 	if value == "Bool" { return "bool"}
 	if value == "Byte" { return "byte"}
 	if value == "Text" || value == "string" { return "text"}
@@ -3906,7 +3901,7 @@ fn readBinaryExpression(parser mut BodyParser, minimum i64) -> BodyNode{
 
 fn readUnary(parser mut BodyParser) -> BodyNode{
 	let token FrontToken = parser.Cursor.Token
-	if token.Value == "!" || token.Value == "-" || token.Value == "+" || token.Value == "&" || token.Value == "*" {
+	if token.Value == "!" || token.Value == "-" || token.Value == "+" || token.Value == "&" || token.Value == "*" || token.Value == "~" {
 		advance(mut parser.Cursor)
 		let operand BodyNode = readUnary(mut parser)
 		return BodyNode{ Kind: "unary", Token: token, End: operand.End, Operands: [] BodyNode{ operand}}
@@ -4254,7 +4249,7 @@ fn checkSemanticsWith(program mut FrontProgram, reuse[] bool, retainBodies bool,
 						var numericSet bool = len(members) > 0
 						for var memberIndex = 0; memberIndex < len(members); memberIndex ++ {
 							let member text = members[memberIndex]
-							if member != "i32" && member != "i64" { numericSet = false}
+							if ! concreteInteger(member) { numericSet = false}
 						}
 						if numericSet { integerTypes[parameter.Name] = true}
 					}
@@ -4338,7 +4333,47 @@ fn bodyContext(program FrontProgram, unit UnitInfo, function FunctionInfo, synta
 		TypeSets: typeSets, CatchDepth: 0, FinallyDepth: 0, FinallyLoops: 0, Literals: [] LiteralInfo{}, LiteralSeeds: seeds}
 }
 
-fn concreteInteger(value text) -> bool { return value == "i32" || value == "i64" || value == "byte"}
+fn concreteInteger(value text) -> bool { return integerBits(value) > 0}
+
+// integerTypes are the integer types; byte is also named u8.
+fn integerTypes() -> [] text { return[] text { "i32", "i64", "i8", "i16", "byte", "u16", "u32", "u64"}}
+
+fn integerBits(value text) -> i64 {
+	if value == "i64" || value == "u64" { return 64}
+	if value == "i32" || value == "u32" { return 32}
+	if value == "byte" || value == "i8" { return 8}
+	if value == "i16" || value == "u16" { return 16}
+	return 0
+}
+
+fn unsignedInteger(value text) -> bool { return value == "byte" || value == "u16" || value == "u32" || value == "u64"}
+
+// Widens reports two different integer types where wanted holds every value
+// of got (M71-TY-06).
+fn Widens(wanted text, got text) -> bool {
+	let bits i64 = integerBits(got)
+	return bits > 0 && integerBits(wanted) > bits && (unsignedInteger(got) || ! unsignedInteger(wanted))
+}
+
+// integerLimit is the largest magnitude of an integer type's positive or
+// negative values.
+fn integerLimit(type text, negative bool) -> text {
+	if negative {
+		if type == "i8" { return "128"}
+		if type == "i16" { return "32768"}
+		if type == "i32" { return "2147483648"}
+		if type == "i64" { return "9223372036854775808"}
+		return "0"
+	}
+	if type == "i8" { return "127"}
+	if type == "byte" { return "255"}
+	if type == "i16" { return "32767"}
+	if type == "u16" { return "65535"}
+	if type == "i32" { return "2147483647"}
+	if type == "u32" { return "4294967295"}
+	if type == "u64" { return "18446744073709551615"}
+	return "9223372036854775807"
+}
 
 // literalGroup gives a local declared from node its literal group. A bare
 // literal starts a group; a value that still waits for its type shares one.
@@ -4419,7 +4454,7 @@ fn storeLiteral(context mut SemanticContext, group i64, got ExpressionInfo, node
 }
 
 // narrows is true when got is an integer that wanted cannot always hold.
-fn narrows(wanted text, got text) -> bool { return wanted != got && concreteInteger(wanted) && concreteInteger(got) && widerInteger(got, wanted) != wanted}
+fn narrows(wanted text, got text) -> bool { return wanted != got && concreteInteger(wanted) && concreteInteger(got) && ! Widens(wanted, got)}
 
 // rejectNarrowing reports an integer that does not convert implicitly
 // (M71-TY-10). For a literal local it names the use that fixed the type
@@ -4527,7 +4562,7 @@ fn switchLiteralKey(context mut SemanticContext, selector text, node mut BodyNod
 		if widensEnum(context.Program, selector, value.Type) { return value.Type + ":" + value.EnumTag}
 		return "enum:" + value.EnumTag
 	}
-	if selector == "i32" || selector == "i64" {
+	if concreteInteger(selector) {
 		let spelling text = signedDecimal(node)
 		if spelling == "" {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, value.Start, value.End, "EV102", "integer switch case requires a signed decimal literal", "checker")
@@ -4560,7 +4595,7 @@ fn checkSwitch(context mut SemanticContext, node mut BodyNode) -> bool {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, selector.Start, selector.End, "EV102", sourceName(context.Unit, selectorType) + " carries data; use match", "checker")
 		return false
 	}
-	if selectorType != "i32" && selectorType != "i64" && selectorType != "text" && selectorType != "bool" && ! hasPrefix(selectorType, "enum:") {
+	if ! concreteInteger(selectorType) && selectorType != "text" && selectorType != "bool" && ! hasPrefix(selectorType, "enum:") {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, selector.Start, selector.End, "EV102", "switch selector must be an enum, integer, text, or bool", "checker")
 		return false
 	}
@@ -4961,7 +4996,7 @@ fn checkCommaOKIndex(context mut SemanticContext, node mut BodyNode) -> Expressi
 	} else {
 		element = indexedType(base.Type)
 		let wanted text = mapKey(base.Type)
-		checkMapKey(mut context, wanted, node.Operands[1], key)
+		checkMapKey(mut context, wanted, mut node.Operands[1], key)
 	}
 	let result ExpressionInfo = ExpressionInfo{ Type: "tuple(" + element + ",bool)", Start: base.Start, End: node.End}
 	node.Checked = result
@@ -4989,10 +5024,11 @@ fn checkExpressionsAs(context mut SemanticContext, nodes mut []BodyNode, wanted[
 }
 
 // checkExpressionAs checks node where its value must have type wanted. A
-// literal expression takes an i64 context's type, and is folded in
+// literal expression takes an integer context's type, and is folded in
 // it (M55-EQ-04); i32 is the default type, so it needs no context.
 fn checkExpressionAs(context mut SemanticContext, node mut BodyNode, wanted text) -> ExpressionInfo{
-	if wanted == "i64" && len(context.LiteralType) == 0 && literalExpression(node) {
+	if concreteInteger(wanted) && wanted != "i32" && len(context.LiteralType) == 0 && literalExpression(node) {
+		if integerBits(wanted) < 64 && ! complemented(node) { return checkNarrowConstant(mut context, mut node, wanted)}
 		context.LiteralType = wanted
 		let checked ExpressionInfo = checkExpression(mut context, mut node)
 		context.LiteralType = ""
@@ -5002,10 +5038,36 @@ fn checkExpressionAs(context mut SemanticContext, node mut BodyNode, wanted text
 	return checkExpression(mut context, mut node)
 }
 
+// checkNarrowConstant folds a literal expression as i64 and checks the
+// result against type, so byte(300 & 255) is 44.
+fn checkNarrowConstant(context mut SemanticContext, node mut BodyNode, type text) -> ExpressionInfo{
+	context.LiteralType = "i64"
+	var checked ExpressionInfo = checkExpression(mut context, mut node)
+	context.LiteralType = ""
+	let value text = knownI64(node)
+	if context.Program.Failed || value == "" { return checked}
+	if ! decimalMagnitudeFits(value, integerLimit(type, value[0] == '-')) {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, checked.Start, checked.End, "EV102", "constant overflows " + type, "checker")
+		return checked
+	}
+	node.WideLiteral = value
+	checked.Type = type
+	return checked
+}
+
+// complemented reports a ~ in a literal expression, whose value depends on
+// the type.
+fn complemented(node BodyNode) -> bool {
+	if node.Kind == "unary" && node.Token.Value == "~" { return true}
+	for var index = 0; index < len(node.Operands); index ++ { if complemented(node.Operands[index]) { return true}}
+	return false
+}
+
 // literalExpression reports an integer constant expression made only of
-// literals, with at least one binary operator.
+// literals, with at least one binary operator or ~.
 fn literalExpression(node BodyNode) -> bool {
 	if node.Kind == "parentheses" { return literalExpression(node.Operands[0])}
+	if node.Kind == "unary" && node.Token.Value == "~" { return literalOperand(node.Operands[0])}
 	if node.Kind == "unary" { return(node.Token.Value == "-" || node.Token.Value == "+") && literalExpression(node.Operands[0])}
 	if node.Kind != "binary" { return false}
 	for var index = 0; index < len(node.Operators); index ++ {
@@ -5022,7 +5084,7 @@ fn literalExpression(node BodyNode) -> bool {
 fn literalOperand(node BodyNode) -> bool {
 	if node.Kind == "literal" { return node.Token.Class == "number"}
 	if node.Kind == "parentheses" { return literalOperand(node.Operands[0])}
-	if node.Kind == "unary" { return(node.Token.Value == "-" || node.Token.Value == "+") && literalOperand(node.Operands[0])}
+	if node.Kind == "unary" { return(node.Token.Value == "-" || node.Token.Value == "+" || node.Token.Value == "~") && literalOperand(node.Operands[0])}
 	return literalExpression(node)
 }
 
@@ -5240,7 +5302,7 @@ fn importsSyntax(unit UnitInfo) -> bool {
 fn backingLiteral(node BodyNode, backing text) -> (text, bool) {
 	if node.Kind == "parentheses" { return backingLiteral(node.Operands[0], backing)}
 	if node.Kind == "literal" { return enumLiteral(backing, node.Token, "")}
-	if backing == "i32" && node.Kind == "unary" && node.Token.Value == "-" && node.Operands[0].Kind == "literal" {
+	if concreteInteger(backing) && node.Kind == "unary" && node.Token.Value == "-" && node.Operands[0].Kind == "literal" {
 		return enumLiteral(backing, node.Operands[0].Token, "-")
 	}
 	return "", false
@@ -5274,11 +5336,10 @@ fn checkAssignment(context mut SemanticContext, wanted text, nodes mut []BodyNod
 			nodes[index].ResultBranch = constructor.Operands[0].Token.Value
 			return true
 		}
-		if wanted == "i32" || wanted == "i64" || wanted == "byte" || got.Type == "wide-number" {
-			if checkIntegerLiteral(mut context, mut nodes[index], literalTarget(wanted)) { return true}
+		if concreteInteger(wanted) || context.IntegerTypes[wanted] || got.Type == "wide-number" {
+			if checkIntegerLiteral(mut context, mut nodes[index], literalTarget(context, wanted)) { return true}
 		}
-		if wanted == "i32" && got.Type == "any" { nodes[index].FixedCast = 32}
-		if wanted == "i64" && got.Type == "any" { nodes[index].FixedCast = 64}
+		if concreteInteger(wanted) && wanted != "byte" && got.Type == "any" { nodes[index].FixedCast = fixedWidth(wanted)}
 	}
 	if assignable(wanted, got.Type) || widensEnum(context.Program, wanted, got.Type) { return true}
 	if ! hasPrefix(wanted, "enum:") || index >= len(nodes) { return false}
@@ -5323,20 +5384,20 @@ fn decimalMagnitudeFits(value text, limit text) -> bool {
 }
 
 // literalTarget is the type a literal takes where wanted is expected.
-fn literalTarget(wanted text) -> text {
-	if concreteInteger(wanted) { return wanted}
+fn literalTarget(context SemanticContext, wanted text) -> text {
+	if concreteInteger(wanted) || context.IntegerTypes[wanted]{ return wanted}
 	return "i32"
 }
 
 // fitOperand gives a literal operand the other operand's integer type.
 fn fitOperand(context mut SemanticContext, node mut BodyNode, info mut ExpressionInfo, other ExpressionInfo) {
-	if signedDecimal(node) != "" && (concreteInteger(other.Type) || info.Type == "wide-number") {
-		var type text = literalTarget(other.Type)
+	if signedDecimal(node) != "" && (concreteInteger(other.Type) || context.IntegerTypes[other.Type] || info.Type == "wide-number") {
+		var type text = literalTarget(context, other.Type)
 		// A waiting literal local may still become an i64; the last pass
 		// checks the range against its type.
 		let waiting bool = other.Type == "number" && other.Literal > 0
 		if waiting { type = "i64"}
-		if checkIntegerLiteral(mut context, mut node, type) && (type == "i64" || info.Type == "wide-number") { info.Type = type}
+		if checkIntegerLiteral(mut context, mut node, type) && (type != "i32" && concreteInteger(type) || info.Type == "wide-number") { info.Type = type}
 		if waiting { info.Type = "number"}
 	}
 }
@@ -5345,30 +5406,26 @@ fn checkIntegerLiteral(context mut SemanticContext, node mut BodyNode, wanted te
 	let spelling text = signedDecimal(node)
 	if spelling == "" { return false}
 	let negative bool = spelling[0] == '-'
-	var limit text = "9223372036854775807"
+	if context.IntegerTypes[wanted] && ! concreteInteger(wanted) {
+		// A literal used with a type parameter fits every type it can be.
+		let members[] text = context.TypeSets[wanted]
+		for var index = 0; index < len(members); index ++ {
+			if ! decimalMagnitudeFits(spelling, integerLimit(members[index], negative)) {
+				reject(mut context.Program, context.Function.Path, context.Function.Source, node.Checked.Start, node.End, "EV102", "integer literal out of " + wanted + " range: " + wanted + " can be " + members[index], "checker")
+				return true
+			}
+		}
+		return true
+	}
 	var width text = "i64"
-	if negative { limit = "9223372036854775808"}
-	if wanted == "i32" {
-		width = wanted
-		limit = "2147483647"
-		if negative { limit = "2147483648"}
-	}
-	if wanted == "i64" {
-		width = wanted
-		limit = "9223372036854775807"
-		if negative { limit = "9223372036854775808"}
-	}
-	if wanted == "byte" {
-		width = wanted
-		limit = "255"
-		if negative { limit = "0"}
-	}
-	if ! decimalMagnitudeFits(spelling, limit) {
+	if concreteInteger(wanted) { width = wanted}
+	if ! decimalMagnitudeFits(spelling, integerLimit(width, negative)) {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, node.Checked.Start, node.End, "EV102", "integer literal out of " + width + " range", "checker")
 		return true
 	}
-	if wanted == "i64" { node.WideLiteral = spelling}
-	return wanted == "i32" || wanted == "i64"
+	if wanted == "i64" || wanted == "u64" { node.WideLiteral = spelling}
+	if concreteInteger(wanted) && wanted != "i32" && wanted != "i64" && wanted != "byte" { node.Checked.Type = wanted}
+	return concreteInteger(wanted)
 }
 
 fn acceptsBacking(node BodyNode, expression ExpressionInfo, backing text) -> bool {
@@ -5610,7 +5667,7 @@ fn checkFormatted(context mut SemanticContext, operand BodyNode, checked Express
 	let source text = context.Function.Source
 	let typeName text = specTypeName(checked.Type)
 	var kind text = ""
-	if typeName == "i32" || typeName == "i64" || typeName == "number" { kind = "integer"}
+	if concreteInteger(typeName) || typeName == "number" { kind = "integer"}
 	if typeName == "byte" { kind = "byte"}
 	if typeName == "text" { kind = "text"}
 	if typeName == "bool" { kind = "bool"}
@@ -5657,7 +5714,8 @@ fn checkFormatted(context mut SemanticContext, operand BodyNode, checked Express
 	if format.Type == 'x' { style = 3}
 	if format.Type == 'X' { style = 4}
 	if format.Type == 'c' { style = 5}
-	return formatCall(operand, spec, "placeholderNumber", mut []BodyNode{ operand, textArgument(fill), intArgument(format.Align), intArgument(flags), width, intArgument(style)})
+	var formatter text = "placeholderNumber"
+	return formatCall(operand, spec, formatter, mut []BodyNode{ operand, textArgument(fill), intArgument(format.Align), intArgument(flags), width, intArgument(style)})
 }
 
 fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo{
@@ -5681,8 +5739,8 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 				node.Operands[index] = checkFormatted(mut context, operand, checked, spec)
 			} else if checked.Type == "stdlib.text.Cell" {
 				node.Operands[index] = formatCall(operand, spec, "placeholderCell", mut []BodyNode{ operand, textArgument(" "), intArgument(0), intArgument(0)})
-			} else if checked.Type != "text" && checked.Type != "i32" && checked.Type != "i64" && checked.Type != "byte" && checked.Type != "bool" && checked.Type != "number" && checked.Type != "any" {
-				reject(mut context.Program, context.Function.Path, context.Function.Source, checked.Start, checked.End, "EV102", "interpolation placeholder requires text, i32, i64, byte, bool or text.Cell; got " + checked.Type, "checker")
+			} else if checked.Type != "text" && ! concreteInteger(checked.Type) && checked.Type != "bool" && checked.Type != "number" && checked.Type != "any" {
+				reject(mut context.Program, context.Function.Path, context.Function.Source, checked.Start, checked.End, "EV102", "interpolation placeholder requires text, an integer, bool or text.Cell; got " + checked.Type, "checker")
 			}
 		}
 		return ExpressionInfo{ Type: "text", Start: token.Start, End: node.End}
@@ -5740,9 +5798,12 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		if token.Class == "number" && ! decimalMagnitudeFits(token.Value, "2147483647") { literalType = "wide-number"}
 		// A literal in a literal expression takes the context's type
 		// (M55-EQ-04).
-		if token.Class == "number" && len(context.LiteralType) > 0 && decimalMagnitudeFits(token.Value, "9223372036854775807") {
-			checkIntegerLiteral(mut context, mut node, context.LiteralType)
+		if token.Class == "number" && len(context.LiteralType) > 0 {
 			literalType = context.LiteralType
+			// Only - makes the least value of a signed type.
+			if decimalMagnitudeFits(token.Value, integerLimit(literalType, false)) || ! decimalMagnitudeFits(token.Value, integerLimit(literalType, true)) {
+				checkIntegerLiteral(mut context, mut node, literalType)
+			} else { literalType = "wide-number"}
 		}
 		return ExpressionInfo{ Type: literalType, Start: token.Start, End: node.End}
 	}
@@ -5829,7 +5890,12 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 			if width == 64 {
 				if index == 0 { wideConstant = knownI64(node.Operands[0])}
 				wideConstant = checkWideConstant(mut context, operator, wideConstant, knownI64(rightNode), result.Type)
+			} else if width > 0 && width != 32 {
+				if index == 0 { wideConstant = knownI64(node.Operands[0])}
+				wideConstant = checkTypedConstant(mut context, operator, wideConstant, knownI64(rightNode), result.Type)
 			} else { wideConstant = ""}
+			// Only a u64 compares differently from an i64 word.
+			if result.Type == "bool" && (leftType == "u64" || right.Type == "u64") { width = fixedWidth("u64")}
 			let rightConstant, rightKnown = i32Constant(rightNode)
 			if width == 32 && known && rightKnown {
 				constant, known = i32ConstantOperation(mut context, operator, result, constant, rightConstant)
@@ -5920,13 +5986,13 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		if len(arguments) == 1 && hasPrefix(callable.Type, "type:") {
 			let target text = callable.Type[5:]
 			var argument BodyNode = node.Operands[1]
-			if target == "i32" || target == "i64" {
+			if concreteInteger(target) && target != "byte" {
 				if ! checkIntegerLiteral(mut context, mut argument, target) { node.FixedCast = fixedWidth(target)}
 				if len(argument.WideLiteral) > 0 { node.WideLiteral = argument.WideLiteral}
 			}
 			// byte(300) is refused, as i32(3000000000) is (M55-EQ-06).
 			if target == "byte" { checkIntegerLiteral(mut context, mut argument, "byte")}
-			if target == "i32" && len(argument.WideLiteral) == 0 && node.FixedCast == 0 { node.FixedCast = 32}
+			if concreteInteger(target) && target != "i64" && target != "byte" && len(argument.WideLiteral) == 0 && node.FixedCast == 0 { node.FixedCast = fixedWidth(target)}
 			node.Operands[1] = argument
 			node.IntegerConversion = node.FixedCast > 0
 		}
@@ -5962,7 +6028,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 				node.Operands[index] = item
 				if ! context.Template{
 					if keyType == "" { checkPosition(mut context, item, checked, node.Kind == "slice")} else if keyType != "i64" || checked.Type == "any" {
-						checkMapKey(mut context, keyType, item, checked)
+						checkMapKey(mut context, keyType, mut item, checked)
 					}
 				}
 				if node.Kind == "index" && keyType == "i64" &&
@@ -6392,6 +6458,16 @@ fn joinOperands(context mut SemanticContext, left mut ExpressionInfo, right mut 
 	return right.Literal
 }
 
+// unsignedMember is an unsigned type that value is or, for a type
+// parameter, can be; "" if there is none.
+fn unsignedMember(context SemanticContext, value text) -> text {
+	if unsignedInteger(value) { return value}
+	if ! context.IntegerTypes[value]{ return ""}
+	let members[] text = context.TypeSets[value]
+	for var index = 0; index < len(members); index ++ { if unsignedInteger(members[index]) { return members[index]}}
+	return ""
+}
+
 fn checkUnary(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo{
 	let operator FrontToken = node.Token
 	let inner ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
@@ -6406,9 +6482,15 @@ fn checkUnary(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo{
 		if hasPrefix(inner.Type, "*") { resultType = inner.Type[1:]} else { resultType = "any"}
 	} else if ! numericFor(context, inner.Type) && inner.Type != "wide-number" {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, inner.Start, inner.End, "EV102", "numeric unary operator requires a number", "checker")
-	} else if operator.Value == "-" && inner.Type == "byte" && ! literalExpression(node.Operands[0]) {
-		// byte is unsigned (M55-EQ-06), as u8 in Rust and UInt8 in Swift.
-		reject(mut context.Program, context.Function.Path, context.Function.Source, operator.Start, inner.End, "EV102", "operator - requires a signed integer, not byte", "checker")
+	} else if operator.Value == "-" && unsignedMember(context, inner.Type) != "" {
+		let unsigned text = unsignedMember(context, inner.Type)
+		var message text = "operator - requires a signed integer, not " + unsigned
+		if unsigned != inner.Type{ message = "operator - requires a signed integer, and " + inner.Type + " can be " + unsigned}
+		reject(mut context.Program, context.Function.Path, context.Function.Source, operator.Start, inner.End, "EV102", message, "checker")
+	} else if operator.Value == "~" {
+		if inner.Type == "char" { resultType = "byte"}
+		if inner.Type == "number" && inner.Literal == 0 { resultType = "i32"}
+		if inner.Type == "wide-number" { checkIntegerLiteral(mut context, mut node.Operands[0], "i32")}
 	}
 	// -9223372036854775808 is the smallest i64, though its magnitude is not
 	// one (S05 B4).
@@ -6909,7 +6991,7 @@ fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mu
 		return ExpressionInfo{ Type: arguments[0].Type, Start: start, End: end}
 	}
 	if callable.Type == "builtin:delete" && len(arguments) == 2 && hasPrefix(arguments[0].Type, "map[") {
-		checkMapKey(mut context, mapKey(arguments[0].Type), nodes[1], arguments[1])
+		checkMapKey(mut context, mapKey(arguments[0].Type), mut nodes[1], arguments[1])
 	}
 	if callable.Type == "builtin:make" {
 		if len(arguments) == 0 { return ExpressionInfo{ Type: "any", Start: start, End: end}}
@@ -7083,7 +7165,9 @@ fn binaryExpression(context mut SemanticContext, left ExpressionInfo, operator F
 		reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "operator " + operator.Value + " needs a concrete operand, but both sides are any; convert one first, for example let n i64 = value", "checker")
 		return ExpressionInfo{ Type: "any", Start: start, End: end}
 	}
-	if(left.Type == "i64" || right.Type == "i64") && left.Type != right.Type && !(mixesWithI64(context, left.Type) && mixesWithI64(context, right.Type)) {
+	if ! shiftOperator(operator.Value) && !(operator.Value == "+" && (left.Type == "text" || right.Type == "text")) && unrelatedIntegers(context, left.Type, right.Type) {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "neither " + left.Type + " nor " + right.Type + " holds every value of the other; convert one of them", "checker")
+	} else if(left.Type == "i64" || right.Type == "i64") && left.Type != right.Type && !(mixesWithI64(context, left.Type) && mixesWithI64(context, right.Type)) {
 		let shift bool = (operator.Value == "<<" || operator.Value == ">>") && left.Type == "i64" && numeric(right.Type)
 		if ! shift && !(operator.Value == "+" && (left.Type == "text" || right.Type == "text")) {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "mixed i64 operands require an explicit conversion", "checker")
@@ -7151,6 +7235,32 @@ fn checkWideConstant(context mut SemanticContext, token FrontToken, left text, r
 	let result, failure = raw.CheckI64Constant(token.Value, left, right)
 	if len(failure) > 0 {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, token.Start, token.End, "EV102", failure, "checker")
+	}
+	return result
+}
+
+// checkTypedConstant folds a constant operation in an integer type other
+// than i32 and i64. "" is a value left to run time.
+fn checkTypedConstant(context mut SemanticContext, token FrontToken, left text, right text, type text) -> text {
+	if len(left) == 0 || len(right) == 0 { return ""}
+	if ! decimalMagnitudeFits(left, "9223372036854775807") || ! decimalMagnitudeFits(right, "9223372036854775807") { return ""}
+	if shiftOperator(token.Value) {
+		if right[0] == '-' && right != "-0" || ! decimalMagnitudeFits(right, raw.Decimal(integerBits(type) - 1)) {
+			reject(mut context.Program, context.Function.Path, context.Function.Source, token.Start, token.End, "EV102", "fixed-width shift count out of range", "checker")
+			return ""
+		}
+		// An unsigned << drops bits.
+		if token.Value == "<<" && unsignedInteger(type) { return ""}
+	}
+	let result, failure = raw.CheckI64Constant(token.Value, left, right)
+	if len(failure) > 0 && contains(failure, "zero") {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, token.Start, token.End, "EV102", failure, "checker")
+		return ""
+	}
+	if len(failure) > 0 && type == "u64" { return ""}
+	if len(failure) > 0 || len(result) > 0 && ! decimalMagnitudeFits(result, integerLimit(type, result[0] == '-')) {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, token.Start, token.End, "EV102", "constant overflows " + type, "checker")
+		return ""
 	}
 	return result
 }
@@ -7588,8 +7698,7 @@ fn assignable(wanted text, got text) -> bool {
 	}
 	if wanted == "number" && numeric(got) { return true}
 	if got == "number" && numeric(wanted) { return true}
-	if wanted == "i64" && (got == "i32" || got == "byte") { return true}
-	if wanted == "i32" && got == "byte" { return true}
+	if Widens(wanted, got) { return true}
 	if wanted == "byte" && got == "char" { return true}
 	return false
 }
@@ -7611,9 +7720,25 @@ fn sliceConvertible(wanted text, got text) -> bool {
 fn fixedWidth(value text) -> i64 {
 	if value == "i32" { return 32}
 	if value == "i64" { return 64}
+	// The other types have their codes in the typed instructions.
+	let types[] text = [] text { "", "i8", "i16", "", "", "byte", "u16", "u32", "u64"}
+	for var index = 1; index < len(types); index ++ { if types[index] == value && value != "" { return index}}
 	return 0
 }
-fn numeric(value text) -> bool { return value == "number" || value == "i32" || value == "i64" || value == "byte" || value == "char"}
+fn numeric(value text) -> bool { return value == "number" || value == "char" || concreteInteger(value)}
+
+// unrelatedIntegers reports operands that M71-TY-11 gives no common type.
+fn unrelatedIntegers(context SemanticContext, left text, right text) -> bool {
+	if left == right { return false}
+	if concreteInteger(left) && concreteInteger(right) { return !Widens(left, right) && ! Widens(right, left)}
+	if ! context.IntegerTypes[left] && ! context.IntegerTypes[right]{
+		// A comparison with another type has no other check.
+		return(newInteger(left) && ! mixesWithI64(context, right)) || (newInteger(right) && ! mixesWithI64(context, left))
+	}
+	return newInteger(left) || newInteger(right) || context.IntegerTypes[left] && context.IntegerTypes[right]
+}
+
+fn newInteger(value text) -> bool { return concreteInteger(value) && value != "i32" && value != "i64" && value != "byte"}
 
 // mixesWithI64 reports a type that an operation with an i64 accepts: an
 // integer, or an any, which is converted to one.
@@ -7622,14 +7747,14 @@ fn mixesWithI64(context SemanticContext, value text) -> bool { return value == "
 // widerInteger is the type of an operation on two integers: the operand
 // that holds every value of the other (M71-TY-11).
 fn widerInteger(left text, right text) -> text {
-	if left == "i32" && right == "i64" || left == "byte" && (right == "i32" || right == "i64") { return right}
+	if Widens(right, normalizeType(left)) || left == "char" && Widens(right, "byte") { return right}
 	return left
 }
 fn numericFor(context SemanticContext, value text) -> bool { return numeric(value) || context.IntegerTypes[value]}
-fn primitive(value text) -> bool { let normalized text = normalizeType(value); return normalized == "i32" || normalized == "i64" || normalized == "bool" || normalized == "byte" || normalized == "char" || normalized == "text" || normalized == "any" || normalized == "interface"}
+fn primitive(value text) -> bool { let normalized text = normalizeType(value); return concreteInteger(normalized) || normalized == "bool" || normalized == "char" || normalized == "text" || normalized == "any" || normalized == "interface"}
 fn referenceType(value text) -> bool {
 	if value == "interface" || value == "text" { return true}
-	if value == "any" || value == "number" || value == "i32" || value == "i64" || value == "bool" || value == "byte" || value == "char" || hasPrefix(value, "enum:") { return false}
+	if value == "any" || value == "number" || concreteInteger(value) || value == "bool" || value == "char" || hasPrefix(value, "enum:") { return false}
 	return hasPrefix(value, "[]") || hasPrefix(value, "[") || hasPrefix(value, "map[") || hasPrefix(value, "*") || hasPrefix(value, "fn(") || value != ""
 }
 fn comparable(value text) -> bool { return !hasPrefix(value, "[]") && ! hasPrefix(value, "map[") && ! hasPrefix(value, "fn(")}

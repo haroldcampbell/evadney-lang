@@ -5,7 +5,7 @@ use native.arm64
 use native.macho
 use native.listing
 
-// The native backend lowers an ABF v3 artifact (generation 7, see
+// The native backend lowers an ABF v3 artifact (generation 8, see
 // compiler/bytecode) of a native-subset program to an AArch64 Mach-O
 // executable. It builds the runner and the release verifier's native
 // probes. Only ABF v3 is read (M55 I2).
@@ -620,9 +620,9 @@ fn callResult(compiler NativeCompiler, state mut FunctionState, slot i64) {
 
 // ---- bytecode
 
-fn u16(bytes[] byte, at i64) -> i64 { return i64(bytes[at]) | i64(bytes[at + 1]) << 8}
+fn readU16(bytes[] byte, at i64) -> i64 { return i64(bytes[at]) | i64(bytes[at + 1]) << 8}
 
-fn u32(bytes[] byte, at i64) -> i64 { return u16(bytes, at) | u16(bytes, at + 2) << 16}
+fn readU32(bytes[] byte, at i64) -> i64 { return readU16(bytes, at) | readU16(bytes, at + 2) << 16}
 
 fn signed16(value i64) -> i64 {
 	if value >= 32768 { return value - 65536}
@@ -635,7 +635,7 @@ fn signed32(value i64) -> i64 {
 }
 
 fn operand(program Program, pc i64, field i64) -> i64 {
-	return u16(program.Payload, program.CodeOffset + pc * 8 + field * 2)
+	return readU16(program.Payload, program.CodeOffset + pc * 8 + field * 2)
 }
 
 fn hostName(program Program, entry i64) -> text {
@@ -1728,14 +1728,14 @@ fn decodeArtifact(data[] byte) -> (Program, bool) {
 	if data[8] != 3 || data[9] != 0 || data[10] != 11 || data[11] != 0 {
 		return reject("only ABF v3 artifacts are lowered; rebuild it with this ev")
 	}
-	let length i64 = u32(data, 12)
-	if length != len(data) - 52 || u32(data, 16) != 0 { return reject("artifact length differs from its header")}
+	let length i64 = readU32(data, 12)
+	if length != len(data) - 52 || readU32(data, 16) != 0 { return reject("artifact length differs from its header")}
 	let payload[] byte = data[52:]
 	let digest[] byte = raw.SHA256(payload)
 	for var index = 0; index < len(digest); index ++ { if digest[index] != data[20 + index]{ return reject("artifact digest differs from its header")}}
 	if length < 20 + 11 * 16 || payload[0] != 'A' || payload[1] != 'B' || payload[2] != 'F' || payload[3] != '3' { return reject("invalid ABF v3 payload")}
-	if u32(payload, 4) != 7 { return reject("artifact from compiler generation " + raw.Decimal(u32(payload, 4)) + "; rebuild it with this ev")}
-	if u32(payload, 16) != 11 { return reject("invalid ABF v3 section table")}
+	if readU32(payload, 4) != 8 && readU32(payload, 4) != 7 { return reject("artifact from compiler generation " + raw.Decimal(readU32(payload, 4)) + "; rebuild it with this ev")}
+	if readU32(payload, 16) != 11 { return reject("invalid ABF v3 section table")}
 	var offsets[] i64 = [] i64 {}
 	var sizes[] i64 = [] i64 {}
 	var counts[] i64 = [] i64 {}
@@ -1744,31 +1744,31 @@ fn decodeArtifact(data[] byte) -> (Program, bool) {
 	var expected i64 = 20 + 11 * 16
 	for var index = 0; index < 11; index ++ {
 		let row i64 = 20 + index * 16
-		if u32(payload, row) != index + 1 || u32(payload, row + 4) != expected { return reject("invalid ABF v3 section table")}
+		if readU32(payload, row) != index + 1 || readU32(payload, row + 4) != expected { return reject("invalid ABF v3 section table")}
 		offsets = append(offsets, expected)
-		sizes = append(sizes, u32(payload, row + 8))
-		counts = append(counts, u32(payload, row + 12))
-		expected = expected + u32(payload, row + 8)
+		sizes = append(sizes, readU32(payload, row + 8))
+		counts = append(counts, readU32(payload, row + 12))
+		expected = expected + readU32(payload, row + 8)
 	}
 	if expected != length { return reject("truncated ABF v3 payload")}
 	if sizes[1] != counts[1] * 8 || sizes[3] != counts[3] * 16 || sizes[4] != counts[4] * 8 || sizes[8] != counts[8] * 4 ||
 	sizes[10] != counts[10] * 28 || counts[8] != counts[3]{
 		return reject("invalid ABF v3 section table")
 	}
-	var program Program = Program{ Payload: payload, Entry: u32(payload, 12), Texts: [] text {}, Ints: [] i64 {}, First: [] i64 {},
+	var program Program = Program{ Payload: payload, Entry: readU32(payload, 12), Texts: [] text {}, Ints: [] i64 {}, First: [] i64 {},
 		Params: [] i64 {}, Results: [] i64 {}, Frames: [] i64 {}, Names: [] text {}, CodeOffset: offsets[4],
 		Instructions: counts[4], Hosts: [] text {}, Branches: [] i64 {}, InlineSize: make([] i64, counts[3])}
 	var at i64 = offsets[0]
 	for var index = 0; index < counts[0]; index ++ {
 		if at + 4 > offsets[0] + sizes[0]{ return reject("truncated ABF v3 text table")}
-		let size i64 = u32(payload, at)
+		let size i64 = readU32(payload, at)
 		if at + 4 + size > offsets[0] + sizes[0]{ return reject("truncated ABF v3 text table")}
 		program.Texts = append(program.Texts, text(payload[at + 4: at + 4 + size]))
 		at = at + 4 + (size + 3) / 4 * 4
 	}
 	for var index = 0; index < counts[1]; index ++ {
-		let low i64 = u32(payload, offsets[1] + index * 8)
-		let high i64 = u32(payload, offsets[1] + index * 8 + 4)
+		let low i64 = readU32(payload, offsets[1] + index * 8)
+		let high i64 = readU32(payload, offsets[1] + index * 8 + 4)
 		// The high half carries the sign; shifting it unsigned would leave i64.
 		var signed i64 = high
 		if high >= 2147483648 { signed = high - 4294967296}
@@ -1777,23 +1777,23 @@ fn decodeArtifact(data[] byte) -> (Program, bool) {
 	let names map[text] bool = make(map[text] bool)
 	for var index = 0; index < counts[3]; index ++ {
 		let record i64 = offsets[3] + index * 16
-		let first i64 = u32(payload, record + 4)
+		let first i64 = readU32(payload, record + 4)
 		if first >= counts[4] || index > 0 && first <= program.First[index - 1]{ return reject("invalid ABF v3 function")}
-		let name i64 = u32(payload, offsets[8] + index * 4)
+		let name i64 = readU32(payload, offsets[8] + index * 4)
 		if name >= len(program.Texts) || names[program.Texts[name]]{ return reject("invalid ABF v3 names")}
 		names[program.Texts[name]] = true
 		program.First = append(program.First, first)
-		program.Params = append(program.Params, u16(payload, record + 8))
-		program.Results = append(program.Results, u16(payload, record + 10))
-		program.Frames = append(program.Frames, u16(payload, record + 12))
+		program.Params = append(program.Params, readU16(payload, record + 8))
+		program.Results = append(program.Results, readU16(payload, record + 10))
+		program.Frames = append(program.Frames, readU16(payload, record + 12))
 		program.Names = append(program.Names, program.Texts[name])
 	}
 	if program.Entry >= len(program.First) { return reject("a driver or test artifact has no native entry")}
 	at = offsets[5]
 	for var index = 0; index < counts[5]; index ++ {
 		if at + 8 > offsets[5] + sizes[5]{ return reject("truncated ABF v3 host-call table")}
-		let name i64 = u32(payload, at)
-		let codes i64 = u16(payload, at + 4) + u16(payload, at + 6)
+		let name i64 = readU32(payload, at)
+		let codes i64 = readU16(payload, at + 4) + readU16(payload, at + 6)
 		if name >= len(program.Texts) { return reject("invalid ABF v3 host-call table")}
 		program.Hosts = append(program.Hosts, program.Texts[name])
 		at = at + 8 + (codes + codes % 2) * 2

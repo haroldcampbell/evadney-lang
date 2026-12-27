@@ -447,7 +447,7 @@ fn apiConstraintMembers(constraints[] frontend.ConstraintInfo, arms[] text, visi
 	var members[] text = [] text {}
 	for var index = 0; index < len(arms); index ++ {
 		let arm text = arms[index]
-		if arm == "Integer" { members = append(members, "I32", "I64"); continue}
+		if arm == "Integer" { members = append(members, "Byte", "I16", "I32", "I64", "I8", "U16", "U32", "U64"); continue}
 		var nested i64 =-1
 		for var candidate = 0; candidate < len(constraints); candidate ++ { if constraints[candidate].Name == arm { nested = candidate; break}}
 		if nested >= 0 && ! visiting[arm]{
@@ -461,6 +461,7 @@ fn apiConstraintMembers(constraints[] frontend.ConstraintInfo, arms[] text, visi
 		if arm == "byte" { normalized = "Byte"}
 		if arm == "i32" { normalized = "I32"}
 		if arm == "i64" { normalized = "I64"}
+		if newInteger(arm) != "" { normalized = newInteger(arm)}
 		if arm == "text" { normalized = "Text"}
 		if arm == "bool" { normalized = "Bool"}
 		if ! collections.ContainsText(members, normalized) { members = append(members, normalized)}
@@ -478,12 +479,23 @@ fn apiRequirements(function frontend.FunctionInfo) -> text {
 	return ",\"requires\":" + renderRawArray(values)
 }
 
+// newInteger is the API name of an integer type other than byte, i32 and
+// i64, or "".
+fn newInteger(name text) -> text {
+	let types[] text = [] text { "i8", "i16", "u16", "u32", "u64"}
+	let names[] text = [] text { "I8", "I16", "U16", "U32", "U64"}
+	for var index = 0; index < len(types); index ++ { if types[index] == name { return names[index]}}
+	if name == "u8" { return "Byte"}
+	return ""
+}
+
 fn signatureType(source text, moduleName text, packageName text, visible[] text) -> (text, bool, text) {
 	let value text = text.Trim(source)
 	if collections.ContainsText(visible, "<" + value + ">") { return value, true, ""}
 	if value == "authority.Capability" { return "std.authority.Capability", true, ""}
 	if value == "i32" { return "I32", true, ""}
 	if value == "i64" { return "I64", true, ""}
+	if newInteger(value) != "" { return newInteger(value), true, ""}
 	if value == "text" { return "Text", true, ""}
 	if value == "bool" { return "Bool", true, ""}
 	if value == "byte" { return "Byte", true, ""}

@@ -48,7 +48,8 @@ use compiler.intrinsics
 //   16 JT a, T          17 JF a, T           18 CALL fn, base, argc
 //   19 RET base, count  20 TK a, text[k]     21 TLEN a, b        22 TIDX a, b, c
 //   23 TCAT a, b, c     24 ITOA a, b         25 TEQ a, b, c      26 MAKE a, len, size
-//      (size: element bytes, 1 for []byte, 4 for []i32, else 8)
+//      (size: 1 for []byte, 2 for []u16, 4 for []i32, 8 for a slot word;
+//      17 for []i8, 18 for []i16 and 20 for []u32 have the other sign)
 //   27 ALEN a, b        28 ALD a, b, c       29 AST a, b, c      30 HOST id, base, argc
 //   31 BYTE a, b        32 ADDI a, b, imm16  33 AND              34 OR
 //   35 XOR              36 SHL               37 SHR              38 ADD32
@@ -156,9 +157,25 @@ use compiler.intrinsics
 //  120 RCLONE a, b, fields: duplicate the typed block, preserving zero.
 // BYTE (31), the byte(n) conversion, fails "byte overflow" for n outside
 // 0-255 (M55 S05 C7); byte(n & 255) keeps the low 8 bits.
+// Typed integer instructions (M71 S04) have the number
+// 128 + operator * 16 + type. Types: 1 i8, 2 i16, 3 i32, 4 i64, 5 byte, 6 u16,
+// 7 u32, 8 u64; 0 reads the type from register c + 1, which a generic
+// function fills from its hidden parameter. A slot holds a value sign- or
+// zero-extended to 64 bits. A result that does not fit fails
+// "<type> overflow".
+//    0 ADD a, b, c   1 SUB   2 MUL   3 DIV   4 MOD   5 AND   6 OR   7 XOR
+//    8 SHL (an unsigned type drops the bits shifted out)   9 SHR
+//   10 LT  11 LE
+//   12 FIT a, b, c (b as type, checked; c = 8 when b is a u64)
+//   13 CUT a, b (the low bits of b as type)
+//   14 NEG a, b     15 NOT a, b     16 TEXT a, b (decimal)
+//   17 WRAPADD  18 WRAPSUB  19 WRAPMUL (keep the low bits)
+//   20 CHECKADD 21 CHECKSUB 22 CHECKMUL (a, and whether it fit in a + 1)
+//   23 SATADD   24 SATSUB (stop at the type's limit)
+// The other operations use the untyped forms when they give the same result.
 // Result values are records: field 0 success, field 1 payload. A generic
 // function gets one hidden parameter per constrained type parameter, after
-// its own: the integer width it is called with (63 or 64 i64, 32 i32, 0
+// its own: the code of the integer type it is called with (0
 // unknown). Constrained arithmetic branches on it.
 // HOSTN runs any other raw host function through the runner's host
 // dispatch; its result count is the host function's.
@@ -180,10 +197,12 @@ use compiler.intrinsics
 // sections, and MOVE and DROP; generation 3 the fused compare-and-branch
 // instructions; generation 4 the reference maps; generation 5 the adapter
 // trace metadata; generation 6 the record snapshot instruction. Generation 7
-// renames the format to Evadney: EVADNEYB headers and .evb files.
+// renames the format to Evadney: EVADNEYB headers and .evb files. Generation
+// 8 adds the typed integer instructions and the packed 8- and 16-bit and u32
+// elements.
 // A runner refuses other generations.
 
-fn Generation() -> i64 { return 7}
+fn Generation() -> i64 { return 8}
 
 // OpNames names each instruction by its number ("-" is unused).
 fn OpNames() -> [] text {
@@ -201,6 +220,48 @@ fn OpNames() -> [] text {
 		"ADDB", "SUBB", "MULB", "SHLB", "SHRB", "RCLONE"}
 }
 
+// opLimit is one more than the highest instruction number.
+fn opLimit() -> i64 { return 128 + 25 * 16}
+
+// opName names an instruction for Inspect, with a typed one's type.
+fn opName(names[] text, op i64) -> text {
+	if op < len(names) { return names[op]}
+	if op < 128 || op >= opLimit() { return "?" + text(op)}
+	let operators[] text = [] text { "ADD", "SUB", "MUL", "DIV", "MOD", "AND", "OR", "XOR", "SHL", "SHR", "LT", "LE", "FIT", "CUT", "NEG", "NOT", "TEXT",
+		"WRAPADD", "WRAPSUB", "WRAPMUL", "CHECKADD", "CHECKSUB", "CHECKMUL", "SATADD", "SATSUB"}
+	let types[] text = [] text { "T", "i8", "i16", "i32", "i64", "byte", "u16", "u32", "u64"}
+	let type i64 = (op - 128) % 16
+	if type >= len(types) { return "?" + text(op)}
+	return operators[(op - 128) / 16] + "." + types[type]
+}
+
+// typeCode is an integer kind's code in a typed instruction, or 0.
+fn typeCode(kind text) -> i64 {
+	if kind == "int" || kind == "i64" { return 4}
+	if kind == "i32" { return 3}
+	if kind == "byte" { return 5}
+	if kind == "i8" { return 1}
+	if kind == "i16" { return 2}
+	if kind == "u16" { return 6}
+	if kind == "u32" { return 7}
+	if kind == "u64" { return 8}
+	return 0
+}
+
+// newKind reports an integer kind that M71 S04 added, which has only typed
+// instructions.
+fn newKind(kind text) -> bool {
+	let code i64 = typeCode(kind)
+	return code > 0 && code != 3 && code != 4 && code != 5
+}
+
+// typedKind is the kind a FixedOperations code names, or "".
+fn typedKind(width i64) -> text {
+	if width == 0 || width == 32 || width == 64 { return ""}
+	let kinds[] text = [] text { "", "i8", "i16", "i32", "int", "byte", "u16", "u32", "u64"}
+	return kinds[width]
+}
+
 // CanFail reports an instruction that can stop the run with a failure or
 // raise an exception of its own (M55-ABF-05): emit gives each one a span,
 // looking the answer up in Emitter.Fails.
@@ -211,6 +272,10 @@ fn CanFail(op i64) -> bool {
 	if op >= 38 && op <= 47 { return true}
 	if op == 52 || op == 53 || op == 56 || op == 57 || op == 58 || op == 65 || op == 66 || op == 68 { return true}
 	if op >= 71 && op <= 76 || op == 80 || op == 81 || op == 86 || op == 88 { return true}
+	if op >= 128 {
+		let operator i64 = (op - 128) / 16
+		return operator < 5 || operator == 8 || operator == 9 || operator == 12 || operator == 14
+	}
 	return op == 89 || op == 94 || op == 108 || op == 110 || op == 111 || op == 112 || op == 113 || op >= 115 && op <= 119
 }
 fn HostSet() -> i64 { return 1}
@@ -338,7 +403,7 @@ fn Emit(program mut frontend.FrontProgram, entryModule text, entryName text) -> 
 		Trys: [] TryState{}, Caught: - 1, Handler: - 1, Thunk: "",
 		Addressed: make(map[text] bool), Cells: make(map[i64] bool), Blocks: 0, At: 0, Heap: make(map[i64] bool), Fails: [] bool {},
 		Boxed: make(map[i64] bool), HasBoxes: false, RawAny: program.NativeSubset}
-	let opCount i64 = len(OpNames())
+	let opCount i64 = opLimit()
 	for var op = 0; op < opCount; op ++ { e.Fails = append(e.Fails, CanFail(op))}
 	for var unitIndex = 0; unitIndex < len(program.Units); unitIndex ++ {
 		let unit frontend.UnitInfo = program.Units[unitIndex]
@@ -620,7 +685,10 @@ fn bindTyped(e mut Emitter, name text, register i64, type text) {
 // known is a node's type, using what the emitter knows about raw results
 // where the checker only says any.
 fn known(e mut Emitter, node frontend.BodyNode) -> text {
-	if len(node.WideLiteral) > 0 { return "i64"}
+	if len(node.WideLiteral) > 0 {
+		if node.Checked.Type == "byte" || newKind(node.Checked.Type) { return node.Checked.Type}
+		return "i64"
+	}
 	if len(node.CompareBacking.Name) > 0 { return node.CompareBacking.Backing}
 	let type text = node.Checked.Type
 	if len(type) > 5 && type[: 5] == "enum:" && textEnum(mut e, type) { return "text"}
@@ -868,7 +936,7 @@ fn scalarType(e Emitter, type text) -> bool {
 	let known, found = e.Scalars[type]
 	if found { return known}
 	let kind text = typeKind(type)
-	let scalar bool = kind == "int" || kind == "bool" || kind == "byte" || kind == "i32"
+	let scalar bool = kind == "bool" || typeCode(kind) > 0
 	e.Scalars[type] = scalar
 	return scalar
 }
@@ -877,7 +945,7 @@ fn scalarType(e Emitter, type text) -> bool {
 // may receive a reference (see writesReference).
 fn referenceWriters() -> [] bool {
 	var writers[] bool = [] bool {}
-	for var op = 0; op < len(OpNames()); op ++ { writers = append(writers, writesReference(op))}
+	for var op = 0; op < opLimit(); op ++ { writers = append(writers, writesReference(op))}
 	return writers
 }
 
@@ -887,6 +955,7 @@ fn referenceWriters() -> [] bool {
 // and NATIVE write a range of results instead; RET, CLEANED and the
 // copies MOV and MOVE are handled by referenceMap).
 fn writesReference(op i64) -> bool {
+	if op >= 128 { return(op - 128) / 16 == 16}
 	// Scalar results in a.
 	if op == 1 || op == 2 || (op >= 4 && op <= 14) || op == 21 || op == 22 || op == 25 || op == 27 { return false}
 	if op >= 31 && op <= 44 { return false}
@@ -1231,7 +1300,7 @@ fn declareNames(e mut Emitter, node frontend.BodyNode, names[] frontend.FrontTok
 
 fn zero(e mut Emitter, node frontend.BodyNode, declared text, target i64) -> bool {
 	let kind text = typeKind(declared)
-	if kind == "int" || kind == "bool" || kind == "byte" || kind == "i32" {
+	if kind == "bool" || typeCode(kind) > 0 {
 		emitTarget(mut e, 1, target, 0)
 		return true
 	}
@@ -1250,14 +1319,21 @@ fn zero(e mut Emitter, node frontend.BodyNode, declared text, target i64) -> boo
 }
 
 // elementSize is the bytes an element of an array or slice type takes:
-// []byte and []i32 are packed (M55-MEM-02), every other element is a
-// slot word. The VM reads the size from each array, so arrays built by
+// integers below 64 bits are packed (M55-MEM-02, M71-TY-07), every other
+// element is a slot word. 16 is added for the type with the other sign. The VM reads the size from each array, so arrays built by
 // host calls (8-byte elements) and packed ones mix safely.
 fn elementSize(type text) -> i64 {
 	let compact text = compactType(type)
 	let kind text = typeKind(compact)
 	if kind == "bytes" { return 1}
-	if kind == "words" && compact[textIndex(compact, "]") + 1:] == "i32" { return 4}
+	if kind == "words" {
+		let element text = compact[textIndex(compact, "]") + 1:]
+		if element == "i32" { return 4}
+		if element == "u16" { return 2}
+		if element == "i8" { return 17}
+		if element == "i16" { return 18}
+		if element == "u32" { return 20}
+	}
 	return 8
 }
 
@@ -2052,7 +2128,7 @@ fn switchStatement(e mut Emitter, node frontend.BodyNode) -> bool {
 			let saved i64 = e.Next
 			let constant, small = smallConstant(arm.Operands[0])
 			var skip i64 = 0
-			if small && (kind == "int" || kind == "i32" || kind == "byte") { skip = emit(mut e, 103, subject, constant, 0)
+			if small && typeCode(kind) > 0 { skip = emit(mut e, 103, subject, constant, 0)
 			} else {
 				let value, ok = operand(mut e, arm.Operands[0])
 				if ! ok { return false}
@@ -2206,7 +2282,7 @@ fn compoundAssign(e mut Emitter, node frontend.BodyNode, left frontend.BodyNode,
 	let operator text = token[: len(token) - 1]
 	let leftKind text = typeKind(left.Checked.Type)
 	let parameter text = left.Checked.IntegerParameter
-	if len(parameter) == 0 && leftKind != "int" && leftKind != "i32" && leftKind != "text" && leftKind != "byte" {
+	if len(parameter) == 0 && typeCode(leftKind) == 0 && leftKind != "text" {
 		return fail(mut e, node.Token.Start, "compound assignment on " + left.Checked.Type)
 	}
 	let local i64 = plainLocal(e, left)
@@ -2362,8 +2438,8 @@ fn incdecPlace(e mut Emitter, node frontend.BodyNode, target frontend.BodyNode) 
 		let current i64 = temp(mut e)
 		if ! into(mut e, target, current) { return false}
 		let one i64 = temp(mut e)
-		loadInteger(mut e, one, step)
-		if ! genericArithmetic(mut e, node.Token.Start, "+", parameter, current, current, one) { return false}
+		loadInteger(mut e, one, 1)
+		if ! genericArithmetic(mut e, node.Token.Start, node.Token.Value[: 1], parameter, current, current, one) { return false}
 		return store(mut e, target, current)
 	}
 	if kind == "byte" {
@@ -2374,6 +2450,14 @@ fn incdecPlace(e mut Emitter, node frontend.BodyNode, target frontend.BodyNode) 
 		loadInteger(mut e, one, step)
 		emit(mut e, 115, current, current, one)
 		span(mut e, node.Token.Start)
+		return store(mut e, target, current)
+	}
+	if newKind(kind) {
+		let current i64 = temp(mut e)
+		if ! into(mut e, target, current) { return false}
+		let one i64 = temp(mut e)
+		loadInteger(mut e, one, 1)
+		if ! arithmetic(mut e, node.Token.Start, node.Token.Value[: 1], kind, current, current, one) { return false}
 		return store(mut e, target, current)
 	}
 	if kind != "int" && kind != "i32" {
@@ -2450,7 +2534,7 @@ fn intoNode(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	}
 	if node.IntegerConversion{
 		if len(node.Operands) != 2 { return fail(mut e, node.Token.Start, "integer conversion shape")}
-		if node.ConstantIntKnown && node.FixedCast != 64 && node.ConstantInt >= - 2147483648 && node.ConstantInt <= 2147483647 {
+		if node.ConstantIntKnown && node.FixedCast == 32 && node.ConstantInt >= - 2147483648 && node.ConstantInt <= 2147483647 {
 			loadInteger(mut e, target, node.ConstantInt)
 			return true
 		}
@@ -2459,7 +2543,7 @@ fn intoNode(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 		return convertInteger(mut e, node.Token.Start, node.FixedCast, typeKind(known(mut e, node.Operands[1])), value, target)
 	}
 	if node.FixedCast > 0 {
-		if node.ConstantIntKnown && node.FixedCast != 64 && node.ConstantInt >= - 2147483648 && node.ConstantInt <= 2147483647 {
+		if node.ConstantIntKnown && node.FixedCast == 32 && node.ConstantInt >= - 2147483648 && node.ConstantInt <= 2147483647 {
 			loadInteger(mut e, target, node.ConstantInt)
 			return true
 		}
@@ -2672,9 +2756,9 @@ fn elementType(type text) -> text {
 // reference (dynamicTypeName), or "" for a type with none.
 fn anyTypeName(e mut Emitter, type text) -> text {
 	let kind text = typeKind(type)
-	if kind == "int" || kind == "i32" || kind == "bool" || kind == "byte" { return kind}
 	if textEnum(mut e, type) { return "text"}
-	if isEnum(mut e, type) { return "int"}
+	if kind == "int" { return "i64"}
+	if kind == "bool" || typeCode(kind) > 0 { return kind}
 	return dynamicTypeName(e, type)
 }
 
@@ -2781,20 +2865,42 @@ fn dynamicTypeName(e Emitter, type text) -> text {
 	return ""
 }
 
-// convertInteger converts an integer value to width 64 (i64) or
-// 32 (i32), checked. A value typed any is taken to hold an
+// convertInteger converts an integer value to the type a FixedCast names:
+// 64 (i64), 32 (i32) or a type code, checked where the source type has
+// values that do not fit. A value typed any is taken to hold an
 // i64 when an i64 is wanted, as values typed any only reach i64 that way.
 fn convertInteger(e mut Emitter, start i64, width i64, source text, value i64, target i64) -> bool {
-	if width == 64 {
+	if width == 64 && source != "u64" {
 		if value != target { emit(mut e, 3, target, value, 0)}
 		return true
 	}
-	if width == 32 {
+	if width == 32 && source != "u64" {
 		emit(mut e, 43, target, value, 0)
 		span(mut e, start)
 		return true
 	}
-	return fail(mut e, start, "conversion to width " + text(width))
+	var wanted text = typedKind(width)
+	if width == 64 { wanted = "int"}
+	if width == 32 { wanted = "i32"}
+	return convertKind(mut e, start, wanted, source, value, target)
+}
+
+fn convertKind(e mut Emitter, start i64, wanted text, source text, value i64, target i64) -> bool {
+	if wanted == source || frontend.Widens(typeName(wanted), typeName(source)) {
+		if value != target { emit(mut e, 3, target, value, 0)}
+		return true
+	}
+	var unsigned i64 = 0
+	if source == "u64" { unsigned = 8}
+	emit(mut e, 128 + 12 * 16 + typeCode(wanted), target, value, unsigned)
+	span(mut e, start)
+	return true
+}
+
+// typeName is an integer kind's type.
+fn typeName(kind text) -> text {
+	if kind == "int" { return "i64"}
+	return kind
 }
 
 // resultValue builds Ok(x) or Err(x): a record of success and payload.
@@ -2915,6 +3021,10 @@ fn intoValue(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 fn literal(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	let token frontend.FrontToken = node.Token
 	if token.Class == "number" {
+		if len(token.Value) > 18 {
+			loadInteger(mut e, target, wideInteger(token.Value))
+			return true
+		}
 		let value, ok = parseDecimal(token.Value)
 		if ! ok { return fail(mut e, token.Start, "number " + token.Value)}
 		loadInteger(mut e, target, value)
@@ -2930,15 +3040,22 @@ fn literal(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	return true
 }
 
-// wideInteger is an i64 literal's value from the checker's spelling, an
+// wideInteger is a 64-bit literal's slot word from the checker's spelling, an
 // optional - and decimal digits in range. It counts down, because the
-// least i64 has no positive counterpart.
+// least i64 has no positive counterpart. A u64 past the i64 range is the
+// word with the same bits, 2^64 less.
 fn wideInteger(spelling text) -> i64 {
 	var value i64 = 0
 	var start i64 = 0
 	if spelling[0] == '-' { start = 1}
-	for var position = start; position < len(spelling); position ++ { value = value * 10 - i64(spelling[position] - '0')}
-	if start == 1 { return value}
+	for start < len(spelling) - 1 && spelling[start] == '0' { start ++}
+	let digits text = spelling[start:]
+	if len(digits) == 20 || len(digits) == 19 && digits > "9223372036854775807" && spelling[0] != '-' {
+		for var position = 0; position < len(digits) - 1; position ++ { value = value * 10 + i64(digits[position] - '0')}
+		return(value - 1844674407370955160) * 10 + i64(digits[len(digits) - 1] - '0') - 16
+	}
+	for var position = 0; position < len(digits); position ++ { value = value * 10 - i64(digits[position] - '0')}
+	if spelling[0] == '-' { return value}
 	return-value
 }
 
@@ -2982,7 +3099,6 @@ fn binary(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 		if index < len(node.FixedOperations) { width = node.FixedOperations[index]}
 		var generic text = ""
 		if index < len(node.GenericOperations) { generic = node.GenericOperations[index]}
-		if width != 0 && width != 32 && width != 64 { return fail(mut e, start, "fixed-width operator " + operator)}
 		var destination i64 = target
 		if index + 1 < len(node.Operators) { destination = temp(mut e)}
 		var right frontend.BodyNode = node.Operands[index + 1]
@@ -3043,6 +3159,7 @@ fn operationKind(leftType text, rightType text, width i64) -> text {
 	if kind != "text" && (kind == "i32" || right == "i32") { kind = "int"}
 	if kind != "text" && width == 32 { kind = "i32"}
 	if kind != "text" && width == 64 { kind = "int"}
+	if kind != "text" && typedKind(width) != "" { kind = typedKind(width)}
 	return kind
 }
 
@@ -3053,9 +3170,9 @@ fn smallConstant(node frontend.BodyNode) -> (i64, bool) {
 	if node.Kind != "literal" { return 0, false}
 	if len(node.ResultBranch) > 0 || len(node.CompareBacking.Name) > 0 { return 0, false}
 	if node.IntegerConversion{ return 0, false}
-	if node.FixedCast > 0 && node.FixedCast != 32 && node.FixedCast != 64 { return 0, false}
 	var value i64 = 0
 	if node.Token.Class == "number" {
+		if len(node.Token.Value) > 9 { return 0, false}
 		let parsed, ok = parseDecimal(node.Token.Value)
 		if ! ok { return 0, false}
 		value = parsed
@@ -3200,7 +3317,6 @@ fn compareBranch(e mut Emitter, node frontend.BodyNode, when bool) -> (i64, bool
 		width = 0
 		if index < len(node.FixedOperations) { width = node.FixedOperations[index]}
 		if index < len(node.GenericOperations) && node.GenericOperations[index] != "" { return 0, false, true}
-		if width != 0 && width != 32 && width != 64 { return 0, false, true}
 		if index == last { break}
 		leftKind = operationKind(leftKind, typeKind(known(mut e, node.Operands[index + 1])), width)
 		if leftKind != "int" && leftKind != "i32" { return 0, false, true}
@@ -3211,7 +3327,7 @@ fn compareBranch(e mut Emitter, node frontend.BodyNode, when bool) -> (i64, bool
 	var rightNode frontend.BodyNode = node.Operands[last + 1]
 	let kind text = operationKind(leftKind, typeKind(known(mut e, rightNode)), width)
 	if kind == "text" { return 0, false, true}
-	if kind != "int" && kind != "i32" && kind != "byte" && kind != "bool" && relation > 1 { return 0, false, true}
+	if(typeCode(kind) == 0 && kind != "bool" || kind == "u64") && relation > 1 { return 0, false, true}
 	// Negate for a jump on false: == and != swap, < and >=, <= and >.
 	let negated[] i64 = [] i64 { 1, 0, 5, 4, 3, 2}
 	if ! when { relation = negated[relation]}
@@ -3238,33 +3354,53 @@ fn compareBranch(e mut Emitter, node frontend.BodyNode, when bool) -> (i64, bool
 	return emit(mut e, 98 + relation, left, right, 0), true, true
 }
 
+// decimalOp writes an integer in decimal; only a u64 needs its type.
+fn decimalOp(kind text) -> i64 {
+	if kind == "u64" { return 128 + 16 * 16 + 8}
+	return 24
+}
+
 // textOf converts a value appended to text.
 fn textOf(e mut Emitter, kind text, value i64) -> i64 {
 	if kind == "text" || kind == "any" { return value}
 	let result i64 = temp(mut e)
 	if kind == "bool" { emit(mut e, 61, result, value, 0)
-	} else { emit(mut e, 24, result, value, 0)}
+	} else { emit(mut e, decimalOp(kind), result, value, 0)}
 	return result
 }
 
 // genericArithmetic applies an operator on a constrained type parameter's
-// values, choosing the i32 or i64 form by the hidden width parameter.
+// values. The instruction reads the type's code from the hidden parameter,
+// copied after the right operand.
 fn genericArithmetic(e mut Emitter, start i64, operator text, parameter text, destination i64, left i64, right i64) -> bool {
-	let width i64 = lookup(e, "$width:" + parameter)
-	if width < 0 { return fail(mut e, start, "integer operation on " + parameter + " without its width")}
+	if operator == "==" || operator == "!=" { return arithmetic(mut e, start, operator, "int", destination, left, right)}
+	let code i64 = typedOperator(operator)
+	if code < 0 { return fail(mut e, start, "operator " + operator + " on " + parameter)}
+	if operator == ">" || operator == ">=" { return genericTyped(mut e, start, code, parameter, destination, right, left)}
+	return genericTyped(mut e, start, code, parameter, destination, left, right)
+}
+
+fn genericTyped(e mut Emitter, start i64, code i64, parameter text, destination i64, left i64, right i64) -> bool {
+	let type i64 = lookup(e, "$width:" + parameter)
+	if type < 0 { return fail(mut e, start, "integer operation on " + parameter + " without its type")}
 	let saved i64 = e.Next
-	let constant i64 = temp(mut e)
-	let test i64 = temp(mut e)
-	loadInteger(mut e, constant, 32)
-	emit(mut e, 10, test, width, constant)
-	let notNarrow i64 = emitTarget(mut e, 17, test, 0)
-	if ! arithmetic(mut e, start, operator, "i32", destination, left, right) { return false}
-	let narrowDone i64 = emitTarget(mut e, 15, 0, 0)
-	patch(mut e, notNarrow, here(e))
-	if ! arithmetic(mut e, start, operator, "int", destination, left, right) { return false}
-	patch(mut e, narrowDone, here(e))
+	let pair i64 = reserve(mut e, 2)
+	emit(mut e, 3, pair, right, 0)
+	emit(mut e, 3, pair + 1, type, 0)
+	emit(mut e, 128 + code * 16, destination, left, pair)
+	span(mut e, start)
 	e.Next = saved
 	return true
+}
+
+// typedOperator is an operator's number in the typed instructions; > and >=
+// are < and <= with the operands exchanged.
+fn typedOperator(operator text) -> i64 {
+	let operators[] text = [] text { "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "<", "<="}
+	for var index = 0; index < len(operators); index ++ { if operators[index] == operator { return index}}
+	if operator == ">" { return 10}
+	if operator == ">=" { return 11}
+	return-1
 }
 
 fn arithmetic(e mut Emitter, start i64, operator text, kind text, destination i64, left i64, right i64) -> bool {
@@ -3305,6 +3441,16 @@ fn arithmetic(e mut Emitter, start i64, operator text, kind text, destination i6
 			return arithmetic(mut e, start, operator, "int", destination, left, right)
 		}
 		return fail(mut e, start, "i32 operator " + operator)
+	}
+	if newKind(kind) {
+		// Values below 64 bits compare, divide and combine as i64 words do.
+		var typed bool = operator == "+" || operator == "-" || operator == "*" || operator == "/" || operator == "<<" || operator == ">>"
+		if kind == "u64" { typed = typed || operator == "%" || operator == "<" || operator == "<=" || operator == ">" || operator == ">="}
+		if ! typed { return arithmetic(mut e, start, operator, "int", destination, left, right)}
+		let op i64 = 128 + typedOperator(operator) * 16 + typeCode(kind)
+		if operator == ">" || operator == ">=" { emit(mut e, op, destination, right, left)} else { emit(mut e, op, destination, left, right)}
+		span(mut e, start)
+		return true
 	}
 	if kind == "byte" {
 		var op i64 = 0
@@ -3360,6 +3506,18 @@ fn unary(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	}
 	let value, ok = operand(mut e, node.Operands[0])
 	if ! ok { return false}
+	if operator == "~" {
+		let parameter text = node.Checked.IntegerParameter
+		if len(parameter) > 0 { return genericTyped(mut e, node.Token.Start, 15, parameter, target, value, value)}
+		emit(mut e, 128 + 15 * 16 + typeCode(typeKind(node.Checked.Type)), target, value, 0)
+		return true
+	}
+	if operator == "-" && len(node.Checked.IntegerParameter) > 0 { return genericTyped(mut e, node.Token.Start, 14, node.Checked.IntegerParameter, target, value, value)}
+	if operator == "-" && newKind(typeKind(node.Checked.Type)) {
+		emit(mut e, 128 + 14 * 16 + typeCode(typeKind(node.Checked.Type)), target, value, 0)
+		span(mut e, node.Token.Start)
+		return true
+	}
 	if operator == "-" && typeKind(node.Checked.Type) == "int" && len(node.Checked.IntegerParameter) == 0 {
 		emit(mut e, 9, target, value, 0)
 		return true
@@ -3433,7 +3591,7 @@ fn mapKey(e mut Emitter, type text) -> i64 {
 	let key text = typeKind(compact[4: end])
 	if textEnum(mut e, compact[4: end]) { return 2}
 	if key == "text" { return 2}
-	if key == "int" || key == "i32" || key == "byte" || key == "bool" || isEnum(mut e, compact[4: end]) { return 1}
+	if typeCode(key) > 0 || key == "bool" || isEnum(mut e, compact[4: end]) { return 1}
 	return 0
 }
 
@@ -3451,7 +3609,7 @@ fn interpolation(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 			emit(mut e, 110, piece, item, 0)
 			span(mut e, value.Token.Start)
 		} else if kind == "text" { emit(mut e, 3, piece, item, 0)
-		} else if kind == "int" || kind == "i32" || kind == "byte" { emit(mut e, 24, piece, item, 0)
+		} else if typeCode(kind) > 0 { emit(mut e, decimalOp(kind), piece, item, 0)
 		} else if kind == "bool" { emit(mut e, 61, piece, item, 0)
 		} else { return fail(mut e, value.Token.Start, "interpolation of " + value.Checked.Type)}
 		emit(mut e, 23, result, result, piece)
@@ -3634,13 +3792,13 @@ fn builtinCall(e mut Emitter, node frontend.BodyNode, target i64) -> (i64, bool,
 		span(mut e, node.Token.Start)
 		return 0, true, true
 	}
-	if(name == "int" || name == "byte" || name == "text" || name == "bool") && len(arguments) == 1 {
+	if(name == "byte" || name == "u8" || name == "text" || name == "bool") && len(arguments) == 1 {
 		let from text = typeKind(known(mut e, arguments[0]))
-		if name == "int" && (from == "int" || from == "byte" || from == "i32") { return 0, true, into(mut e, arguments[0], target)}
 		if name == "bool" && from == "bool" { return 0, true, into(mut e, arguments[0], target)}
-		if name == "byte" && (from == "int" || from == "byte" || from == "i32") {
+		if(name == "byte" || name == "u8") && typeCode(from) > 0 {
 			let value, ok = operand(mut e, arguments[0])
 			if ! ok { return 0, true, false}
+			if newKind(from) { return 0, true, convertKind(mut e, node.Token.Start, "byte", from, value, target)}
 			emit(mut e, 31, target, value, 0)
 			span(mut e, node.Token.Start)
 			return 0, true, true
@@ -3652,10 +3810,10 @@ fn builtinCall(e mut Emitter, node frontend.BodyNode, target i64) -> (i64, bool,
 			emit(mut e, 48, target, value, 0)
 			return 0, true, true
 		}
-		if name == "text" && (from == "int" || from == "byte" || from == "i32") {
+		if name == "text" && typeCode(from) > 0 {
 			let value, ok = operand(mut e, arguments[0])
 			if ! ok { return 0, true, false}
-			emit(mut e, 24, target, value, 0)
+			emit(mut e, decimalOp(from), target, value, 0)
 			return 0, true, true
 		}
 		return 0, true, fail(mut e, node.Token.Start, name + " conversion from " + arguments[0].Checked.Type)
@@ -3733,6 +3891,10 @@ fn loadBacking(e mut Emitter, declared frontend.EnumInfo, index i64, target i64)
 		return true
 	}
 	if len(spelling) > 0 && spelling[0] == '-' {
+		loadInteger(mut e, target, wideInteger(spelling))
+		return true
+	}
+	if declared.Backing == "u64" {
 		loadInteger(mut e, target, wideInteger(spelling))
 		return true
 	}
@@ -3955,7 +4117,7 @@ fn HostResults(name text) -> [] text {
 
 fn hostArgument(type text) -> i64 {
 	let kind text = typeKind(type)
-	if kind == "int" || kind == "i32" || kind == "byte" { return 1}
+	if typeCode(kind) > 0 { return 1}
 	if kind == "bool" { return 2}
 	if kind == "text" { return 3}
 	if kind == "bytes" { return 4}
@@ -3969,9 +4131,31 @@ fn hostArgument(type text) -> i64 {
 	return 0
 }
 
+// typedIntrinsic is the typed instruction of a std.bits function's raw
+// call, or 0.
+fn typedIntrinsic(name text) -> i64 {
+	let names[] text = [] text { "WrappingAdd", "WrappingSub", "WrappingMul", "CheckedAdd", "CheckedSub", "CheckedMul", "SaturatingAdd", "SaturatingSub"}
+	for var index = 0; index < len(names); index ++ { if names[index] == name { return 17 + index}}
+	return 0
+}
+
+fn intrinsicArithmetic(e mut Emitter, node frontend.BodyNode, operator i64, arguments mut []frontend.BodyNode) -> (i64, i64, bool) {
+	let parameter text = arguments[0].Checked.IntegerParameter
+	if parameter == "" { return 0, 0, fail(mut e, node.Token.Start, "typed arithmetic outside std.bits")}
+	let base i64 = reserve(mut e, 2)
+	let left, ok = operand(mut e, arguments[0])
+	if ! ok { return 0, 0, false}
+	let right, valued = operand(mut e, arguments[1])
+	if ! valued || ! genericTyped(mut e, node.Token.Start, operator, parameter, base, left, right) { return 0, 0, false}
+	if operator >= 20 && operator <= 22 { return base, 2, true}
+	return base, 1, true
+}
+
 // genericHost calls a raw host function by name through the runner's host dispatch. Its result
 // count is dynamic (-1): callers use as many results as they bind.
 fn genericHost(e mut Emitter, node frontend.BodyNode, name text, arguments mut []frontend.BodyNode) -> (i64, i64, bool) {
+	let operator i64 = typedIntrinsic(name)
+	if operator > 0 && len(arguments) == 2 { return intrinsicArithmetic(mut e, node, operator, mut arguments)}
 	var codes[] i64 = [] i64 {}
 	for var index = 0; index < len(arguments); index ++ {
 		let type text = known(mut e, arguments[index])
@@ -4370,7 +4554,7 @@ fn emitWidth(e mut Emitter, function frontend.FunctionInfo, parameter text, call
 	let bindings[] frontend.TypeBinding = callee.Checked.TypeBindings
 	for var index = 0; index < len(bindings); index ++ {
 		let bound text = bindings[index].Type
-		if bindings[index].Parameter == parameter && (bound == "i32" || bound == "i64") { return loadWidth(mut e, bound, register)}
+		if bindings[index].Parameter == parameter && typeCode(typeKind(bound)) > 0 { return loadWidth(mut e, bound, register)}
 	}
 	for var index = 0; index < len(function.TypeParameters); index ++ {
 		if function.TypeParameters[index].Name == parameter && index < len(callee.TypeArguments) {
@@ -4389,8 +4573,7 @@ fn emitWidth(e mut Emitter, function frontend.FunctionInfo, parameter text, call
 
 fn loadWidth(e mut Emitter, type text, register i64) -> bool {
 	let kind text = typeKind(type)
-	if kind == "int" { loadInteger(mut e, register, 64)
-	} else if kind == "i32" { loadInteger(mut e, register, 32)
+	if typeCode(kind) > 0 { loadInteger(mut e, register, typeCode(kind))
 	} else {
 		let known i64 = lookup(e, "$width:" + type)
 		if known >= 0 { emit(mut e, 3, register, known, 0)} else { loadInteger(mut e, register, 0)}
@@ -4740,13 +4923,13 @@ fn putText(bytes mut []byte, value text) -> [] byte {
 // spans. bytes is the whole file, EVADNEYB header included. It returns the
 // listing, or false and the reason.
 fn Inspect(bytes[] byte) -> (text, bool, text) {
-	if len(bytes) < 52 + 20 || text(bytes[: 8]) != "EVADNEYB" || u16(bytes, 8) != 3 || text(bytes[52: 56]) != "ABF3" {
+	if len(bytes) < 52 + 20 || text(bytes[: 8]) != "EVADNEYB" || readU16(bytes, 8) != 3 || text(bytes[52: 56]) != "ABF3" {
 		return "", false, "not an ABF v3 artifact; rebuild it with this ev"
 	}
 	let p[] byte = bytes[52:]
-	let generation i64 = u32(p, 4)
+	let generation i64 = readU32(p, 4)
 	if generation != Generation() { return "", false, "artifact from compiler generation " + text(generation) + "; this ev reads generation " + text(Generation())}
-	let count i64 = u32(p, 16)
+	let count i64 = readU32(p, 16)
 	if count != len(Sections()) || len(p) < 20 + 16 * count { return "", false, "invalid ABF v3 section table"}
 	var offsets[] i64 = [] i64 {}
 	var sizes[] i64 = [] i64 {}
@@ -4754,11 +4937,11 @@ fn Inspect(bytes[] byte) -> (text, bool, text) {
 	var expected i64 = 20 + 16 * count
 	for var index = 0; index < count; index ++ {
 		let row i64 = 20 + 16 * index
-		if u32(p, row) != index + 1 || u32(p, row + 4) != expected { return "", false, "invalid ABF v3 section table"}
-		offsets = append(offsets, u32(p, row + 4))
-		sizes = append(sizes, u32(p, row + 8))
-		counts = append(counts, u32(p, row + 12))
-		expected += u32(p, row + 8)
+		if readU32(p, row) != index + 1 || readU32(p, row + 4) != expected { return "", false, "invalid ABF v3 section table"}
+		offsets = append(offsets, readU32(p, row + 4))
+		sizes = append(sizes, readU32(p, row + 8))
+		counts = append(counts, readU32(p, row + 12))
+		expected += readU32(p, row + 8)
 	}
 	if expected != len(p) { return "", false, "truncated ABF v3 payload"}
 	if sizes[10] != counts[10] * 28 { return "", false, "invalid ABF v3 adapter table"}
@@ -4767,7 +4950,7 @@ fn Inspect(bytes[] byte) -> (text, bool, text) {
 	var at i64 = offsets[0]
 	for var index = 0; index < counts[0]; index ++ {
 		if at + 4 > offsets[0] + sizes[0]{ return "", false, "truncated ABF v3 text table"}
-		let size i64 = u32(p, at)
+		let size i64 = readU32(p, at)
 		if at + 4 + size > offsets[0] + sizes[0]{ return "", false, "truncated ABF v3 text table"}
 		texts = append(texts, text(p[at + 4: at + 4 + size]))
 		at = at + 4 + (size + 3) / 4 * 4
@@ -4776,7 +4959,7 @@ fn Inspect(bytes[] byte) -> (text, bool, text) {
 	at = offsets[6]
 	for var index = 0; index < counts[6]; index ++ {
 		if at + 4 > offsets[6] + sizes[6]{ return "", false, "truncated ABF v3 file table"}
-		let size i64 = u32(p, at)
+		let size i64 = readU32(p, at)
 		if at + 4 + size > offsets[6] + sizes[6]{ return "", false, "truncated ABF v3 file table"}
 		files = append(files, text(p[at + 4: at + 4 + size]))
 		at = at + 4 + (size + 3) / 4 * 4
@@ -4785,9 +4968,9 @@ fn Inspect(bytes[] byte) -> (text, bool, text) {
 	let instructions i64 = counts[4]
 	if counts[8] != functions { return "", false, "invalid ABF v3 names"}
 	var names[] text = [] text {}
-	for var index = 0; index < functions; index ++ { names = append(names, textAt(texts, u32(p, offsets[8] + index * 4)))}
-	var out[] byte = add(mut []byte {}, "ABF v3 generation " + text(generation) + ", host set " + text(u32(p, 8)) + ", entry ")
-	let entry i64 = u32(p, 12)
+	for var index = 0; index < functions; index ++ { names = append(names, textAt(texts, readU32(p, offsets[8] + index * 4)))}
+	var out[] byte = add(mut []byte {}, "ABF v3 generation " + text(generation) + ", host set " + text(readU32(p, 8)) + ", entry ")
+	let entry i64 = readU32(p, 12)
 	if entry == DriverEntry() { out = add(mut out, "by name (driver or tests)")
 	} else if entry < functions { out = add(mut out, names[entry])
 	} else { return "", false, "invalid ABF v3 entry"}
@@ -4801,13 +4984,13 @@ fn Inspect(bytes[] byte) -> (text, bool, text) {
 	if counts[2] > 0 { out = add(mut out, "\ntypes\n")}
 	for var index = 0; index < counts[2]; index ++ {
 		if at + 8 > offsets[2] + sizes[2]{ return "", false, "truncated ABF v3 types"}
-		let name text = textAt(texts, u32(p, at))
-		let fields i64 = u32(p, at + 4)
+		let name text = textAt(texts, readU32(p, at))
+		let fields i64 = readU32(p, at + 4)
 		if at + 8 + fields * 4 > offsets[2] + sizes[2]{ return "", false, "truncated ABF v3 types"}
 		var line text = "  " + text(index + 1) + " " + name + " {"
 		for var field = 0; field < fields; field ++ {
 			if field > 0 { line = line + ", "}
-			line = line + textAt(texts, u32(p, at + 8 + field * 4))
+			line = line + textAt(texts, readU32(p, at + 8 + field * 4))
 		}
 		out = add(mut out, line + "}\n")
 		types = append(types, name)
@@ -4821,27 +5004,27 @@ fn Inspect(bytes[] byte) -> (text, bool, text) {
 	if counts[10] > 0 { out = add(mut out, "\nadapters\n")}
 	for var index = 0; index < counts[10]; index ++ {
 		let row i64 = at + index * 28
-		let function i64 = u32(p, row)
-		let scope i64 = u16(p, row + 4)
-		let result i64 = u16(p, row + 6)
-		let depth i64 = u16(p, row + 8)
-		let field0 i64 = u16(p, row + 10)
-		let type0 i64 = u16(p, row + 12)
-		let field1 i64 = u16(p, row + 14)
-		let type1 i64 = u16(p, row + 16)
-		let flags i64 = u16(p, row + 18)
+		let function i64 = readU32(p, row)
+		let scope i64 = readU16(p, row + 4)
+		let result i64 = readU16(p, row + 6)
+		let depth i64 = readU16(p, row + 8)
+		let field0 i64 = readU16(p, row + 10)
+		let type0 i64 = readU16(p, row + 12)
+		let field1 i64 = readU16(p, row + 14)
+		let type1 i64 = readU16(p, row + 16)
+		let flags i64 = readU16(p, row + 18)
 		if function >= functions || scope > 8 || scope == 0 && result != 65535 || function < previousFunction ||
-		function == previousFunction && scope <= previousScope || flags > 1 || u16(p, row + 20) != 0 || u16(p, row + 22) != 0 {
+		function == previousFunction && scope <= previousScope || flags > 1 || readU16(p, row + 20) != 0 || readU16(p, row + 22) != 0 {
 			return "", false, "invalid ABF v3 adapter table"
 		}
-		if flags == 1 && u32(p, row + 24) > 65535 { return "", false, "invalid ABF v3 adapter table"}
+		if flags == 1 && readU32(p, row + 24) > 65535 { return "", false, "invalid ABF v3 adapter table"}
 		if result == 65535 {
-			if depth != 0 || field0 != 65535 || type0 != 0 || field1 != 65535 || type1 != 0 || flags != 0 || u32(p, row + 24) != 0 {
+			if depth != 0 || field0 != 65535 || type0 != 0 || field1 != 65535 || type1 != 0 || flags != 0 || readU32(p, row + 24) != 0 {
 				return "", false, "invalid ABF v3 adapter table"
 			}
 		} else {
 			let functionRecord i64 = offsets[3] + function * 16
-			if result >= u16(p, functionRecord + 10) || depth > 2 { return "", false, "invalid ABF v3 adapter table"}
+			if result >= readU16(p, functionRecord + 10) || depth > 2 { return "", false, "invalid ABF v3 adapter table"}
 			if depth == 0 && (field0 != 65535 || type0 != 0 || field1 != 65535 || type1 != 0) {
 				return "", false, "invalid ABF v3 adapter table"
 			}
@@ -4863,7 +5046,7 @@ fn Inspect(bytes[] byte) -> (text, bool, text) {
 		if result == 65535 { line += " result none"
 		} else {
 			line += " result " + text(result) + " depth " + text(depth)
-			if flags == 1 { line += " denied " + text(u32(p, row + 24))}
+			if flags == 1 { line += " denied " + text(readU32(p, row + 24))}
 		}
 		out = add(mut out, line + "\n")
 		previousFunction = function
@@ -4875,16 +5058,16 @@ fn Inspect(bytes[] byte) -> (text, bool, text) {
 	if counts[5] > 0 { out = add(mut out, "\nhosts\n")}
 	for var index = 0; index < counts[5]; index ++ {
 		if at + 8 > offsets[5] + sizes[5]{ return "", false, "truncated ABF v3 host-call table"}
-		let name text = textAt(texts, u32(p, at))
-		let arguments i64 = u16(p, at + 4)
-		let results i64 = u16(p, at + 6)
+		let name text = textAt(texts, readU32(p, at))
+		let arguments i64 = readU16(p, at + 4)
+		let results i64 = readU16(p, at + 6)
 		let codes i64 = arguments + results
 		if at + 8 + (codes + codes % 2) * 2 > offsets[5] + sizes[5]{ return "", false, "truncated ABF v3 host-call table"}
 		var line text = "  " + text(index) + " " + name + "("
 		for var code = 0; code < codes; code ++ {
 			if code == arguments { line = line + ") -> ("
 			} else if code > 0 { line = line + ", "}
-			line = line + hostCode(texts, u16(p, at + 8 + code * 2))
+			line = line + hostCode(texts, readU16(p, at + 8 + code * 2))
 		}
 		out = add(mut out, line + ")\n")
 		hosts = append(hosts, name)
@@ -4894,17 +5077,17 @@ fn Inspect(bytes[] byte) -> (text, bool, text) {
 	var spans map[i64] text = make(map[i64] text)
 	for var index = 0; index < counts[7]; index ++ {
 		let row i64 = offsets[7] + index * 16
-		let file i64 = u32(p, row + 4)
+		let file i64 = readU32(p, row + 4)
 		var path text = "?"
 		if file < len(files) { path = files[file]}
-		let pc i64 = u32(p, row)
+		let pc i64 = readU32(p, row)
 		let seen, found = spans[pc]
-		if ! found { spans[pc] = path + ":" + text(u32(p, row + 8)) + ":" + text(u32(p, row + 12))}
+		if ! found { spans[pc] = path + ":" + text(readU32(p, row + 8)) + ":" + text(readU32(p, row + 12))}
 	}
 	// functions and code
 	var starts map[i64] i64 = make(map[i64] i64)
 	for var index = 0; index < functions; index ++ {
-		let start i64 = u32(p, offsets[3] + index * 16 + 4)
+		let start i64 = readU32(p, offsets[3] + index * 16 + 4)
 		if start >= instructions { return "", false, "invalid ABF v3 function"}
 		starts[start] = index + 1
 	}
@@ -4914,17 +5097,16 @@ fn Inspect(bytes[] byte) -> (text, bool, text) {
 		let function, begins = starts[pc]
 		if begins {
 			let record i64 = offsets[3] + (function - 1) * 16
-			out = add(mut out, "\nfunction " + text(function - 1) + " " + names[function - 1] + " params " + text(u16(p, record + 8)) +
-			" results " + text(u16(p, record + 10)) + " frame " + text(u16(p, record + 12)))
-			if u16(p, record + 14) > 0 { out = add(mut out, " captures " + text(u16(p, record + 14)))}
-			out = add(mut out, "\n  refs " + referenceSlots(p, offsets[9], counts[9], u32(p, record), u16(p, record + 12)) + "\n")
+			out = add(mut out, "\nfunction " + text(function - 1) + " " + names[function - 1] + " params " + text(readU16(p, record + 8)) +
+			" results " + text(readU16(p, record + 10)) + " frame " + text(readU16(p, record + 12)))
+			if readU16(p, record + 14) > 0 { out = add(mut out, " captures " + text(readU16(p, record + 14)))}
+			out = add(mut out, "\n  refs " + referenceSlots(p, offsets[9], counts[9], readU32(p, record), readU16(p, record + 12)) + "\n")
 			current = pc
 		}
 		let word i64 = offsets[4] + pc * 8
-		let op i64 = u16(p, word)
-		var name text = "?" + text(op)
-		if op < len(opNames) { name = opNames[op]}
-		var line text = padLeft(text(pc - current), 6) + "  " + pad(name, 9) + operands(op, u16(p, word + 2), u16(p, word + 4), u16(p, word + 6), pc, current, texts, p, offsets[1], counts[1], names, types, hosts)
+		let op i64 = readU16(p, word)
+		let name text = opName(opNames, op)
+		var line text = padLeft(text(pc - current), 6) + "  " + pad(name, 9) + operands(op, readU16(p, word + 2), readU16(p, word + 4), readU16(p, word + 6), pc, current, texts, p, offsets[1], counts[1], names, types, hosts)
 		let where, spanned = spans[pc]
 		if spanned { line = pad(line, 56) + "  " + where}
 		out = add(mut out, line + "\n")
@@ -4940,11 +5122,11 @@ fn referenceSlots(p[] byte, offset i64, count i64, first i64, frame i64) -> text
 	for slot < frame {
 		let word i64 = first + slot / 32
 		var set bool = false
-		if word < count { set = (u32(p, offset + word * 4) >>(slot % 32)) & 1 == 1}
+		if word < count { set = (readU32(p, offset + word * 4) >>(slot % 32)) & 1 == 1}
 		if ! set { slot ++
 		} else {
 			var end i64 = slot
-			for end + 1 < frame && first + (end + 1) / 32 < count && (u32(p, offset + (first + (end + 1) / 32) * 4) >>((end + 1) % 32)) & 1 == 1 { end ++}
+			for end + 1 < frame && first + (end + 1) / 32 < count && (readU32(p, offset + (first + (end + 1) / 32) * 4) >>((end + 1) % 32)) & 1 == 1 { end ++}
 			if out != "" { out = out + " "}
 			out = out + "r" + text(slot)
 			if end > slot { out = out + "-r" + text(end)}
@@ -4973,11 +5155,11 @@ fn operands(op i64, a i64, b i64, c i64, pc i64, start i64, texts[] text, p[] by
 	if op == 1 { return "r" + text(a) + ", " + signed(immediate)}
 	if op == 2 {
 		if b + c * 65536 >= intCount { return "r" + text(a) + ", int ?"}
-		let low i64 = u32(p, ints + wide * 8)
-		let high i64 = u32(p, ints + wide * 8 + 4)
-		// Table entries are 63-bit ints, sign-extended to 64 bits.
-		var value i64 = low + (high % 1073741824) * 4294967296
-		if high >= 2147483648 { value = value - 2305843009213693952 - 2305843009213693952}
+		let low i64 = readU32(p, ints + wide * 8)
+		let high i64 = readU32(p, ints + wide * 8 + 4)
+		var top i64 = high
+		if high >= 2147483648 { top = high - 4294967296}
+		let value i64 = top * 4294967296 + low
 		return "r" + text(a) + ", " + signed(value)
 	}
 	if op == 15 {
@@ -4988,6 +5170,11 @@ fn operands(op i64, a i64, b i64, c i64, pc i64, start i64, texts[] text, p[] by
 	if op == 18 { return functionName(names, a) + ", base r" + text(b) + ", args " + text(c)}
 	if op == 19 { return "r" + text(a) + ", count " + text(b)}
 	if op == 20 || op == 71 { return "r" + text(a) + ", " + quote(textAt(texts, wide))}
+	if op >= 128 {
+		let operator i64 = (op - 128) / 16
+		if operator == 12 && c == 8 { return "r" + text(a) + ", r" + text(b) + " as u64"}
+		if operator >= 12 && operator <= 16 { return "r" + text(a) + ", r" + text(b)}
+	}
 	if op == 26 { return "r" + text(a) + ", length r" + text(b) + ", element " + text(c)}
 	if op == 30 { return hostName(a) + ", base r" + text(b) + ", args " + text(c)}
 	if op == 32 || op == 43 { return "r" + text(a) + ", r" + text(b) + ", " + signed16(c)}
@@ -5041,7 +5228,7 @@ fn hostName(id i64) -> text {
 
 // hostCode names a host type code; 256 + k is the descriptor in text k.
 fn hostCode(texts[] text, code i64) -> text {
-	let known[] text = [] text { "?", "int", "bool", "text", "[]byte", "[]text", "[]int", "[]bool", "i64"}
+	let known[] text = [] text { "?", "i64", "bool", "text", "[]byte", "[]text", "[]i64", "[]bool", "i64"}
 	if code < len(known) { return known[code]}
 	if code >= 256 { return quote(textAt(texts, code - 256))}
 	return "code " + text(code)
@@ -5102,12 +5289,12 @@ fn pad(value text, width i64) -> text {
 	return out
 }
 
-fn u16(bytes[] byte, at i64) -> i64 {
+fn readU16(bytes[] byte, at i64) -> i64 {
 	if at + 2 > len(bytes) { return 0}
 	return i64(bytes[at]) + i64(bytes[at + 1]) * 256
 }
 
-fn u32(bytes[] byte, at i64) -> i64 {
+fn readU32(bytes[] byte, at i64) -> i64 {
 	if at + 4 > len(bytes) { return 0}
 	return i64(bytes[at]) + i64(bytes[at + 1]) * 256 + i64(bytes[at + 2]) * 65536 + i64(bytes[at + 3]) * 16777216
 }

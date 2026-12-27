@@ -342,6 +342,7 @@ fn Emit(program mut frontend.FrontProgram, entryModule text, entryName text) -> 
 		let unit frontend.UnitInfo = program.Units[unitIndex]
 		for index := 0; index < len(unit.Records); index ++ {
 			let record frontend.RecordInfo = unit.Records[index]
+			if len(record.Parameters) > 0 { continue}
 			e.RecordKeys[frontend.NominalTypeKey(mut program, record.Path, record.Module, record.Name)] = len(e.Records)
 			e.Records = append(e.Records, record)
 			e.RecordModules = append(e.RecordModules, unit.Module)
@@ -358,6 +359,14 @@ fn Emit(program mut frontend.FrontProgram, entryModule text, entryName text) -> 
 			let plain, plainTaken = e.Keys[unit.Module + "." + function.Name]
 			if unit.Module != module && ! plainTaken { e.Keys[unit.Module + "." + function.Name] = position}
 		}
+	}
+	// A generic type is one record for each list of type arguments (M78).
+	for index := 0; index < len(program.Instances); index ++ {
+		let key text = program.Instances[index]
+		let record frontend.RecordInfo = program.RecordDecls[key]
+		e.RecordKeys[key] = len(e.Records)
+		e.Records = append(e.Records, record)
+		e.RecordModules = append(e.RecordModules, record.Module)
 	}
 	// Each macro use became an expansion: a function of the macro's module
 	// whose $spliceN parameters are the inputs, returning the template.
@@ -954,6 +963,11 @@ fn statementNode(e mut Emitter, node frontend.BodyNode) -> bool {
 		e.Next = saved
 		return matched
 	}
+	if kind == "enum-match" {
+		let matched bool = enumMatch(mut e, node)
+		e.Next = saved
+		return matched
+	}
 	if kind == "throw" { return throwStatement(mut e, node)}
 	if kind == "assign" && node.Token.Value == ":=" { return shortDeclare(mut e, node)}
 	if kind == "return" { ok = returnStatement(mut e, node)
@@ -1060,6 +1074,93 @@ fn resultMatch(e mut Emitter, node frontend.BodyNode) -> bool {
 		exits = append(exits, emitTarget(mut e, 15, 0, 0))
 		patch(mut e, skip, here(e))
 	}
+	for index := 0; index < len(exits); index ++ { patch(mut e, exits[index], here(e))}
+	return true
+}
+
+// variantValue builds a data enum's value: its case, then the variant's
+// fields in their slots. The other variants' slots stay empty.
+fn variantValue(e mut Emitter, node frontend.BodyNode, target int) -> bool {
+	let position int = record(e, node.Checked.Type)
+	if position < 0 { return fail(mut e, node.Token.Start, "enum value " + node.Checked.Type)}
+	let info frontend.RecordInfo = e.Records[position]
+	let saved int = e.Next
+	var value int = target
+	if named(e, target) { value = temp(mut e)}
+	emit(mut e, 50, value, len(info.Fields), typeReference(mut e, position))
+	let number int = temp(mut e)
+	loadInteger(mut e, number, frontend.CaseTag(info, node.Variant))
+	emit(mut e, 52, value, 0, number)
+	for index := 0; index < len(node.Operands); index ++ {
+		let before int = e.Next
+		let slot int = info.Variants[node.Variant].First + index
+		let item, ok = storedOperand(mut e, node.Operands[index], info.Fields[slot].Type)
+		if ! ok { return false}
+		emit(mut e, 52, value, slot, item)
+		e.Next = before
+	}
+	if value != target { emit(mut e, 3, target, value, 0)}
+	e.Next = saved
+	return true
+}
+
+// enumMatch runs the arm for an enum value's case with its fields bound.
+fn enumMatch(e mut Emitter, node frontend.BodyNode) -> bool {
+	let subject int = temp(mut e)
+	if ! into(mut e, node.Operands[0], subject) { return false}
+	let type text = node.Operands[0].Checked.Type
+	let position int = record(e, type)
+	var number int = subject
+	var textual bool = false
+	if position >= 0 {
+		number = temp(mut e)
+		emit(mut e, 51, number, subject, 0)
+		if ! frontend.HasDefaultCase(e.Records[position]) {
+			// Case 0 was never set: a missing map entry, for example.
+			let set int = emitTarget(mut e, 16, number, 0)
+			unboxValue(mut e, node.Operands[0].Checked.Start, number, "no value of type " + type + "; test found before using a map entry", number)
+			patch(mut e, set, here(e))
+		}
+	} else { textual = textEnum(mut e, type)}
+	var exits[] int = [] int {}
+	var fallback int =-1
+	for index := 1; index < len(node.Operands); index ++ {
+		let arm frontend.BodyNode = node.Operands[index]
+		if arm.Variant < 0 { fallback = index; continue}
+		let saved int = e.Next
+		var tag int = arm.Variant
+		if position >= 0 { tag = frontend.CaseTag(e.Records[position], tag)}
+		let test int = temp(mut e)
+		if textual {
+			let label int = temp(mut e)
+			if ! loadBacking(mut e, e.Program.Enums[type], tag, label) { return false}
+			emit(mut e, 25, test, number, label)
+		} else {
+			loadInteger(mut e, test, tag)
+			emit(mut e, 10, test, number, test)
+		}
+		let skip int = emitTarget(mut e, 17, test, 0)
+		e.Next = saved
+		let names int = len(e.Names)
+		for at := 0; at < len(arm.Names); at ++ {
+			if arm.Names[at].Value == "_" { continue}
+			let slot int = e.Records[position].Variants[arm.Variant].First + at
+			let field text = e.Records[position].Fields[slot].Type
+			let held int = temp(mut e)
+			emit(mut e, 51, held, subject, slot)
+			bindTyped(mut e, arm.Names[at].Value, held, "")
+			if isAny(e, field) { markBox(mut e, held)}
+			e.Heap[held] = referenceType(e, field)
+		}
+		if ! block(mut e, arm.Operands[0]) { return false}
+		e.Names = e.Names[: names]
+		e.Registers = e.Registers[: names]
+		e.Types = e.Types[: names]
+		e.Next = saved
+		exits = append(exits, emitTarget(mut e, 15, 0, 0))
+		patch(mut e, skip, here(e))
+	}
+	if fallback >= 0 && ! block(mut e, node.Operands[fallback].Operands[0]) { return false}
 	for index := 0; index < len(exits); index ++ { patch(mut e, exits[index], here(e))}
 	return true
 }
@@ -1424,8 +1525,12 @@ fn copyValue(e mut Emitter, type text, source int, target int) {
 				if absent < 0 { absent = emitTarget(mut e, 17, target, 0)}
 				let item int = temp(mut e)
 				emit(mut e, 51, item, target, slot)
+				// The slots of a data enum's other variants are empty.
+				var unused int =-1
+				if len(e.Records[position].Variants) > 0 { unused = emitTarget(mut e, 17, item, 0)}
 				copyValue(mut e, field, item, item)
 				emit(mut e, 52, target, slot, item)
+				if unused >= 0 { patch(mut e, unused, here(e))}
 				e.Next = saved
 			}
 		}
@@ -2520,7 +2625,10 @@ fn convertInteger(e mut Emitter, start int, width int, source text, value int, t
 fn resultValue(e mut Emitter, node frontend.BodyNode, target int) -> bool {
 	let saved int = e.Next
 	let payload int = temp(mut e)
-	if ! into(mut e, node.Operands[1], payload) { return false}
+	// The payload is stored, so a record read from a place is copied (M70).
+	if storedPlace(e, node.Operands[1]) {
+		if ! storeAs(mut e, node.Operands[1], known(mut e, node.Operands[1]), payload) { return false}
+	} else if ! into(mut e, node.Operands[1], payload) { return false}
 	let flag int = temp(mut e)
 	var success int = 0
 	if node.ResultBranch == "Ok" { success = 1}
@@ -2593,6 +2701,14 @@ fn intoValue(e mut Emitter, node frontend.BodyNode, target int) -> bool {
 	if kind == "index" { return index(mut e, node, target)}
 	if kind == "slice" { return slice(mut e, node, target)}
 	if kind == "composite" { return composite(mut e, node, target)}
+	if kind == "variant" { return variantValue(mut e, node, target)}
+	if kind == "case" {
+		// The number of a data enum's case, for a comparison.
+		let value, ok = operand(mut e, node.Operands[0])
+		if ! ok { return false}
+		emit(mut e, 51, target, value, 0)
+		return true
+	}
 	if kind == "select" {
 		let qualified bool = len(node.Operands) == 1 && node.Operands[0].Kind == "name" && lookup(e, node.Operands[0].Token.Value) < 0
 		if len(node.StaticName) > 0 || qualified {
@@ -3621,6 +3737,15 @@ fn call(e mut Emitter, node frontend.BodyNode) -> (int, int, bool) {
 		let depth int = arrayDepth(node.Checked.Type)
 		if depth > 0 { emit(mut e, 114, base, base, depth)}
 	}
+	// The same holds for a record or enum that contains a T: the caller
+	// knows its fields, so it takes a copy with storage of its own.
+	if len(function.TypeParameters) > 0 {
+		var types[] text = [] text { node.Checked.Type}
+		if len(function.Results) > 1 && len(node.Checked.Type) > 7 { types = typeList(node.Checked.Type[6: len(node.Checked.Type) - 1])}
+		for index := 0; index < len(function.Results) && index < len(types); index ++ {
+			if record(e, types[index]) >= 0 && function.Results[index] != types[index]{ copyValue(mut e, types[index], base + index, base + index)}
+		}
+	}
 	return base, len(function.Results), true
 }
 
@@ -3859,8 +3984,8 @@ fn typeList(list text) -> [] text {
 	var depth int = 0
 	var begin int = 0
 	for index := 0; index <= len(list); index ++ {
-		if index < len(list) && (list[index] == '(' || list[index] == '[') { depth ++}
-		if index < len(list) && (list[index] == ')' || list[index] == ']') { depth --}
+		if index < len(list) && (list[index] == '(' || list[index] == '[' || list[index] == '<') { depth ++}
+		if index < len(list) && (list[index] == ')' || list[index] == ']' || list[index] == '>' && (index == 0 || list[index - 1] != '-')) { depth --}
 		if index == len(list) || list[index] == ',' && depth == 0 {
 			let item text = trimSpaces(list[begin: index])
 			if item != "" { items = append(items, unnamed(item))}

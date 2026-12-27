@@ -145,6 +145,13 @@ type FieldInfo struct {
 }
 
 type RecordInfo struct {
+	// Variants is set for an enum with data (data-types.ev).
+	Variants[] VariantInfo
+	// Parameters belong to a generic declaration; Generic and Arguments to
+	// an instance of one.
+	Parameters[] TypeParameterInfo
+	Generic text
+	Arguments[] text
 	Name text
 	Module text
 	Path text
@@ -159,6 +166,9 @@ type RecordInfo struct {
 type VariantInfo struct {
 	Name text
 	Value text
+	Fields[] FieldInfo
+	// First is the record slot of the variant's first field.
+	First int
 }
 
 type EnumInfo struct {
@@ -169,6 +179,7 @@ type EnumInfo struct {
 	BaseName text
 	BaseKey text
 	Variants[] VariantInfo
+	Parameters[] TypeParameterInfo
 	Start int
 	End int
 	NameStart int
@@ -278,6 +289,14 @@ type FrontProgram struct {
 	Functions map[text][] FunctionInfo
 	Records map[text] bool
 	RecordDecls map[text] RecordInfo
+	// Generic record and data enum declarations, and the instances in use.
+	HasDataTypes bool
+	GenericsReady bool
+	Generics map[text] RecordInfo
+	GenericNames map[text] bool
+	Instances[] text
+	// TypeScope maps the type parameters in scope to their constraints.
+	TypeScope map[text] text
 	Aliases map[text] AliasInfo
 	AliasNames map[text] bool
 	Constraints map[text] ConstraintInfo
@@ -431,6 +450,14 @@ type BodyNode struct {
 	ConstantWide text
 	ResultBranch text
 	TypedPropagation bool
+	// Variant is the position of a "variant" value's or match arm's case.
+	Variant int
+	// Wanted is the type the context expects, noted for generic types.
+	Wanted text
+	// ValuesChecked: inference already checked a literal's values.
+	ValuesChecked bool
+	// AssignTarget is a place being written, not read.
+	AssignTarget bool
 }
 
 type MacroExpansion struct {
@@ -511,6 +538,7 @@ fn newProgram() -> FrontProgram{
 		Units: [] UnitInfo{}, States: make(map[text] int), UnitByPath: make(map[text] int),
 		EmitOrder: [] int {}, Functions: make(map[text][] FunctionInfo),
 		Records: make(map[text] bool), RecordDecls: make(map[text] RecordInfo),
+		Generics: make(map[text] RecordInfo), GenericNames: make(map[text] bool), Instances: [] text {}, TypeScope: make(map[text] text),
 		Aliases: make(map[text] AliasInfo), AliasNames: make(map[text] bool),
 		Constraints: make(map[text] ConstraintInfo), ConstraintNames: make(map[text] bool),
 		Enums: make(map[text] EnumInfo), EnumNames: make(map[text] bool), EnumCount: 0,
@@ -957,7 +985,8 @@ fn loadUnit(program mut FrontProgram, clean text, source text, requireEntry bool
 			declarations[declared.Name] = true
 			constraints = append(constraints, declared)
 		} else if cursor.Token.Value == "type" {
-			if cursor.Pos + 2 < len(tokens) && tokens[cursor.Pos + 2].Value == "enum" {
+			let form text = declaredTypeForm(tokens, cursor.Pos)
+			if form == "enum" {
 				let declared EnumInfo = declarationEnum(mut cursor, module, clean)
 				if cursor.Failed{
 					rejectCursor(mut program, clean, source, cursor, "parser")
@@ -968,10 +997,14 @@ fn loadUnit(program mut FrontProgram, clean text, source text, requireEntry bool
 					return false
 				}
 				declarations[declared.Name] = true
-				enums = append(enums, declared)
+				if enumCarriesData(declared) { records = append(records, dataEnumRecord(declared))
+				} else if len(declared.Parameters) > 0 {
+					reject(mut program, clean, source, declared.NameStart, declared.NameEnd, "EV102", "generic enum " + declared.Name + " needs a variant that carries data", "checker")
+					return false
+				} else { enums = append(enums, declared)}
 				continue
 			}
-			if cursor.Pos + 2 < len(tokens) && (tokens[cursor.Pos + 2].Value == "=" || tokens[cursor.Pos + 2].Value == "<") {
+			if form == "=" {
 				let declared AliasInfo = declarationAlias(mut cursor, clean, module)
 				if cursor.Failed{ rejectCursor(mut program, clean, source, cursor, "parser"); return false}
 				if declarations[declared.Name]{
@@ -1958,6 +1991,7 @@ fn declarationType(cursor mut Cursor, path text, source text, module text) -> Re
 	let nameStart int = cursor.Token.Start
 	let name text = identifier(mut cursor)
 	let nameEnd int = previousEnd(cursor)
+	let parameters[] TypeParameterInfo = parseTypeParameters(mut cursor)
 	expect(mut cursor, "struct")
 	expect(mut cursor, "{")
 	var fields[] FieldInfo = [] FieldInfo{}
@@ -1974,7 +2008,7 @@ fn declarationType(cursor mut Cursor, path text, source text, module text) -> Re
 		fields = append(fields, FieldInfo{ Name: field, Type: fieldType, Start: fieldStart, End: fieldEnd})
 	}
 	expect(mut cursor, "}")
-	return RecordInfo{ Name: name, Module: module, Path: path, Fields: fields, Start: start, End: previousEnd(cursor),
+	return RecordInfo{ Name: name, Module: module, Path: path, Parameters: parameters, Fields: fields, Start: start, End: previousEnd(cursor),
 		NameStart: nameStart, NameEnd: nameEnd, Public: publicName(name)}
 }
 
@@ -1984,6 +2018,7 @@ fn declarationEnum(cursor mut Cursor, module text, path text) -> EnumInfo{
 	let nameStart int = cursor.Token.Start
 	let name text = identifier(mut cursor)
 	let nameEnd int = previousEnd(cursor)
+	let parameters[] TypeParameterInfo = parseTypeParameters(mut cursor)
 	expect(mut cursor, "enum")
 	var backing text = ""
 	var baseName text = ""
@@ -2008,6 +2043,8 @@ fn declarationEnum(cursor mut Cursor, module text, path text) -> EnumInfo{
 		if public && ! publicName(variant) { fail(mut cursor, token.Start, token.End, "public enum variant must start with uppercase")}
 		names[variant] = true
 		var literal text = ""
+		let fields[] FieldInfo = readVariantFields(mut cursor, variant)
+		if len(fields) > 0 && backing != "" { fail(mut cursor, token.Start, previousEnd(cursor), backedDataMessage())}
 		if backing != "" {
 			expect(mut cursor, ":")
 			let literalStart int = cursor.Token.Start
@@ -2024,10 +2061,10 @@ fn declarationEnum(cursor mut Cursor, module text, path text) -> EnumInfo{
 			if baseName == "" && values[literal]{ fail(mut cursor, literalStart, rawToken.End, "duplicate enum backing value")}
 			values[literal] = true
 		}
-		variants = append(variants, VariantInfo{ Name: variant, Value: literal})
+		variants = append(variants, VariantInfo{ Name: variant, Value: literal, Fields: fields})
 	}
 	expect(mut cursor, "}")
-	return EnumInfo{ Name: name, Module: module, Path: path, Backing: backing, BaseName: baseName, Variants: variants, Start: start, End: previousEnd(cursor),
+	return EnumInfo{ Name: name, Module: module, Path: path, Backing: backing, BaseName: baseName, Variants: variants, Parameters: parameters, Start: start, End: previousEnd(cursor),
 		NameStart: nameStart, NameEnd: nameEnd, Public: public}
 }
 
@@ -2099,7 +2136,7 @@ fn PublishedEnum(source text, module text, name text) -> (EnumInfo, text) {
 		let token FrontToken = tokens[index]
 		if token.Value == "{" { depth ++}
 		if token.Value == "}" { depth --}
-		if depth == 0 && token.Value == "type" && tokens[index + 1].Value == name && tokens[index + 2].Value == "enum" {
+		if depth == 0 && token.Value == "type" && tokens[index + 1].Value == name && declaredTypeForm(tokens, index) == "enum" {
 			var cursor Cursor = newCursor(mut tokens, index, 0, 0)
 			let declared EnumInfo = declarationEnum(mut cursor, module, "")
 			if cursor.Failed{ return EnumInfo{ Name: ""}, cursor.Message}
@@ -2822,8 +2859,7 @@ fn checkDeclarationsWith(program mut FrontProgram, requireEntry bool, testing bo
 		let records[] RecordInfo = program.Units[unitIndex].Records
 		for index := 0; index < len(records); index ++ {
 			let key text = NominalTypeKey(mut program, records[index].Path, records[index].Module, records[index].Name)
-			program.Records[key] = true
-			program.RecordDecls[key] = records[index]
+			registerRecord(mut program, key, records[index])
 		}
 	}
 	for unitIndex := 0; unitIndex < len(program.Units); unitIndex ++ {
@@ -2846,11 +2882,11 @@ fn checkDeclarationsWith(program mut FrontProgram, requireEntry bool, testing bo
 			declarations[key] = true
 			for fieldIndex := 0; fieldIndex < len(record.Fields); fieldIndex ++ {
 				var field FieldInfo = record.Fields[fieldIndex]
-				field.Type = expandDeclaredType(mut program, unit, field.Type, [] TypeParameterInfo{}, field.Start, field.End)
+				field.Type = expandDeclaredType(mut program, unit, field.Type, record.Parameters, field.Start, field.End)
 				if program.EnumCount > 0 { field.Type = resolveEnumType(mut program, unit, field.Type, field.Start, field.End)}
 				record.Fields[fieldIndex].Type = field.Type
 			}
-			program.RecordDecls[key] = record
+			registerRecord(mut program, key, record)
 		}
 		for functionIndex := 0; functionIndex < len(unit.Functions); functionIndex ++ {
 			var function FunctionInfo = unit.Functions[functionIndex]
@@ -2955,6 +2991,7 @@ fn checkDeclarationsWith(program mut FrontProgram, requireEntry bool, testing bo
 			return declarationFailure(program, quiet)
 		}
 	}
+	if ! checkGenericTypes(mut program) { return declarationFailure(program, quiet)}
 	if ! program.RecordsAudit && ! checkRecordLayout(mut program) { return declarationFailure(program, quiet)}
 	program.DeclarationsReady = true
 	return 0
@@ -3076,6 +3113,10 @@ fn typeKey(program mut FrontProgram, unit UnitInfo, name text) -> text {
 }
 
 fn resolveTypeKey(program mut FrontProgram, unit UnitInfo, name text) -> text {
+	if contains(name, "<") {
+		if program.Records[name]{ return name}
+		return ""
+	}
 	if contains(name, "@") { return name}
 	let dot int = lastDot(name)
 	if dot < 0 { return NominalTypeKey(mut program, unit.Path, unit.Module, name)}
@@ -3094,7 +3135,7 @@ fn resolveTypeKey(program mut FrontProgram, unit UnitInfo, name text) -> text {
 	}
 	// The checker writes a type with its module's own name, which this file
 	// may not import, or may import under another name.
-	if program.RecordDecls[name].Name != "" { return name}
+	if program.RecordDecls[name].Name != "" || program.GenericNames[name]{ return name}
 	return ""
 }
 
@@ -3210,7 +3251,7 @@ fn resolveEnumType(program mut FrontProgram, unit UnitInfo, name text, start int
 }
 
 fn rejectCursor(program mut FrontProgram, path text, source text, cursor Cursor, stage text) {
-	if cursor.Message == traceRootMessage() {
+	if cursor.Message == traceRootMessage() || cursor.Message == backedDataMessage() {
 		reject(mut program, path, source, cursor.Failure, cursor.FailureEnd, "EV102", cursor.Message, stage)
 	} else if cursor.Message == "nesting limit exceeds 256" {
 		reject(mut program, path, source, cursor.Failure, cursor.FailureEnd, "EV105", cursor.Message, stage)
@@ -3518,7 +3559,7 @@ fn readStatement(parser mut BodyParser) -> BodyNode{
 		}
 		return BodyNode{ Kind: "if", Token: token, End: previousEnd(parser.Cursor), Operands: parts}
 	}
-	if token.Value == "match" { return readResultMatch(mut parser, token)}
+	if token.Value == "match" { return readMatch(mut parser, token)}
 	if token.Value == "switch" && switchStatementAhead(parser.Cursor) { return readSwitchStatement(mut parser, token)}
 	if token.Value == "for" { return readLoop(mut parser, token)}
 	if token.Value == "break" || token.Value == "continue" {
@@ -3685,19 +3726,26 @@ fn diagnoseBindingName(parser mut BodyParser, keyword text) {
 	}
 }
 
-fn readResultMatch(parser mut BodyParser, token FrontToken) -> BodyNode{
+fn readMatch(parser mut BodyParser, token FrontToken) -> BodyNode{
 	advance(mut parser.Cursor)
 	var parts[] BodyNode = [] BodyNode{ readExpression(mut parser, 1)}
 	expect(mut parser.Cursor, "{")
 	for parser.Cursor.Token.Value != "}" && parser.Cursor.Token.Value != "eof" && ! parser.Cursor.Failed{
 		let branch FrontToken = parser.Cursor.Token
-		identifier(mut parser.Cursor)
-		expect(mut parser.Cursor, "(")
-		let name FrontToken = parser.Cursor.Token
-		identifier(mut parser.Cursor)
-		expect(mut parser.Cursor, ")")
+		if branch.Value == "default" { advance(mut parser.Cursor)} else { identifier(mut parser.Cursor)}
+		var names[] FrontToken = [] FrontToken{}
+		if parser.Cursor.Token.Value == "(" && branch.Value != "default" {
+			advance(mut parser.Cursor)
+			for ! parser.Cursor.Failed{
+				names = append(names, parser.Cursor.Token)
+				identifier(mut parser.Cursor)
+				if parser.Cursor.Token.Value != "," { break}
+				advance(mut parser.Cursor)
+			}
+			expect(mut parser.Cursor, ")")
+		}
 		var body BodyNode = readBody(mut parser)
-		parts = append(parts, BodyNode{ Kind: "result-arm", Token: branch, End: body.End, Names: [] FrontToken{ name}, Operands: [] BodyNode{ body}})
+		parts = append(parts, BodyNode{ Kind: "result-arm", Token: branch, End: body.End, Names: names, Operands: [] BodyNode{ body}})
 		if parser.Cursor.Token.Value == ";" { advance(mut parser.Cursor)}
 	}
 	expect(mut parser.Cursor, "}")
@@ -4001,9 +4049,10 @@ fn readPostfix(parser mut BodyParser, initial BodyNode) -> BodyNode{
 			node = readSubscript(mut parser, token, node)
 		} else if token.Value == "{" && (node.Kind == "name" || node.Kind == "select") {
 			let name text = qualifiedBodyName(node)
-			if name == "" || ! recordExists(mut parser.Program, parser.Unit, name) { break}
+			if name == "" || ! recordExists(mut parser.Program, parser.Unit, name) && genericKey(mut parser.Program, parser.Unit, name) == "" { break}
 			let first FrontToken = firstNameToken(node)
-			let declared TypeSyntax = TypeSyntax{ Kind: "named", Spelling: name, Canonical: normalizeType(name)}
+			var declared TypeSyntax = TypeSyntax{ Kind: "named", Spelling: name, Canonical: normalizeType(name)}
+			if len(node.TypeArguments) > 0 { declared.Canonical = name + "<" + join(node.TypeArguments) + ">"}
 			node = readComposite(mut parser, first, node.End, declared)
 		} else {
 			break
@@ -4109,6 +4158,7 @@ fn mergeBodyState(program mut FrontProgram, body FrontProgram) {
 	program.NativeSubset = body.NativeSubset
 	program.MacroWork = body.MacroWork
 	program.Expansions = body.Expansions
+	program.Instances = body.Instances
 	program.References = body.References
 	program.Advice = body.Advice
 	program.CallSignatures = body.CallSignatures
@@ -4341,6 +4391,10 @@ fn switchLiteralKey(context mut SemanticContext, selector text, node mut BodyNod
 fn checkSwitch(context mut SemanticContext, node mut BodyNode) -> bool {
 	let selector ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
 	let selectorType text = expandDeclaredType(mut context.Program, context.Unit, selector.Type, context.Function.TypeParameters, selector.Start, selector.End)
+	if dataEnum(context.Program, selectorType) {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, selector.Start, selector.End, "EV102", sourceName(context.Unit, selectorType) + " carries data; use match", "checker")
+		return false
+	}
 	if selectorType != "i32" && selectorType != "i64" && selectorType != "int" && selectorType != "text" && selectorType != "bool" && ! hasPrefix(selectorType, "enum:") {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, selector.Start, selector.End, "EV102", "switch selector must be an enum, integer, text, or bool", "checker")
 		return false
@@ -4471,8 +4525,9 @@ fn ResultTypeArguments(value text) -> [] text {
 fn checkResultMatch(context mut SemanticContext, node mut BodyNode) -> bool {
 	let input ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
 	let types[] text = ResultTypeArguments(input.Type)
+	if hasPrefix(input.Type, "enum:") || dataEnum(context.Program, input.Type) { return checkEnumMatch(mut context, mut node, input.Type)}
 	if len(types) != 2 {
-		reject(mut context.Program, context.Function.Path, context.Function.Source, input.Start, input.End, "EV102", "match requires a Result<T, E> value", "checker")
+		reject(mut context.Program, context.Function.Path, context.Function.Source, input.Start, input.End, "EV102", "match requires an enum or a Result<T, E> value", "checker")
 		return false
 	}
 	let seen map[text] bool = make(map[text] bool)
@@ -4482,6 +4537,10 @@ fn checkResultMatch(context mut SemanticContext, node mut BodyNode) -> bool {
 		let branch text = arm.Token.Value
 		if(branch != "Ok" && branch != "Err") || seen[branch]{
 			reject(mut context.Program, context.Function.Path, context.Function.Source, arm.Token.Start, arm.Token.End, "EV102", "expected one Ok arm and one Err arm", "checker")
+			return false
+		}
+		if len(arm.Names) != 1 {
+			reject(mut context.Program, context.Function.Path, context.Function.Source, arm.Token.Start, arm.Token.End, "EV102", branch + " carries one value; write " + branch + "(name) or " + branch + "(_)", "checker")
 			return false
 		}
 		seen[branch] = true
@@ -4537,6 +4596,7 @@ fn checkLocalDeclaration(context mut SemanticContext, node mut BodyNode) -> bool
 		reject(mut context.Program, context.Function.Path, context.Function.Source, names[0].Start, node.End, "EV102", "Result local requires one named, initialized binding", "checker")
 		return false
 	}
+	if len(node.Operands) == 0 { requireDefault(mut context, declared, names[0].Start, node.End, "")}
 	if hasPrefix(declared, "enum:") {
 		node.Declared.Spelling = "i32"
 		if UsesEnumText(context.Program.Enums[declared]) { node.Declared.Spelling = "text"}
@@ -4669,7 +4729,10 @@ fn checkSimpleStatement(context mut SemanticContext, node mut BodyNode) {
 				} else { left = append(left, checkExpression(mut context, mut target))}
 				targets[index] = target
 			}
-		} else { left = checkExpressions(mut context, mut targets)}
+		} else {
+			for index := 0; index < len(targets); index ++ { targets[index].AssignTarget = true}
+			left = checkExpressions(mut context, mut targets)
+		}
 		var wanted[] text = [] text {}
 		for index := 0; node.Token.Value != ":=" && index < len(left); index ++ { wanted = append(wanted, left[index].Type)}
 		let right[] ExpressionInfo = fitUnknown(mut expandExpressions(mut checkAssignmentExpressions(mut context, mut node.Operands[1].Operands, len(left), wanted)), len(left))
@@ -4771,6 +4834,7 @@ fn checkExpressionAs(context mut SemanticContext, node mut BodyNode, wanted text
 		context.LiteralType = ""
 		return checked
 	}
+	if wanted != "" && context.Program.HasDataTypes{ noteWanted(mut node, wanted)}
 	return checkExpression(mut context, mut node)
 }
 
@@ -5495,6 +5559,10 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		if token.Value == "true" || token.Value == "false" {
 			return ExpressionInfo{ Type: "bool", Start: token.Start, End: node.End}
 		}
+		if context.Program.HasDataTypes{
+			let written, typed = genericTypeName(mut context, node)
+			if typed { return written}
+		}
 		let resolved ExpressionInfo = resolveName(mut context, token.Value, token.Start, node.End)
 		if len(node.TypeArguments) > 0 { return specializeGenericCallable(mut context, resolved, node.TypeArguments, [] ExpressionInfo{})}
 		return resolved
@@ -5509,7 +5577,8 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		var result ExpressionInfo
 		var first ExpressionInfo
 		let leftFirst bool = len(literalType) == 0 && ! shiftOperator(node.Operators[0].Value) &&
-		literalExpression(node.Operands[0]) && ! literalOperand(node.Operands[1])
+		(literalExpression(node.Operands[0]) && ! literalOperand(node.Operands[1]) ||
+		typeFromContext(mut context, node.Operands[0]) && ! typeFromContext(mut context, node.Operands[1]))
 		if leftFirst {
 			first = checkExpression(mut context, mut node.Operands[1])
 			result = checkExpressionAs(mut context, mut node.Operands[0], first.Type)
@@ -5552,6 +5621,12 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 					}
 				}
 			}
+			if dataEnum(context.Program, result.Type) || dataEnum(context.Program, right.Type) {
+				if ! checkDataComparison(mut context, mut node, index, result, right) { return ExpressionInfo{ Type: "bool", Start: result.Start, End: right.End}}
+				rightNode = node.Operands[1]
+				result = node.Operands[0].Checked
+				right = rightNode.Checked
+			}
 			let leftType text = result.Type
 			let bothDynamic bool = index == 0 && dynamicNode(context, node.Operands[0]) && dynamicNode(context, rightNode)
 			result = binaryExpression(mut context, result, operator, right, bothDynamic)
@@ -5586,6 +5661,10 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		return ExpressionInfo{ Type: inner.Type, Name: inner.Name, Binding: inner.Binding, Start: token.Start, End: node.End, Assignable: inner.Assignable, Mutable: inner.Mutable}
 	}
 	if node.Kind == "call" {
+		if context.Program.HasDataTypes{
+			let variant, found = checkVariant(mut context, mut node)
+			if found { return variant}
+		}
 		let named BodyNode = node.Operands[0]
 		if named.Kind == "name" && (named.Token.Value == "Ok" || named.Token.Value == "Err") &&
 		findBinding(context, named.Token.Value) < 0 && ! localFunctionExists(mut context, named.Token.Value) {
@@ -5610,7 +5689,11 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		context.Callee = outerCallee
 		// A parameter's type is a literal expression argument's context.
 		var parameters[] text = [] text {}
-		if hasPrefix(callable.Type, "fn(") && literalArgument(mut node.Operands[1:]) { parameters = argumentContexts(mut callSignature(mut context.Program, callable.Type).Expected, len(node.Operands) - 1)}
+		if hasPrefix(callable.Type, "fn(") && (literalArgument(mut node.Operands[1:]) || anyTypeFromContext(mut context, mut node.Operands[1:]) && ! genericCallee(context, callable)) { parameters = argumentContexts(mut callSignature(mut context.Program, callable.Type).Expected, len(node.Operands) - 1)}
+		if callable.Type == "builtin:append" && len(node.Operands) > 2 && anyTypeFromContext(mut context, mut node.Operands[2:]) {
+			let element text = indexedType(checkExpression(mut context, mut node.Operands[1]).Type)
+			for index := 2; index < len(node.Operands); index ++ { noteWanted(mut node.Operands[index], element)}
+		}
 		let arguments[] ExpressionInfo = checkArgumentsAs(mut context, mut node.Operands[1:], parameters)
 		if ! checkNamedCall(mut context, mut node.Operands[0], callable) {
 			return ExpressionInfo{ Type: "any", Start: callable.Start, End: node.End}
@@ -5660,7 +5743,14 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		"... spreads only a call's variadic arguments, append's elements or a slice or array literal's elements", "checker")
 		return checkSpread(mut context, mut node, "")
 	}
+	if node.Kind == "variant" || node.Kind == "case" { return node.Checked}
 	if node.Kind == "select" {
+		if context.Program.HasDataTypes{
+			let variant, found = checkVariant(mut context, mut node)
+			if found { return variant}
+			let written, typed = genericTypeName(mut context, node)
+			if typed { return written}
+		}
 		let resolved ExpressionInfo = checkSelect(mut context, mut node)
 		if len(node.TypeArguments) > 0 { return specializeGenericCallable(mut context, resolved, node.TypeArguments, [] ExpressionInfo{})}
 		return resolved
@@ -5693,6 +5783,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 			if fixed { element = "[]" + element} else { element = base.Type}
 		}
 		if element == "" { element = "any"}
+		if node.Kind == "index" && keyType != "" && ! node.AssignTarget{ requireDefault(mut context, element, base.Start, node.End, "use let value, found = m[key]")}
 		// An element of a fixed array is written through the array, so a
 		// let array or an array parameter is read-only (M55-EQ-05).
 		if fixed && node.Kind == "index" {
@@ -5706,6 +5797,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		return ExpressionInfo{ Type: "type:" + node.Declared.Canonical, Start: token.Start, End: node.End}
 	}
 	if node.Kind == "composite" {
+		if context.Program.HasDataTypes && node.Declared.Kind == "named" { resolveCompositeType(mut context, mut node)}
 		checkExpression(mut context, mut node.Operands[0])
 		node.Declared = node.Operands[0].Declared
 		var elements[] BodyNode = node.Operands[1].Operands
@@ -5983,7 +6075,7 @@ fn checkRecordEnumFields(context mut SemanticContext, node mut BodyNode, element
 			name = fields[index].Name
 			wanted = fields[index].Type
 		}
-		item = checkExpressionAs(mut context, mut valueNode, wanted)
+		if node.ValuesChecked{ item = valueNode.Checked} else { item = checkExpressionAs(mut context, mut valueNode, wanted)}
 		if selectionLiteral(context, valueNode, wanted, item.Type) { item.Type = wanted}
 		if element.Kind == "keyed" { element.Operands[1] = valueNode} else { elements[index] = valueNode}
 		if name != "" { initialized[name] = true}
@@ -6005,6 +6097,9 @@ fn checkRecordEnumFields(context mut SemanticContext, node mut BodyNode, element
 		if hasPrefix(field.Type, "enum:") && ! initialized[field.Name]{ defaults = append(defaults, field.Name)}
 	}
 	node.EnumDefaults = defaults
+	for index := 0; index < len(fields) && ! context.Program.Failed; index ++ {
+		if ! initialized[fields[index].Name]{ requireDefault(mut context, fields[index].Type, node.Token.Start, node.End, "set field " + fields[index].Name)}
+	}
 }
 
 fn checkTypeOperand(context mut SemanticContext, node mut BodyNode) {
@@ -6037,6 +6132,7 @@ fn checkTypeOperand(context mut SemanticContext, node mut BodyNode) {
 
 // sourceName is a type as this file writes it: without its own module's name.
 fn sourceName(unit UnitInfo, name text) -> text {
+	if contains(name, "<") { return displayType(unit, name)}
 	if prefixName(name) == unit.Module{ return finalName(name)}
 	return name
 }
@@ -6357,6 +6453,15 @@ fn inferGenericType(pattern text, actual text, parameters map[text] bool, bindin
 		}
 		return true
 	}
+	if contains(pattern, "<") && contains(actual, "<") && typeBase(pattern) == typeBase(actual) {
+		let patternArguments[] text = splitTypeArguments(pattern[topTypeAngle(pattern) + 1: len(pattern) - 1])
+		let actualArguments[] text = splitTypeArguments(actual[topTypeAngle(actual) + 1: len(actual) - 1])
+		if len(patternArguments) != len(actualArguments) { return false}
+		for index := 0; index < len(patternArguments); index ++ {
+			if ! inferGenericType(patternArguments[index], actualArguments[index], parameters, bindings) { return false}
+		}
+		return true
+	}
 	return assignable(pattern, actual)
 }
 
@@ -6380,6 +6485,12 @@ fn substituteGenericType(value text, bindings map[text] text) -> text {
 		for index := 0; index < len(params); index ++ { params[index] = substituteGenericType(params[index], bindings)}
 		for index := 0; index < len(results); index ++ { results[index] = substituteGenericType(results[index], bindings)}
 		return functionType(params, results)
+	}
+	let angle int = topTypeAngle(value)
+	if angle >= 0 {
+		let arguments[] text = splitTypeArguments(value[angle + 1: len(value) - 1])
+		for index := 0; index < len(arguments); index ++ { arguments[index] = substituteGenericType(arguments[index], bindings)}
+		return value[: angle] + "<" + join(arguments) + ">"
 	}
 	return value
 }
@@ -6451,6 +6562,8 @@ fn specializeGenericCallable(context mut SemanticContext, callable ExpressionInf
 	let results[] text = functionResults(declared.Signature)
 	for index := 0; index < len(expected); index ++ { expected[index] = substituteGenericType(expected[index], bindings)}
 	for index := 0; index < len(results); index ++ { results[index] = substituteGenericType(results[index], bindings)}
+	for index := 0; index < len(expected); index ++ { instantiateWithin(mut context.Program, expected[index])}
+	for index := 0; index < len(results); index ++ { instantiateWithin(mut context.Program, results[index])}
 	var specialized ExpressionInfo = callable
 	specialized.Type = functionType(expected, results)
 	specialized.IntegerBindings = integers
@@ -6540,6 +6653,7 @@ fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mu
 			reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "new expects a type, for example new(i32)", "checker")
 			return ExpressionInfo{ Type: "any", Start: start, End: end}
 		}
+		requireDefault(mut context, arguments[0].Type[5:], start, end, "")
 		return ExpressionInfo{ Type: "*" + arguments[0].Type[5:], Start: start, End: end}
 	}
 	if callable.Type == "builtin:typeName" {
@@ -6565,7 +6679,12 @@ fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mu
 	}
 	if callable.Type == "builtin:make" {
 		if len(arguments) == 0 { return ExpressionInfo{ Type: "any", Start: start, End: end}}
-		if hasPrefix(arguments[0].Type, "type:") { return ExpressionInfo{ Type: arguments[0].Type[5:], Start: start, End: end}}
+		if hasPrefix(arguments[0].Type, "type:") {
+			if len(arguments) > 1 && hasPrefix(arguments[0].Type, "type:[") && signedDecimal(nodes[1]) != "0" {
+				requireDefault(mut context, indexedType(arguments[0].Type[5:]), start, end, "start from an empty slice and append")
+			}
+			return ExpressionInfo{ Type: arguments[0].Type[5:], Start: start, End: end}
+		}
 		return ExpressionInfo{ Type: "any", Start: start, End: end}
 	}
 	if hasPrefix(callable.Type, "type:") {
@@ -6705,6 +6824,10 @@ fn lockedImportPolicy(program FrontProgram, unit UnitInfo, prefix text) -> int {
 fn selectExpression(context mut SemanticContext, base ExpressionInfo, field text, start int, end int) -> ExpressionInfo{
 	if len(ResultTypeArguments(base.Type)) == 2 || base.Type == "result-constructor" {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, base.Start, end, "EV102", "use match or ? to access a Result payload", "checker")
+		return ExpressionInfo{ Type: "any", Start: base.Start, End: end}
+	}
+	if dataEnum(context.Program, base.Type) {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, base.Start, end, "EV102", sourceName(context.Unit, base.Type) + " carries data; read its fields with match", "checker")
 		return ExpressionInfo{ Type: "any", Start: base.Start, End: end}
 	}
 	let fieldType text = recordField(mut context.Program, context.Unit, base.Type, field)
@@ -6967,7 +7090,11 @@ fn expandDeclaredType(program mut FrontProgram, unit UnitInfo, value text, param
 	}
 	let bindings map[text] text = make(map[text] text)
 	for index := 0; index < len(parameters); index ++ { bindings[parameters[index].Name] = parameters[index].Name}
-	return expandTypeValue(mut program, unit, value, bindings, make(map[text] bool), start, end)
+	let outer map[text] text = program.TypeScope
+	program.TypeScope = typeScope(parameters)
+	let expanded text = expandTypeValue(mut program, unit, value, bindings, make(map[text] bool), start, end)
+	program.TypeScope = outer
+	return expanded
 }
 
 fn expandTypeValue(program mut FrontProgram, unit UnitInfo, value text, bindings map[text] text, active map[text] bool, start int, end int) -> text {
@@ -7014,6 +7141,19 @@ fn expandTypeValue(program mut FrontProgram, unit UnitInfo, value text, bindings
 	}
 	let alias AliasInfo = visibleAlias(mut program, unit, base)
 	if alias.Name == "" {
+		let generic text = genericKey(mut program, unit, base)
+		if generic != "" {
+			let declared RecordInfo = program.Generics[generic]
+			checkTypeVisible(mut program, unit, declared, start, end)
+			if len(arguments) != len(declared.Parameters) {
+				reject(mut program, unit.Path, unit.Source, start, end, "EV102", "type " + declared.Name + " expects " + counted(len(declared.Parameters), "type argument") + ", found " + raw.Decimal(len(arguments)), "checker")
+				return value
+			}
+			for index := 0; index < len(arguments); index ++ { arguments[index] = expandTypeValue(mut program, unit, arguments[index], bindings, active, start, end)}
+			checkTypeArguments(mut program, unit, declared, arguments, start, end)
+			if program.Failed{ return value}
+			return instantiate(mut program, generic, arguments)
+		}
 		if len(arguments) > 0 { reject(mut program, unit.Path, unit.Source, start, end, "EV102", "unknown generic type " + base, "checker")}
 		let record text = typeKey(mut program, unit, value)
 		if record != "" && program.Records[record]{ return record}
@@ -7939,7 +8079,7 @@ fn checkScopeBody(program mut FrontProgram, function FunctionInfo, node BodyNode
 			if ! scopeFinding(mut program, mut scan, scopePath(path, edge), edge, function.Source, "memory.allocate", "") { return false}
 		}
 	}
-	if node.Kind == "function" || node.Kind == "composite" || len(node.ResultBranch) > 0 ||
+	if node.Kind == "function" || node.Kind == "composite" || node.Kind == "variant" || len(node.ResultBranch) > 0 ||
 	node.Kind == "result-match" || node.TypedPropagation || node.Kind == "defer" ||
 	(node.Kind == "throw" && len(node.Operands) > 0) {
 		let edge ScopeEdge = ScopeEdge{ Name: node.Kind, Path: function.Path, Start: node.Token.Start, End: node.End}

@@ -6,6 +6,29 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M75 and M78 · Enums with data, generic records and enums
+
+- **Enums with data.** A variant can carry named, typed fields:
+  `type GameResult enum { Pending  Winner(team Team)  TiedGame(home i32, away i32) }`.
+  Build one with `GameResult.Winner(team)`.
+- **`match` works on every enum** and must cover every variant or have a
+  `default` arm. `switch` still handles plain enums and scalars.
+- An enum with data has a default value only when its first variant carries no
+  data. Without one, `var` without a value, `make` with a length, `new`, an
+  omitted field and a one-result map lookup are EV102.
+- **Generic types.** Records and enums with data take type parameters:
+  `type Page<T> struct { ... }`, `type Loadable<T> enum { ... }`. Arguments can be
+  inferred from the expected type or the values.
+- API views, compatibility checks and semantic snapshots describe both.
+  Changing the variants, their fields or the type parameters of an exported
+  type is incompatible.
+- **Fixed: `Ok(record)` and `Err(record)` now copy the record.** Before, a later
+  change to the original also changed the stored result.
+- **Fixed:** a record returned by a generic function is a copy, also when the
+  function read it from a map or slice.
+- `Result` is unchanged otherwise. Existing programs that build with M77
+  compile to the same bytes, apart from those that relied on the two fixes.
+
 ## M77 · Invalid indexing is a compile error
 
 - **Breaking change: indexing with the wrong type no longer builds.**

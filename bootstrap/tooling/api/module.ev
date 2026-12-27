@@ -312,6 +312,7 @@ constraints[] frontend.ConstraintInfo) -> (Symbol, bool, text) {
 		if declared.Macro || declared.Name != name { continue}
 		var genericNames[] text = [] text {}
 		for index := 0; index < len(declared.TypeParameters); index ++ { genericNames = append(genericNames, declared.TypeParameters[index].Name)}
+		let known[] text = withTypeParameters(visible, declared.TypeParameters)
 		var parameters[] text = [] text {}
 		for index := 0; index < len(declared.Params); index ++ {
 			var normalized text = declared.Params[index].Type
@@ -320,7 +321,7 @@ constraints[] frontend.ConstraintInfo) -> (Symbol, bool, text) {
 			if variadic { normalized = normalized[2:]}
 			var ok bool = true
 			var message text = ""
-			if ! collections.ContainsText(genericNames, normalized) { normalized, ok, message = signatureType(normalized, moduleName, packageName, visible)}
+			if ! collections.ContainsText(genericNames, normalized) { normalized, ok, message = signatureType(normalized, moduleName, packageName, known)}
 			if ! ok { return Symbol{}, false, message}
 			if variadic { normalized = "..." + normalized}
 			if declared.Params[index].WriteGrant{ normalized = "mut " + normalized}
@@ -331,19 +332,13 @@ constraints[] frontend.ConstraintInfo) -> (Symbol, bool, text) {
 			var normalized text = declared.Results[index]
 			var ok bool = true
 			var message text = ""
-			if ! collections.ContainsText(genericNames, normalized) { normalized, ok, message = signatureType(normalized, moduleName, packageName, visible)}
+			if ! collections.ContainsText(genericNames, normalized) { normalized, ok, message = signatureType(normalized, moduleName, packageName, known)}
 			if ! ok { return Symbol{}, false, message}
 			results = append(results, normalized)
 		}
 		var generics text = ""
 		if len(declared.TypeParameters) > 0 {
-			var rows[] text = [] text {}
-			for index := 0; index < len(declared.TypeParameters); index ++ {
-				let parameter frontend.TypeParameterInfo = declared.TypeParameters[index]
-				let members[] text = apiConstraintSpelling(constraints, parameter.Constraint)
-				rows = append(rows, "{\"members\":" + json.RenderStringArray(members) + ",\"name\":" + json.Quote(parameter.Name) + "}")
-			}
-			generics = ",\"typeParameters\":" + renderRawArray(rows)
+			generics = apiTypeParameters(constraints, declared.TypeParameters)
 		}
 		let signature text = "{\"params\":" + json.RenderStringArray(parameters) + ",\"results\":" + json.RenderStringArray(results) + generics + apiRequirements(declared) + "}"
 		return Symbol{ Package: packageName, Module: moduleName, Kind: "function", Name: name, Signature: signature}, true, ""
@@ -354,7 +349,18 @@ constraints[] frontend.ConstraintInfo) -> (Symbol, bool, text) {
 		var declared frontend.EnumInfo
 		var message text = ""
 		declared, message = frontend.PublishedEnum(source, moduleName, name)
-		if message != "" || declared.Name == "" { return Symbol{}, false, message}
+		if message != "" { return Symbol{}, false, message}
+		if declared.Name == "" { return genericRecordSymbol(packageName, moduleName, name, source, visible, constraints)}
+		for index := 0; index < len(declared.Variants); index ++ {
+			// A variant's data is part of the contract, so its types must be
+			// visible, as a record's field types are.
+			let normalized, fieldsOK, problem = signatureFields(declared.Variants[index].Fields, moduleName, packageName, withTypeParameters(visible, declared.Parameters))
+			if ! fieldsOK { return Symbol{}, false, problem}
+			declared.Variants[index].Fields = normalized
+		}
+		for index := 0; index < len(declared.Parameters); index ++ {
+			declared.Parameters[index].Constraint = common.Join(apiConstraintSpelling(constraints, declared.Parameters[index].Constraint), "|")
+		}
 		let signature text = common.EnumSignature(declared)
 		return Symbol{ Package: packageName, Module: moduleName, Kind: "enum", Name: name, Signature: signature}, true, ""
 	}
@@ -383,6 +389,46 @@ constraints[] frontend.ConstraintInfo) -> (Symbol, bool, text) {
 		}
 	}
 	return Symbol{ Package: packageName, Module: moduleName, Kind: "record", Name: name, Signature: "{\"fields\":" + renderRawArray(fields) + "}"}, true, ""
+}
+
+// withTypeParameters adds a declaration's own type parameters, marked <T>,
+// to the visible names.
+fn withTypeParameters(visible[] text, parameters[] frontend.TypeParameterInfo) -> [] text {
+	var known[] text = [] text { visible...}
+	for index := 0; index < len(parameters); index ++ { known = append(known, "<" + parameters[index].Name + ">")}
+	return known
+}
+
+fn signatureFields(fields[] frontend.FieldInfo, moduleName text, packageName text, visible[] text) -> ([] frontend.FieldInfo, bool, text) {
+	var result[] frontend.FieldInfo = [] frontend.FieldInfo{}
+	for index := 0; index < len(fields); index ++ {
+		let type, ok, message = signatureType(fields[index].Type, moduleName, packageName, visible)
+		if ! ok { return result, false, message}
+		result = append(result, frontend.FieldInfo{ Name: fields[index].Name, Type: type})
+	}
+	return result, true, ""
+}
+
+fn apiTypeParameters(constraints[] frontend.ConstraintInfo, parameters[] frontend.TypeParameterInfo) -> text {
+	var rows[] text = [] text {}
+	for index := 0; index < len(parameters); index ++ {
+		let members[] text = apiConstraintSpelling(constraints, parameters[index].Constraint)
+		rows = append(rows, "{\"members\":" + json.RenderStringArray(members) + ",\"name\":" + json.Quote(parameters[index].Name) + "}")
+	}
+	return ",\"typeParameters\":" + renderRawArray(rows)
+}
+
+fn genericRecordSymbol(packageName text, moduleName text, name text, source text, visible[] text, constraints[] frontend.ConstraintInfo) -> (Symbol, bool, text) {
+	let declared, message = frontend.PublishedGenericRecord(source, moduleName, name)
+	if message != "" || declared.Name == "" { return Symbol{}, false, message}
+	let fields, ok, problem = signatureFields(declared.Fields, moduleName, packageName, withTypeParameters(visible, declared.Parameters))
+	if ! ok { return Symbol{}, false, problem}
+	var rows[] text = [] text {}
+	for index := 0; index < len(fields); index ++ {
+		rows = append(rows, "{\"name\":" + json.Quote(fields[index].Name) + ",\"type\":" + json.Quote(fields[index].Type) + "}")
+	}
+	return Symbol{ Package: packageName, Module: moduleName, Kind: "record", Name: name,
+		Signature: "{\"fields\":" + renderRawArray(rows) + apiTypeParameters(constraints, declared.Parameters) + "}"}, true, ""
 }
 
 fn apiConstraintSpelling(constraints[] frontend.ConstraintInfo, spelling text) -> [] text {
@@ -435,6 +481,7 @@ fn apiRequirements(function frontend.FunctionInfo) -> text {
 
 fn signatureType(source text, moduleName text, packageName text, visible[] text) -> (text, bool, text) {
 	let value text = text.Trim(source)
+	if collections.ContainsText(visible, "<" + value + ">") { return value, true, ""}
 	if value == "authority.Capability" { return "std.authority.Capability", true, ""}
 	if value == "i32" { return "I32", true, ""}
 	if value == "i64" { return "I64", true, ""}
@@ -479,6 +526,24 @@ fn signatureType(source text, moduleName text, packageName text, visible[] text)
 		var message text = ""
 		nested, ok, message = signatureType(value[2:], moduleName, packageName, visible)
 		return "[]" + nested, ok, message
+	}
+	if text.HasPrefix(value, "map[") || text.HasPrefix(value, "[") {
+		let key, element = frontend.ContainerTypeParts(value)
+		var normalizedKey text = key
+		if text.HasPrefix(value, "map[") {
+			let checked, keyOK, keyError = signatureType(key, moduleName, packageName, visible)
+			if ! keyOK { return "", false, keyError}
+			normalizedKey = "map[" + checked + "]"
+		}
+		let normalized, elementOK, elementError = signatureType(element, moduleName, packageName, visible)
+		return normalizedKey + normalized, elementOK, elementError
+	}
+	let base, arguments = frontend.GenericTypeParts(value)
+	if len(arguments) > 0 {
+		let owner, ownerOK, ownerError = signatureType(base, moduleName, packageName, visible)
+		if ! ownerOK { return "", false, ownerError}
+		let normalized, argumentsOK, argumentError = signatureTypes(arguments, moduleName, packageName, visible)
+		return owner + "<" + common.Join(normalized, ",") + ">", argumentsOK, argumentError
 	}
 	var full text = moduleName + "." + value
 	if collections.ContainsText(visible, value) { full = value}

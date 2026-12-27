@@ -27,7 +27,10 @@ fn Bool(source text) -> (bool, bool) {
 	return raw.JSONBool(source)
 }
 
+// Quote renders a JSON string. raw.JSONQuote renders nothing for a text
+// field that was never set.
 fn Quote(value text) -> text {
+	if len(value) == 0 { return "\"\""}
 	return raw.JSONQuote(value)
 }
 

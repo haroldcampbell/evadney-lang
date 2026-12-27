@@ -86,17 +86,28 @@ fn checkRecordLayout(program mut FrontProgram) -> bool {
 		for index := 0; index < len(unit.Records); index ++ {
 			let record RecordInfo = unit.Records[index]
 			let root text = NominalTypeKey(mut program, record.Path, record.Module, record.Name)
-			let seen map[text] bool = make(map[text] bool)
-			for slot := 0; slot < len(record.Fields); slot ++ {
-				let field FieldInfo = record.Fields[slot]
-				let cycle text = recordCycle(program, root, field.Type, seen)
-				if cycle != "" {
-					let path text = root + "." + field.Name + " -> " + cycle
-					reject(mut program, record.Path, unit.Source, field.Start, field.End, "EV102",
-					"recursive record " + path + "; use a slice, map or pointer to break the cycle", "checker")
-					return false
-				}
-			}
+			if ! checkRecordCycle(mut program, root, record) { return false}
+		}
+	}
+	for index := 0; index < len(program.Instances); index ++ {
+		let key text = program.Instances[index]
+		if ! checkRecordCycle(mut program, key, program.RecordDecls[key]) { return false}
+	}
+	return true
+}
+
+fn checkRecordCycle(program mut FrontProgram, root text, record RecordInfo) -> bool {
+	let seen map[text] bool = make(map[text] bool)
+	for slot := 0; slot < len(record.Fields); slot ++ {
+		let field FieldInfo = record.Fields[slot]
+		let cycle text = recordCycle(program, root, field.Type, seen)
+		if cycle != "" {
+			var kind text = "record "
+			if len(record.Variants) > 0 { kind = "enum "}
+			let path text = root + "." + field.Name + " -> " + cycle
+			reject(mut program, record.Path, unitForPath(program, record.Path).Source, field.Start, field.End, "EV102",
+			"recursive " + kind + path + "; use a slice, map or pointer to break the cycle", "checker")
+			return false
 		}
 	}
 	return true

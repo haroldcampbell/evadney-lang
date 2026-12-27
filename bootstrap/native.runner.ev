@@ -6403,6 +6403,12 @@ fn vmAnyOp(vm int, base int, op int, a int, b int, c int) -> bool {
 	if op == 111 {
 		let wanted int = vmPointer(base, c)
 		if box == native.Null() {
+			// A match on an enum value that was never set (M75) passes the
+			// whole message; a type name has no space.
+			if textStarts(wanted, "no value") {
+				vmSetPointer(vm, 10, wanted)
+				return false
+			}
 			if vmAnyKind(wanted) == 0 {
 				vmSet(base, a, 0)
 				return true

@@ -1,0 +1,170 @@
+module m78GenericTypes
+use std.test
+use fixture_support
+
+fn runOutput(name text, source text) {
+	fixture_support.Stage("m78-generic-types", "m78")
+	fixture_support.Run([] text { "build", "-o", name + ".evb", "m78/" + source}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", name + ".evb"}, 0)
+	let wanted text = fixture_support.ReadFixtureText("m78/" + name + ".expected")
+	fixture_support.Require(ran.Stdout == wanted, "output of " + name + ":\n" + ran.Stdout + "\nexpected:\n" + wanted)
+}
+
+// preamble declares the types the rejected programs use. The test writes
+// them because the formatter type-checks checked-in files.
+fn preamble() -> text {
+	return "module main\n" +
+	"use std.cli\n" +
+	"use std.enums\n" +
+	"type Team struct { Name text }\n" +
+	"type R enum { Pending Winner(team Team) Tied(home i32, away i32) }\n" +
+	"type N enum { Num(v i32) Neg(v i32) }\n" +
+	"type C enum { Red Green }\n" +
+	"type M struct { Id i32 Kind N }\n" +
+	"type Box<T> struct { Value T }\n" +
+	"type L<T> enum { Loading Ready(value T) }\n" +
+	"constraint Small = i32 | text\n" +
+	"type Tiny<T: Small> struct { V T }\n"
+}
+
+fn rejected(source text, message text) {
+	fixture_support.WriteText("rejected.ev", preamble() + source)
+	let result test.CommandResult = test.RunEv([] text { "check", "rejected.ev"})
+	fixture_support.Require(result.ExitStatus == 1, source + ": expected check to exit 1\n" + result.Stderr)
+	fixture_support.Require(raw.TextContains(result.Stderr, message + "\n"), source + ":\n" + result.Stderr + "\nexpected: " + message)
+}
+
+// body rejects statements of main; declares rejects a declaration.
+fn body(statements text, message text) { rejected("fn main() -> i32 {\n" + statements + "\nreturn 0 }\n", message)}
+
+fn declares(source text, message text) { rejected(source + "\nfn main() -> i32 { return 0 }\n", message)}
+
+// stops requires a program to build and then stop with this runtime error.
+fn stops(statements text, message text) {
+	fixture_support.WriteText("stops.ev", preamble() + "fn main() -> i32 {\n" + statements + "\nreturn 0 }\n")
+	fixture_support.Run([] text { "build", "-o", "stops.evb", "stops.ev"}, 0)
+	let ran test.CommandResult = test.RunEv([] text { "run", "stops.evb"})
+	fixture_support.Require(ran.ExitStatus == 2 && raw.TextContains(ran.Stderr, message), statements + ":\n" + ran.Stderr + "\nexpected: " + message)
+	test.Assert(raw.Remove("stops.evb"))
+}
+
+fn package(source text) {
+	fixture_support.Require(raw.IsDir("lib/kit") || raw.MkdirAll("lib/kit", 493), "lib/kit")
+	fixture_support.WriteText("lib/ev.json", "{\n  \"apiViews\": {\n    \"1\": [\"kit.*\"]\n  },\n  \"dependencies\": {},\n  \"package\": \"example.com/kit\",\n  \"release\": \"0.1.0\",\n  \"schema\": 1\n}\n")
+	fixture_support.WriteText("lib/kit/module.ev", source)
+}
+
+// breaks requires a changed package to be incompatible with its baseline.
+fn breaks(before text, after text) {
+	package(before)
+	let emitted text = fixture_support.Run([] text { "api", "emit", "--view", "1", "lib"}, 0).Stdout
+	fixture_support.WriteText("baseline.json", emitted)
+	let digest text = raw.Hex(raw.SHA256(fixture_support.ReadBytes("baseline.json")))
+	fixture_support.Run([] text { "api", "check", "--baseline", "baseline.json", "--digest", digest, "lib"}, 0)
+	package(after)
+	let changed test.CommandResult = test.RunEv([] text { "api", "check", "--baseline", "baseline.json", "--digest", digest, "lib"})
+	fixture_support.Require(changed.ExitStatus == 1 && raw.TextContains(changed.Stdout, "\"status\":\"incompatible\""), after + "\n" + changed.Stdout + changed.Stderr)
+}
+
+// Cases 7801, 7804, 7805 and 7807: declarations, construction, inference,
+// generic functions and recursion.
+fn TestM78Case7801Types() { runOutput("7801-types", "7801-types.ev")}
+
+// Cases 7803 and 7806: instances shared by modules, and copies taken from
+// a generic function's result.
+fn TestM78Case7803Modules() { runOutput("7803-modules", "7803-modules/main.ev")}
+
+// Case 7801: unused and repeated parameters, and an enum without data.
+fn TestM78Case7801Declarations() {
+	declares("type G<T> struct { V i32 }", "EV102: type parameter T is not used by a field of G")
+	declares("type G<T> enum { A B }", "EV102: generic enum G needs a variant that carries data")
+	declares("type G<T, T> struct { V T }", "EV101: duplicate type parameter T")
+}
+
+// Case 7802: argument counts and constraints.
+fn TestM78Case7802Arguments() {
+	body("let b Box<i32, i32> = Box{Value: 1}", "EV102: type Box expects 1 type argument, found 2")
+	body("var b Box", "EV102: type Box expects 1 type argument, found 0")
+	body("let t Team<i32> = Team{Name: \"x\"}", "EV102: unknown generic type Team")
+	body("var b Tiny<bool>", "EV102: type argument bool does not satisfy Small")
+	body("let b = Tiny{V: true}", "EV102: type argument bool does not satisfy Small")
+	declares("fn f<T>(x T) -> Tiny<T> { return Tiny{V: x} }", "EV102: type parameter T cannot satisfy Small; it has no constraint")
+}
+
+// Case 7803: different arguments make different types.
+fn TestM78Case7803Identity() {
+	body("let b Box<text> = Box<i32>{Value: 1}", "EV102: cannot use main.Box<i32> as main.Box<text>")
+	body("var a = Box{Value: 1}\nlet b = Box{Value: \"x\"}\na = b", "EV102: assignment type mismatch")
+	body("let m = map[Box<i32>]i32{}", "EV102: map key must be text, bool, an integer or an enum, not Box<i32>")
+}
+
+// Case 7804: nothing supplies the argument.
+fn TestM78Case7804Inference() {
+	body("let l = L.Loading", "EV102: cannot infer type argument T for L")
+	body("let b = Box{}", "EV102: cannot infer type argument T for Box")
+	body("let l = L{}", "EV102: L is an enum; write L.Variant")
+}
+
+// Case 7807: direct cycles and endless types.
+fn TestM78Case7807Recursion() {
+	declares("type T1<T> struct { V T Next T1<T> }", "EV102: recursive record main.T1<T>.Next -> main.T1<T>; use a slice, map or pointer to break the cycle")
+	declares("type Q struct { B Box<Q> }", "EV102: recursive record main.Q.B -> main.Box<main.Q>.Value -> main.Q; use a slice, map or pointer to break the cycle")
+	declares("type G<T> struct { V T Next []G<Box<T>> }", "EV102: field Next of G needs an endless set of types; pass the type parameter on unchanged")
+	declares("type G<T> struct { V T Next []H<T> }\ntype H<T> struct { V T N []G<[]T> }", "EV102: field N of H needs an endless set of types; pass the type parameter on unchanged")
+}
+
+// Formatting a checked-in fixture changes nothing.
+fn TestM78Case7830Formatter() {
+	fixture_support.Stage("m78-generic-types", "m78")
+	fixture_support.Run([] text { "fmt", "--check", "m78"}, 0)
+}
+
+// Case 7831: type parameters are part of a package's contract.
+fn TestM78Case7831API() {
+	let before text = "module kit\n\ntype Page<T> struct {\n\tItems []T\n\tNext text\n}\n\ntype Load<T> enum {\n\tIdle\n\tReady(page Page<T>)\n}\n\nfn First<T>(page Page<T>) -> Load<T> { return Load.Idle }\n"
+	breaks(before, replaceText(before, "type Page<T> struct", "type Page<T: Integer> struct"))
+	breaks("module kit\n\ntype Pair<A, B> struct {\n\tLeft A\n\tRight B\n}\n", "module kit\n\ntype Pair<B, A> struct {\n\tLeft A\n\tRight B\n}\n")
+	breaks("module kit\n\ntype Load<T> enum {\n\tIdle\n\tReady(value T)\n}\n", "module kit\n\ntype Load<T: Integer> enum {\n\tIdle\n\tReady(value T)\n}\n")
+}
+
+fn replaceText(source text, old text, new text) -> text {
+	for index := 0; index + len(old) <= len(source); index ++ {
+		if source[index: index + len(old)] == old { return source[: index] + new + source[index + len(old):]}
+	}
+	return source
+}
+
+// Case 7832: a changed constraint reaches the modules that use the type.
+fn TestM78Case7832Dependents() {
+	fixture_support.Require(raw.MkdirAll("app/kit", 493), "app/kit")
+	fixture_support.WriteText("app/kit/module.ev", "module kit\ntype Box<T> struct { Value T }\n")
+	fixture_support.WriteText("app/main.ev", "module main\nuse kit\nfn main() -> i32 { let b = kit.Box{Value: true} return 0 }\n")
+	fixture_support.Run([] text { "build", "-o", "first.evb", "app/main.ev"}, 0)
+	fixture_support.WriteText("app/kit/module.ev", "module kit\ntype Box<T: Integer> struct { Value T }\n")
+	let changed test.CommandResult = test.RunEv([] text { "build", "-o", "second.evb", "app/main.ev"})
+	test.Assert(changed.ExitStatus == 1)
+	fixture_support.RequireText(changed.Stderr, "type argument bool does not satisfy Integer")
+}
+
+// Case 7850: Result keeps its own rules, and a program may still declare
+// the names itself.
+fn TestM78Case7850Result() {
+	body("let r Result<i32, text> = Ok(1)\nmatch r { Ok(_) {} }", "EV102: match must handle both Ok and Err")
+	body("let r Result<i32, text> = Ok(1)\nmatch r { Ok {} Err(_) {} }", "EV102: Ok carries one value; write Ok(name) or Ok(_)")
+	fixture_support.WriteText("own.ev", "module main\ntype Result<T> enum { None Some(value T) }\nfn main() -> i32 { let r = Result.Some(4) match r { Some(v) { return v } None { return 0 } } }\n")
+	fixture_support.Run([] text { "check", "own.ev"}, 0)
+}
+
+// Case 7833: snapshots show type parameters and constraints, and json-v1
+// reports a wrong argument.
+fn TestM78Case7833Tools() {
+	fixture_support.Require(raw.MkdirAll("snap/src", 493), "snap/src")
+	fixture_support.WriteText("snap/ev.json", "{\n  \"schema\": 1,\n  \"package\": \"example.com/snap\",\n  \"release\": \"1.0.0\",\n  \"source\": \"src\",\n  \"dependencies\": {},\n  \"apiViews\": {}\n}\n")
+	fixture_support.WriteText("snap/src/main.ev", "module main\n\ntype Load<T: Integer, U> enum {\n\tIdle\n\tReady(value T, more []U)\n}\n\nfn main() -> i32 { return 0 }\n")
+	let snapshot text = fixture_support.Run([] text { "inspect", "--workspace", "snap", "--format", "json"}, 0).Stdout
+	fixture_support.RequireText(snapshot, "\"typeParameters\":[{\"constraint\":\"Integer\",\"name\":\"T\"},{\"constraint\":\"\",\"name\":\"U\"}]")
+	fixture_support.WriteText("wrong.ev", "module main\ntype Box<T: Integer> struct { Value T }\nfn main() -> i32 { let b = Box<text>{Value: \"a\"} return 0 }\n")
+	let result test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "check", "wrong.ev"}, Environment: [] text { "EV_DIAGNOSTIC_FORMAT=json-v1"}})
+	fixture_support.RequireText(result.Stderr, "\"code\":\"EV102\"")
+	fixture_support.RequireText(result.Stderr, "type argument text does not satisfy Integer")
+}

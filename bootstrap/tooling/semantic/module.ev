@@ -1169,7 +1169,9 @@ fn inventory(program frontend.FrontProgram, root text, sourcePrefix text, option
 			for index := 0; index < len(unit.Records); index ++ {
 				let declared frontend.RecordInfo = unit.Records[index]
 				let location text = inventoryLocation(path, lines, declared.Start, declared.End)
-				values = append(values, inventorySymbol(unit.Module, declared.Name, "record", location))
+				var kind text = "record"
+				if len(declared.Variants) > 0 { kind = "enum"}
+				values = append(values, inventorySymbol(unit.Module, declared.Name, kind, location))
 			}
 			for index := 0; index < len(unit.Enums); index ++ {
 				let declared frontend.EnumInfo = unit.Enums[index]
@@ -1375,9 +1377,11 @@ fn declarationRecords(input SnapshotInput, program mut frontend.FrontProgram) ->
 			",\"visibility\":" + json.Quote(visibility) + "}"
 			values = append(values, key + "\x00" + pad(declared.NameStart) + "@semantic-payload@" + record)
 		}
-		for index := 0; index < len(unit.Enums); index ++ {
-			let declared frontend.EnumInfo = unit.Enums[index]
-			if ! frontend.UsesEnumText(declared) { continue}
+		var enums[] frontend.EnumInfo = [] frontend.EnumInfo{}
+		for index := 0; index < len(unit.Enums); index ++ { if frontend.UsesEnumText(unit.Enums[index]) { enums = append(enums, unit.Enums[index])}}
+		for index := 0; index < len(unit.Records); index ++ { if len(unit.Records[index].Variants) > 0 { enums = append(enums, frontend.DataEnum(unit.Records[index]))}}
+		for index := 0; index < len(enums); index ++ {
+			let declared frontend.EnumInfo = enums[index]
 			var visibility text = "private"
 			if declared.Public{ visibility = "public"}
 			let key text = declarationKeyKind(input.Data.Manifest.Package, declared.Module, "enum", declared.Name)

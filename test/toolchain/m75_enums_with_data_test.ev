@@ -1,0 +1,192 @@
+module m75EnumsWithData
+use std.test
+use fixture_support
+
+fn runOutput(name text, source text) {
+	fixture_support.Stage("m75-enums-with-data", "m75")
+	fixture_support.Run([] text { "build", "-o", name + ".evb", "m75/" + source}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", name + ".evb"}, 0)
+	let wanted text = fixture_support.ReadFixtureText("m75/" + name + ".expected")
+	fixture_support.Require(ran.Stdout == wanted, "output of " + name + ":\n" + ran.Stdout + "\nexpected:\n" + wanted)
+}
+
+// preamble declares the types the rejected programs use. The test writes
+// them because the formatter type-checks checked-in files.
+fn preamble() -> text {
+	return "module main\n" +
+	"use std.cli\n" +
+	"use std.enums\n" +
+	"type Team struct { Name text }\n" +
+	"type R enum { Pending Winner(team Team) Tied(home i32, away i32) }\n" +
+	"type N enum { Num(v i32) Neg(v i32) }\n" +
+	"type C enum { Red Green }\n" +
+	"type M struct { Id i32 Kind N }\n" +
+	"type Box<T> struct { Value T }\n" +
+	"type L<T> enum { Loading Ready(value T) }\n" +
+	"constraint Small = i32 | text\n" +
+	"type Tiny<T: Small> struct { V T }\n"
+}
+
+fn rejected(source text, message text) {
+	fixture_support.WriteText("rejected.ev", preamble() + source)
+	let result test.CommandResult = test.RunEv([] text { "check", "rejected.ev"})
+	fixture_support.Require(result.ExitStatus == 1, source + ": expected check to exit 1\n" + result.Stderr)
+	fixture_support.Require(raw.TextContains(result.Stderr, message + "\n"), source + ":\n" + result.Stderr + "\nexpected: " + message)
+}
+
+// body rejects statements of main; declares rejects a declaration.
+fn body(statements text, message text) { rejected("fn main() -> i32 {\n" + statements + "\nreturn 0 }\n", message)}
+
+fn declares(source text, message text) { rejected(source + "\nfn main() -> i32 { return 0 }\n", message)}
+
+// stops requires a program to build and then stop with this runtime error.
+fn stops(statements text, message text) {
+	fixture_support.WriteText("stops.ev", preamble() + "fn main() -> i32 {\n" + statements + "\nreturn 0 }\n")
+	fixture_support.Run([] text { "build", "-o", "stops.evb", "stops.ev"}, 0)
+	let ran test.CommandResult = test.RunEv([] text { "run", "stops.evb"})
+	fixture_support.Require(ran.ExitStatus == 2 && raw.TextContains(ran.Stderr, message), statements + ":\n" + ran.Stderr + "\nexpected: " + message)
+	test.Assert(raw.Remove("stops.evb"))
+}
+
+fn package(source text) {
+	fixture_support.Require(raw.IsDir("lib/kit") || raw.MkdirAll("lib/kit", 493), "lib/kit")
+	fixture_support.WriteText("lib/ev.json", "{\n  \"apiViews\": {\n    \"1\": [\"kit.*\"]\n  },\n  \"dependencies\": {},\n  \"package\": \"example.com/kit\",\n  \"release\": \"0.1.0\",\n  \"schema\": 1\n}\n")
+	fixture_support.WriteText("lib/kit/module.ev", source)
+}
+
+// breaks requires a changed package to be incompatible with its baseline.
+fn breaks(before text, after text) {
+	package(before)
+	let emitted text = fixture_support.Run([] text { "api", "emit", "--view", "1", "lib"}, 0).Stdout
+	fixture_support.WriteText("baseline.json", emitted)
+	let digest text = raw.Hex(raw.SHA256(fixture_support.ReadBytes("baseline.json")))
+	fixture_support.Run([] text { "api", "check", "--baseline", "baseline.json", "--digest", digest, "lib"}, 0)
+	package(after)
+	let changed test.CommandResult = test.RunEv([] text { "api", "check", "--baseline", "baseline.json", "--digest", digest, "lib"})
+	fixture_support.Require(changed.ExitStatus == 1 && raw.TextContains(changed.Stdout, "\"status\":\"incompatible\""), after + "\n" + changed.Stdout + changed.Stderr)
+}
+
+// Cases 7501, 7504, 7505, 7509, 7511 and 7530: construction, match on data
+// and plain enums, recursion, and the default in each place that has one.
+fn TestM75Case7501Values() { runOutput("7501-values", "7501-values.ev")}
+
+// Case 7531: a stored value owns its records and arrays, also after the
+// collector has run. Slices stay shared.
+fn TestM75Case7531Copies() { runOutput("7531-copies", "7531-copies.ev")}
+
+// Case 7501: wrong counts, types and names.
+fn TestM75Case7501Construction() {
+	body("let r = R.Winner()", "EV102: R.Winner takes 1 value, Winner(team Team); found 0")
+	body("let r = R.Winner(\"x\")", "EV102: team of R.Winner must have type Team, found text")
+	body("let r = R.Winner", "EV102: R.Winner needs its data; write Winner(team Team)")
+	body("let r = R.Pending(1)", "EV102: R.Pending carries no data; write it without parentheses")
+	body("let r = R.Lost", "EV102: unknown enum variant Lost")
+	declares("type X enum { A() }", "EV101: variant A has no fields; remove the parentheses")
+	declares("type X enum { A(v i32, v i32) }", "EV101: duplicate field v")
+	body("let r = R{}", "EV102: R is an enum; write R.Variant")
+}
+
+// Case 7502: a backing type and data exclude each other.
+fn TestM75Case7502Backing() {
+	declares("type X enum<text> { A(v i32) }", "EV102: an enum with a backing type cannot carry data")
+}
+
+// Case 7503: missing, repeated and foreign arms.
+fn TestM75Case7503Exhaustive() {
+	body("let r = R.Pending\nmatch r { Pending {} Winner(_) {} }", "EV102: nonexhaustive match; missing R.Tied")
+	body("let r = R.Pending\nmatch r { Pending {} Pending {} default {} }", "EV102: duplicate match arm Pending")
+	body("let r = R.Pending\nmatch r { Red {} default {} }", "EV102: R has no variant Red")
+	body("let c = C.Red\nmatch c { Red {} }", "EV102: nonexhaustive match; missing C.Green")
+}
+
+// Case 7504: names per field, scope and immutability.
+fn TestM75Case7504Bindings() {
+	body("let r = R.Pending\nmatch r { Tied(a) {} default {} }", "EV102: Tied carries 2 values; write Tied(home i32, away i32) with a name or _ for each")
+	body("let r = R.Pending\nmatch r { Pending(a) {} default {} }", "EV102: Pending carries no data; write its arm without parentheses")
+	body("let r = R.Pending\nmatch r { Tied(a, b) {} default {} }\ncli.Out($\"${a}\")", "EV102: unresolved name a")
+	body("let r = R.Pending\nmatch r { Tied(a, b) { a = 2 } default {} }", "EV102: cannot assign to a let binding")
+}
+
+// Case 7506: switch, and comparison with anything but a case without data.
+fn TestM75Case7506SwitchAndEquality() {
+	body("let r = R.Pending\nswitch r { case R.Pending: return 1 default: return 2 }", "EV102: R carries data; use match")
+	body("let a = R.Pending\nlet b = R.Pending\nif a == b { return 1 }", "EV102: R carries data; use match, or compare with a variant that has no data")
+	body("let a = R.Pending\nif a == R.Tied(1,2) { return 1 }", "EV102: R carries data; use match, or compare with a variant that has no data")
+	body("let a = R.Pending\nif a < R.Pending { return 1 }", "EV102: R carries data; use match, or compare with a variant that has no data")
+	body("let a = R.Pending\nif a == nil { return 1 }", "EV102: R carries data; use match, or compare with a variant that has no data")
+	body("let a = R.Pending\ncli.Out($\"${a.team.Name}\")", "EV102: R carries data; read its fields with match")
+}
+
+// Case 7507: std.enums works on backed enums only.
+fn TestM75Case7507EnumHelpers() {
+	body("let x = enums.Value(R.Pending)", "EV102: invalid arguments to enums.Value")
+	body("let x, ok = enums.TryParse(R, \"x\")", "EV102: invalid arguments to enums.TryParse")
+}
+
+// Case 7509: a value cannot contain itself.
+fn TestM75Case7509Cycles() {
+	declares("type E enum { A(e E) B }", "EV102: recursive enum main.E.A.e -> main.E; use a slice, map or pointer to break the cycle")
+	declares("type P struct { E E2 }\ntype E2 enum { A(p [2]P) B }", "EV102: recursive record main.P.E -> main.E2.A.p -> main.P; use a slice, map or pointer to break the cycle")
+}
+
+// Formatting a checked-in fixture changes nothing.
+fn TestM75Case7510Formatter() {
+	fixture_support.Stage("m75-enums-with-data", "m75")
+	fixture_support.Run([] text { "fmt", "--check", "m75"}, 0)
+}
+
+// Case 7511: without a default, nothing can be created implicitly.
+fn TestM75Case7511NoDefault() {
+	body("var n N", "EV102: N has no default value; its first variant carries data")
+	body("let n = make([]N, 2)", "EV102: N has no default value; its first variant carries data; start from an empty slice and append")
+	body("var n [2]N", "EV102: [2]main.N has no default value; the first variant of N carries data")
+	body("let m = M{Id: 1}", "EV102: N has no default value; its first variant carries data; set field Kind")
+	body("let m = new(N)", "EV102: N has no default value; its first variant carries data")
+	body("let m = map[text]N{}\nlet n = m[\"a\"]", "EV102: N has no default value; its first variant carries data; use let value, found = m[key]")
+	body("var m M", "EV102: M has no default value; the first variant of N carries data")
+	body("let m = map[text]M{}\nlet n = m[\"a\"].Id", "EV102: M has no default value; the first variant of N carries data; use let value, found = m[key]")
+}
+
+// Case 7512: a two-result lookup works for every data enum, but the value
+// of a missing entry cannot be matched.
+fn TestM75Case7512MissingEntry() {
+	stops("let m = map[text]N{\"a\": N.Num(1)}\nlet v, found = m[\"b\"]\nmatch v { Num(_) {} Neg(_) {} }", "no value of type main.N; test found before using a map entry")
+	stops("let m = map[text]N{\"a\": N.Num(1)}\nlet v, found = m[\"b\"]\nmatch v { Num(_) {} default {} }", "no value of type main.N; test found before using a map entry")
+}
+
+// Case 7513: no map keys, interpolation or write grants.
+fn TestM75Case7513KeysTextAndGrants() {
+	body("let m = map[R]i32{}", "EV102: map key must be text, bool, an integer or an enum, not R")
+	body("let r = R.Pending\ncli.Out($\"${r}\")", "EV102: interpolation placeholder requires text, i32, int, i64, byte, bool or text.Cell; got main.R")
+	declares("fn f(r mut R) { }", "EV102: mut requires a slice parameter or a record parameter")
+}
+
+// Case 7533: variants and their fields are part of a package's contract.
+fn TestM75Case7533API() {
+	let before text = "module kit\n\ntype State enum {\n\tIdle\n\tBusy(count i32, at [2]i32)\n}\n"
+	breaks(before, "module kit\n\ntype State enum {\n\tIdle\n\tBusy(count i32, at [2]i32)\n\tDone\n}\n")
+	breaks(before, "module kit\n\ntype State enum {\n\tBusy(count i32, at [2]i32)\n\tIdle\n}\n")
+	breaks(before, "module kit\n\ntype State enum {\n\tIdle\n\tBusy(at [2]i32, count i32)\n}\n")
+	breaks(before, "module kit\n\ntype State enum {\n\tIdle\n\tBusy(count i32)\n}\n")
+}
+
+fn workspace(variants text) -> text {
+	fixture_support.Require(raw.IsDir("snap/src") || raw.MkdirAll("snap/src", 493), "snap/src")
+	fixture_support.WriteText("snap/ev.json", "{\n  \"schema\": 1,\n  \"package\": \"example.com/snap\",\n  \"release\": \"1.0.0\",\n  \"source\": \"src\",\n  \"dependencies\": {},\n  \"apiViews\": {}\n}\n")
+	fixture_support.WriteText("snap/src/main.ev", "module main\n\ntype State enum {\n\t" + variants + "\n}\n\nfn main() -> i32 {\n\tlet s = State.Idle\n\tif s == State.Idle { return 0 }\n\treturn 1\n}\n")
+	return fixture_support.Run([] text { "inspect", "--workspace", "snap", "--format", "json"}, 0).Stdout
+}
+
+// Case 7534: json-v1 diagnostics and the symbol inventory.
+fn TestM75Case7534Tools() {
+	let before text = workspace("Idle\n\tBusy(count i32)")
+	fixture_support.RequireText(before, "{\"fields\":[{\"name\":\"count\",\"type\":\"i32\"}],\"name\":\"Busy\"}")
+	fixture_support.WriteText("before.json", before)
+	fixture_support.WriteText("after.json", workspace("Idle\n\tBusy(count u32)"))
+	let diff text = fixture_support.Run([] text { "semantic", "diff", "--before", "before.json", "--after", "after.json", "--format", "json"}, 0).Stdout
+	fixture_support.RequireText(diff, "State")
+	fixture_support.WriteText("rejected.ev", preamble() + "fn main() -> i32 { let r = R.Pending match r { Pending {} } return 0 }\n")
+	let result test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "check", "rejected.ev"}, Environment: [] text { "EV_DIAGNOSTIC_FORMAT=json-v1"}})
+	fixture_support.RequireText(result.Stderr, "\"code\":\"EV102\"")
+	fixture_support.RequireText(result.Stderr + result.Stdout, "nonexhaustive match; missing R.Winner, R.Tied")
+}

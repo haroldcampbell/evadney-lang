@@ -241,7 +241,7 @@ fn analyzeNode(analysis Analysis, function frontend.FunctionInfo, node frontend.
 		}
 		return add(condition, upper(chosen, alternate), node)
 	}
-	if kind == "result-match" {
+	if kind == "result-match" || kind == "enum-match" {
 		let value Bound = analyzeNode(analysis, function, node.Operands[0], sizeBinding, depth)
 		var arms Bound = Bound{ Site: node}
 		for index := 1; index < len(node.Operands); index ++ {
@@ -274,12 +274,13 @@ fn analyzeNode(analysis Analysis, function frontend.FunctionInfo, node frontend.
 	kind != "expression" && kind != "expressions" && kind != "literal" && kind != "name" &&
 	kind != "parentheses" && kind != "incdec" && kind != "branch" && kind != "propagate" &&
 	kind != "result-arm" && kind != "try" && kind != "catch" && kind != "finally" &&
-	kind != "throw" && kind != "defer" {
+	kind != "throw" && kind != "defer" && kind != "variant" && kind != "case" {
 		return unknown(node, "cost of " + kind + " is outside the model")
 	}
 	var cost int = 1 + len(node.Operators)
 	if kind == "throw" { cost += 36}
 	if kind == "defer" { cost += 3}
+	if kind == "variant" { cost += 1 + len(node.Operands)}
 	var total Bound = Bound{ C: cost, Site: node}
 	for index := 0; index < len(node.Operands); index ++ {
 		total = add(total, analyzeNode(analysis, function, node.Operands[index], sizeBinding, depth), node)

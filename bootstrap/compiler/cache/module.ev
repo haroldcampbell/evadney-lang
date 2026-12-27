@@ -206,6 +206,11 @@ fn interfaceHash(program frontend.FrontProgram, unitIndex int) -> text {
 				let field frontend.FieldInfo = record.Fields[fieldIndex]
 				declarations += frame(field.Name) + frame(field.Type)
 			}
+			for variantIndex := 0; variantIndex < len(record.Variants); variantIndex ++ { declarations += frame("variant") + frame(record.Variants[variantIndex].Name)}
+			for parameterIndex := 0; parameterIndex < len(record.Parameters); parameterIndex ++ {
+				let parameter frontend.TypeParameterInfo = record.Parameters[parameterIndex]
+				declarations += frame("parameter") + frame(parameter.Name) + frame(parameter.Constraint)
+			}
 		}
 		for enumIndex := 0; enumIndex < len(contributor.Enums); enumIndex ++ {
 			let declared frontend.EnumInfo = contributor.Enums[enumIndex]

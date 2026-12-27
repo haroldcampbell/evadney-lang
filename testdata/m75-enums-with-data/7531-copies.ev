@@ -1,0 +1,61 @@
+module main
+use std.cli
+
+type Team struct { Name text}
+type Seat struct { Row[2] i32 Team Team}
+type Entry enum { None Held(seat Seat, tags[] text)}
+type Slot struct { Entry Entry}
+
+fn row(entry Entry) -> text {
+	match entry {
+		None{ return "none"}
+		Held(seat, tags) { return $"${seat.Row[0]} ${seat.Team.Name} ${tags[0]}"}
+	}
+}
+
+fn clear(slot mut Slot) { slot.Entry = Entry.None}
+
+fn churn() -> i32 {
+	var total i32 = 0
+	for i := 0; i < 200000; i ++ {
+		let item = Entry.Held(Seat{ Row: [2] i32 { i, i}, Team: Team{ Name: $"t${i}"}}, [] text { "x"})
+		match item { Held(seat, _) { total = seat.Row[0]} None{}}
+	}
+	return total
+}
+
+fn payload(team Team) -> Result<Team, text> { return Ok(team)}
+
+fn main() -> i32 {
+	var seat = Seat{ Row: [2] i32 { 1, 2}, Team: Team{ Name: "a"}}
+	let tags = [] text { "shared"}
+	let entry = Entry.Held(seat, tags)
+	seat.Row[0] = 9
+	seat.Team.Name = "b"
+	tags[0] = "changed"
+	cli.Out($"${row(entry)}\n")
+
+	var slot = Slot{ Entry: entry}
+	let copy = slot
+	clear(mut slot)
+	cli.Out($"${row(slot.Entry)}, ${row(copy.Entry)}\n")
+
+	match entry {
+		None{}
+		Held(held, _) {
+			var mine = held
+			mine.Team.Name = "mine"
+			cli.Out($"${mine.Team.Name}, ${row(entry)}\n")
+		}
+	}
+	cli.Out($"${churn()}, ${row(copy.Entry)}\n")
+
+	// A record stored in a Result is a copy too.
+	var team = Team{ Name: "before"}
+	let direct Result<Team, text> = Ok(team)
+	let returned = payload(team)
+	team.Name = "after"
+	match direct { Ok(held) { cli.Out($"${held.Name}\n")} Err(_) {}}
+	match returned { Ok(held) { cli.Out($"${held.Name}\n")} Err(_) {}}
+	return 0
+}

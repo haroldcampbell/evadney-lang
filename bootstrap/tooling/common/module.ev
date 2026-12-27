@@ -15,9 +15,33 @@ fn EnumSignature(declared frontend.EnumInfo) -> text {
 	for index := 0; index < len(declared.Variants); index ++ {
 		let variant frontend.VariantInfo = declared.Variants[index]
 		if index > 0 { head += ","}
-		head += "{\"name\":" + json.Quote(variant.Name) + ",\"value\":" + json.Quote(variant.Value) + "}"
+		if len(variant.Fields) == 0 && ! enumHasData(declared) {
+			head += "{\"name\":" + json.Quote(variant.Name) + ",\"value\":" + json.Quote(variant.Value) + "}"
+			continue
+		}
+		head += "{\"fields\":["
+		for slot := 0; slot < len(variant.Fields); slot ++ {
+			if slot > 0 { head += ","}
+			head += "{\"name\":" + json.Quote(variant.Fields[slot].Name) + ",\"type\":" + json.Quote(variant.Fields[slot].Type) + "}"
+		}
+		head += "],\"name\":" + json.Quote(variant.Name) + "}"
 	}
-	return head + "]}"
+	head += "]"
+	if len(declared.Parameters) > 0 {
+		head += ",\"typeParameters\":["
+		for index := 0; index < len(declared.Parameters); index ++ {
+			let parameter frontend.TypeParameterInfo = declared.Parameters[index]
+			if index > 0 { head += ","}
+			head += "{\"constraint\":" + json.Quote(parameter.Constraint) + ",\"name\":" + json.Quote(parameter.Name) + "}"
+		}
+		head += "]"
+	}
+	return head + "}"
+}
+
+fn enumHasData(declared frontend.EnumInfo) -> bool {
+	for index := 0; index < len(declared.Variants); index ++ { if len(declared.Variants[index].Fields) > 0 { return true}}
+	return false
 }
 
 fn IsLetter(value byte) -> bool { return text.IsASCIILower(value) || text.IsASCIIUpper(value) || value == '_'}

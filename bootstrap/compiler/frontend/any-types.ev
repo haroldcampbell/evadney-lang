@@ -1,0 +1,75 @@
+module compiler.frontend
+use compiler.diagnostics
+
+// M81: an any is a box that names its value's type. Every use of a generic
+// function runs one body, which does not know its type parameters, so it can
+// neither open a box as a T nor name a T for a new one. A conversion between
+// any and a type that mentions a type parameter is therefore refused in the
+// body; a call converts instead, where each type parameter is known.
+
+// checkGenericAny reports whether got may be stored as wanted in the current
+// function. nodes[index] is the value's expression; a call with several
+// results is the only node of all of them.
+fn checkGenericAny(context mut SemanticContext, wanted text, nodes mut []BodyNode, index i64, got ExpressionInfo) -> bool {
+	if len(context.Function.TypeParameters) == 0 || context.Program.NativeSubset{ return true}
+	let given text = normalizeType(got.Type)
+	let stored text = normalizeType(wanted)
+	if given == stored || given != "any" && stored != "any" { return true}
+	var type text = stored
+	if stored == "any" { type = given}
+	let parameter text = mentionedParameter(context.Function, type)
+	if parameter == "" { return true}
+	if given == "any" && len(nodes) > 0 {
+		var node BodyNode = nodes[0]
+		if index < len(nodes) { node = nodes[index]}
+		if hostValue(context, node) { return true}
+	}
+	let name text = sourceName(context.Unit, type)
+	var message text = "an any value cannot become " + name
+	if stored == "any" { message = name + " cannot become an any value"}
+	message += " in a generic function, which does not know " + parameter + "; convert it in the caller"
+	rejectType(mut context, got, message, diagnostics.Detail{ Kind: "type.generic-any", Expected: wanted, Actual: got.Type})
+	return false
+}
+
+// mentionedParameter is the first type parameter of function that type
+// mentions, or "".
+fn mentionedParameter(function FunctionInfo, type text) -> text {
+	var start i64 = 0
+	for start < len(type) {
+		var end i64 = start
+		for end < len(type) && typeNameByte(type[end]) { end ++}
+		if end == start { start ++; continue}
+		for var index = 0; index < len(function.TypeParameters); index ++ {
+			if function.TypeParameters[index].Name == type[start: end]{ return function.TypeParameters[index].Name}
+		}
+		start = end
+	}
+	return ""
+}
+
+// hostValue reports a value typed any that no program stored in one: the
+// result of a raw or native call, or a local bound from it.
+fn hostValue(context SemanticContext, node BodyNode) -> bool {
+	if node.Kind == "name" {
+		let index i64 = findBinding(context, node.Token.Value)
+		return index >= 0 && context.Bindings[index].Host == true
+	}
+	if node.Kind == "call" {
+		if len(node.Operands) == 0 { return false}
+		let callee BodyNode = node.Operands[0]
+		if callee.Kind != "select" || len(callee.Operands) != 1 || callee.Operands[0].Kind != "name" { return false}
+		let prefix text = callee.Operands[0].Token.Value
+		return(prefix == "raw" || prefix == "native") && findBinding(context, prefix) < 0
+	}
+	return node.Kind == "parentheses" && hostValue(context, node.Operands[0])
+}
+
+// BoundType is a generic function's parameter or result type at one call,
+// with each type parameter replaced by the type it stands for there.
+fn BoundType(type text, bindings[] TypeBinding) -> text {
+	if len(bindings) == 0 { return type}
+	let types map[text] text = make(map[text] text)
+	for var index = 0; index < len(bindings); index ++ { types[bindings[index].Parameter] = bindings[index].Type}
+	return substituteGenericType(type, types)
+}

@@ -379,6 +379,8 @@ type BindingInfo struct {
 	// Dynamic: declared any, or bound from such a value (M55 S05 B1); a
 	// raw host result the checker types any is not dynamic.
 	Dynamic bool
+	// Host: bound from a raw or native result, which is not boxed (M81).
+	Host bool
 	Mutable bool
 	Previous i64
 	Scope i64
@@ -4928,12 +4930,18 @@ fn checkLocalDeclaration(context mut SemanticContext, node mut BodyNode) -> bool
 		if declared == "" && index < len(node.Operands) && len(node.Operands) == len(names) {
 			group = literalGroup(mut context, names[index].Start, mut node.Operands[index], values[index])
 		}
+		var hosted bool = false
+		if declared == "" && len(node.Operands) > 0 {
+			// One call can give several names their values.
+			if len(node.Operands) == len(names) { hosted = hostValue(context, node.Operands[index])} else { hosted = hostValue(context, node.Operands[0])}
+		}
 		bind(mut context, names[index], bindingType, node.Token.Value == "var")
 		if names[index].Value != "_" { bindLiteral(mut context, group)}
 		if widened && names[index].Value != "_" { context.Flow = flowWith(context.Flow, mut variableFact(context, names[index].Value))}
 		var dynamic bool = declared == "any"
 		if declared == "" && len(node.Operands) == len(names) { dynamic = dynamicNode(context, node.Operands[index])}
 		if dynamic && names[index].Value != "_" { context.Bindings[findBinding(context, names[index].Value)].Dynamic = true}
+		if hosted && names[index].Value != "_" { context.Bindings[findBinding(context, names[index].Value)].Host = true}
 	}
 	return false
 }
@@ -5432,6 +5440,7 @@ fn backingLiteral(node BodyNode, backing text) -> (text, bool) {
 fn checkAssignment(context mut SemanticContext, wanted text, nodes mut []BodyNode, index i64, given ExpressionInfo) -> bool {
 	var got ExpressionInfo = given
 	if erasesWriteCallback(wanted, got.Type) { return false}
+	if ! checkGenericAny(mut context, wanted, mut nodes, index, got) { return false}
 	if pointerType(got.Type) { got = fixPointerLiteral(mut context, wanted, got)}
 	if pointerType(wanted) && (got.Type == "any" || pointerType(got.Type)) {
 		return checkPointerValue(mut context, wanted, index < len(nodes) && nilNode(nodes[index]), got)
@@ -6697,7 +6706,7 @@ fn checkFunctionLiteral(context mut SemanticContext, node mut BodyNode) -> Expre
 	// Attribute calls made by a closure to its enclosing function so scope and
 	// complexity analysis includes child work instead of dropping its edges.
 	context.Function = FunctionInfo{ Path: saved.Path, Source: saved.Source,
-		Module: saved.Module, Name: saved.Name, Results: node.Results}
+		Module: saved.Module, Name: saved.Name, TypeParameters: saved.TypeParameters, Results: node.Results}
 	context.Lambda ++
 	let outside PointerFlow = context.Flow
 	context.Flow.Dead = false

@@ -99,13 +99,8 @@ fn TestBug001RightType() {
 	reads("", "let v any = &a\nlet w any = &a\nif v == w { cli.Out(\"same\\n\") }", "same\n")
 }
 
-// Generic code shares one body and does not know T, so a type that mentions T
-// agrees with any type of its kind, in both directions.
+// Generic code does not know T, so M81 refuses to convert there. Comparing an
+// any with a *T compares addresses.
 fn TestBug001GenericCode() {
-	reads("fn give<T>(x *T) -> any { return x }", "let p *A = give(&a)\ncli.Out($\"${p.N}\\n\")", "7\n")
-	reads("fn take<T>(v any, seed T) -> []T { return v }", "let v any = []i32{5}\ncli.Out($\"${take(v, 1)[0]}\\n\")", "5\n")
-	reads("fn take<T>(v any, seed T) -> *Box<T> { return v }", "cli.Out($\"${take(&Box<i32>{V: 3}, 1).V}\\n\")", "3\n")
-	reads("fn same<T>(x *T, v any) -> bool { let w any = x\nreturn w == v }", "if same(&a, &a) { cli.Out(\"same\\n\") }", "same\n")
-	let ran test.CommandResult = run(program("fn take<T>(v any, seed T) -> []T { return v }", "let v any = map[text]i32{\"a\": 1}\ncli.Out($\"${take(v, 1)[0]}\\n\")"), 2)
-	fixture_support.RequireText(ran.Stderr, "runtime: any value of type map[text]i32 is not []_")
+	reads("fn same<T>(x *T, v any) -> bool { return v == x }", "if same(&a, &a) { cli.Out(\"same\\n\") }", "same\n")
 }

@@ -6,6 +6,20 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M81 · Check `any` in generic code
+
+- **Changed:** a generic function can't convert between an `any` and a type that
+  mentions its type parameter, such as `T`, `*T` or `[]T`. It is EV102: `an any
+  value cannot become T in a generic function, which does not know T; convert it
+  in the caller`. `T` used to receive a meaningless value, and `*T` could crash
+  the process. Code that read an `any` as `[]T` or `*T` correctly must also
+  move the conversion: `let xs []i32 = v`, then `first(xs)`.
+- **Fixed:** a call converts an `any` argument to the type `T` stands for.
+  `id<i64>(v)` checks `v` and passes the number. When `T` is `any`, the result is
+  an `any` that prints and converts. Both used to give a meaningless value.
+- **Fixed:** a closure in a generic function can declare a value of type `T`. It
+  was reported as `unknown type T`.
+
 ## Bug 001 · An `any` remembers its full type
 
 - **Fixed:** reading a pointer, slice, map, fixed array, function or record from
@@ -16,8 +30,6 @@ See [Install and use](README.md#install-and-use) for the current setup.
 - **Changed:** runtime messages about an `any` name the full type: `*A`,
   `[]i32` or `shapes.P`, not `pointer`, `slice` or `P`. `typeName` is unchanged.
 - A slice of `*A` read from an `any` no longer becomes a slice of `*mut A`.
-- Generic code still can't check a type that mentions its type parameter, such
-  as `*T`. It checks only that the value is a pointer.
 
 ## M74 · Pointers that write, and pointers that may be missing
 

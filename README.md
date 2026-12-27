@@ -9,6 +9,8 @@ compiler, assembler, linker or network access.
 
 Evadney was called Axiom until `m76-d627bc6`; this repository was `axiom-lang`. See the [release history](release.md).
 
+To find your way around the source, read [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## Install and use
 
 For syntax highlighting, current-buffer formatting, and saved-source

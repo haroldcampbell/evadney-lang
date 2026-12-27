@@ -4,7 +4,8 @@ The native runner, compiler, tooling and standard-library implementation is
 Evadney source under `bootstrap/`. Add every release input and output mapping to
 `toolchain/active-sources.txt`; host primitives must also be declared in
 `toolchain/host-abi.json`. Do not add compiler, command or library policy to
-the native runner boundary.
+the native runner boundary. [ARCHITECTURE.md](ARCHITECTURE.md) maps the source and
+lists the rules it relies on.
 
 Build and install the current toolchain before running its contributor
 fixtures. The checked-in M18 distribution supplies the bootstrap seed.

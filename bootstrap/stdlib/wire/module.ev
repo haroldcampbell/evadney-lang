@@ -180,7 +180,7 @@ fn readVarint(data[] byte, cursor int) -> (int, int, bool) {
 		position ++
 		// The tenth byte holds bit 63, the sign.
 		if shift == 63 {
-			if current & 1 == 1 { value = value | -9223372036854775808}
+			if current & 1 == 1 { value = value | - 9223372036854775808}
 		} else { value = value | int(current & 127) << shift}
 		if current < 128 { return value, position, true}
 		shift += 7
@@ -471,7 +471,7 @@ fn readGobUint(data[] byte, cursor int) -> (int, int, bool) {
 	if width <= 0 || width > 8 || position + width > len(data) { return 0, position, false}
 	var value int = 0
 	// Eight bytes hold a whole word, whose first bit is the sign.
-	if width == 8 && data[position] >= 128 { value = -1}
+	if width == 8 && data[position] >= 128 { value =-1}
 	for index := 0; index < width; index ++ { value = value << 8 | int(data[position + index])}
 	return value, position + width, true
 }

@@ -18,7 +18,7 @@ fn wide(value i64) -> text { return text.FormatI64(value)}
 fn main() -> i32 {
 	var max int = 4611686018427387903
 	max = max * 2 + 1
-	let min int = -max - 1
+	let min int =-max - 1
 	note($"max ${max} min ${min}")
 	note($"halves ${min < 0} ${max / 2} ${min % 10}")
 	let high int = 62

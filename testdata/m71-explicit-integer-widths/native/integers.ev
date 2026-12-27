@@ -5,15 +5,15 @@ module main
 fn pick(x int) -> int { return x}
 
 fn main() -> i32 {
-	let least int = -2305843009213693952
+	let least int =-2305843009213693952
 	let most int = 2305843009213693951
 	if pick(least) + pick(least) + 1 - 1 != pick(least) * pick(2) { return 1}
 	if pick(most) + pick(most) + 1 - pick(most) - 1 != most { return 2}
-	if pick(-3) * pick(7) != -21 { return 3}
-	if pick(-5) * 8 != -40 || pick(-5) * pick(0) != 0 { return 4}
+	if pick(-3) * pick(7) != - 21 { return 3}
+	if pick(-5) * 8 != - 40 || pick(-5) * pick(0) != 0 { return 4}
 	if pick(1518500249) * pick(1518500249) / 1518500249 != 1518500249 { return 5}
-	if -pick(-5) != 5 || -pick(most) != least + 1 { return 6}
+	if - pick(-5) != 5 || - pick(most) != least + 1 { return 6}
 	if pick(least) * 2 / 2 != least { return 7}
-	if(pick(1) << 61) - 1 != most || pick(-3) << pick(4) != -48 || pick(-48) >> pick(4) != -3 { return 8}
+	if(pick(1) << 61) - 1 != most || pick(-3) << pick(4) != - 48 || pick(-48) >> pick(4) != - 3 { return 8}
 	return 42
 }

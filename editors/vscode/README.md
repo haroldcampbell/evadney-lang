@@ -50,7 +50,7 @@ the extension should use an installation outside `PATH`. Set
 
 ## Install privately
 
-If you already have `evadney-language-0.9.0.vsix`, go straight to installation.
+If you already have `evadney-language-0.10.0.vsix`, go straight to installation.
 To create the VSIX yourself, run this from the `evadney-lang` checkout with
 Node.js 22.12 or newer and npm. The first run may download the packaging tool.
 
@@ -60,11 +60,11 @@ npx --yes @vscode/vsce@4.1.1 package --allow-missing-repository
 ```
 
 In VS Code, run **Extensions: Install from VSIX...** from the Command Palette
-and select `evadney-language-0.9.0.vsix`. With the `code` command on your PATH,
+and select `evadney-language-0.10.0.vsix`. With the `code` command on your PATH,
 you can also install it from the directory containing the file.
 
 ```sh
-code --install-extension evadney-language-0.9.0.vsix
+code --install-extension evadney-language-0.10.0.vsix
 ```
 
 If the extension cannot find the executable, set its absolute path in

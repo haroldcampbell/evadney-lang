@@ -4649,6 +4649,8 @@ fn exceptionDiagnostic(context mut SemanticContext, node BodyNode, message text)
 }
 
 fn exceptionType(context mut SemanticContext, spelling text, start i64, end i64) -> text {
+	// A thrown value may have no type that source can name.
+	if spelling == "number" || spelling == "wide-number" || spelling == "result-constructor" || hasPrefix(spelling, "tuple(") || hasPrefix(spelling, "type:") { return ""}
 	let expanded text = expandDeclaredType(mut context.Program, context.Unit, spelling, context.Function.TypeParameters, start, end)
 	var enumTag text = expanded
 	if ! hasPrefix(expanded, "enum:") { enumTag = resolveEnumType(mut context.Program, context.Unit, expanded, start, end)}
@@ -4840,10 +4842,10 @@ fn checkLocalDeclaration(context mut SemanticContext, node mut BodyNode) -> bool
 			group = literalGroup(mut context, names[index].Start, mut node.Operands[index], values[index])
 		}
 		bind(mut context, names[index], bindingType, node.Token.Value == "var")
-		bindLiteral(mut context, group)
+		if names[index].Value != "_" { bindLiteral(mut context, group)}
 		var dynamic bool = declared == "any"
 		if declared == "" && len(node.Operands) == len(names) { dynamic = dynamicNode(context, node.Operands[index])}
-		if dynamic { context.Bindings[findBinding(context, names[index].Value)].Dynamic = true}
+		if dynamic && names[index].Value != "_" { context.Bindings[findBinding(context, names[index].Value)].Dynamic = true}
 	}
 	return false
 }
@@ -4926,7 +4928,7 @@ fn checkLoop(context mut SemanticContext, node mut BodyNode) {
 fn checkSimpleStatement(context mut SemanticContext, node mut BodyNode) {
 	if node.Kind == "assign" {
 		let targets[] BodyNode = node.Operands[0].Operands
-		for var index = 0; index < len(targets); index ++ { targets[index].AssignTarget = true}
+		for var index = 0; index < len(targets); index ++ { targets[index].AssignTarget = node.Token.Value == "=" || targets[index].Token.Value != "_"}
 		var left[] ExpressionInfo = checkExpressions(mut context, mut targets)
 		var wanted[] text = [] text {}
 		for var index = 0; index < len(left); index ++ { wanted = append(wanted, left[index].Type)}
@@ -5812,6 +5814,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		if token.Value == "true" || token.Value == "false" {
 			return ExpressionInfo{ Type: "bool", Start: token.Start, End: node.End}
 		}
+		if node.AssignTarget && token.Value == "_" { return ExpressionInfo{ Type: "any", Start: token.Start, End: node.End, Assignable: true, Mutable: true}}
 		if context.Program.HasDataTypes{
 			let written, typed = genericTypeName(mut context, node)
 			if typed { return written}
@@ -7150,12 +7153,21 @@ fn selectExpression(context mut SemanticContext, base ExpressionInfo, field text
 	}
 	let fieldType text = recordField(mut context.Program, context.Unit, base.Type, field)
 	if fieldType != "" { return ExpressionInfo{ Type: fieldType, Name: base.Name + "." + field, Start: base.Start, End: end, Assignable: true, Mutable: true}}
+	if hasPrefix(base.Type, "*") && recordField(mut context.Program, context.Unit, base.Type[1:], field) != "" {
+		var name text = "pointer"
+		if base.Name != "" { name = base.Name}
+		reject(mut context.Program, context.Function.Path, context.Function.Source, base.Start, end, "EV102", name + " is a pointer; read the field with (*" + name + ")." + field, "checker")
+		return ExpressionInfo{ Type: "any", Start: base.Start, End: end}
+	}
 	return resolveDeclaration(mut context, base.Name + "." + field, base.Start, end, start)
 }
 
 fn binaryExpression(context mut SemanticContext, left ExpressionInfo, operator FrontToken, right ExpressionInfo, bothDynamic bool) -> ExpressionInfo{
 	let start i64 = left.Start
 	let end i64 = right.End
+	if operator.Value == "&^" {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, operator.Start, operator.End, "EV102", "&^ is not an operator; write a & ~b to clear bits", "checker")
+	}
 	if hasPrefix(left.Type, "Result<") || hasPrefix(right.Type, "Result<") {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "use match or ? to access a Result payload", "checker")
 		return ExpressionInfo{ Type: "any", Start: start, End: end}
@@ -7503,7 +7515,11 @@ fn expandTypeValue(program mut FrontProgram, unit UnitInfo, value text, bindings
 		let record text = typeKey(mut program, unit, value)
 		if record != "" && program.Records[record]{ return record}
 		let resolved text = resolveEnumType(mut program, unit, value, start, end)
-		if resolved == "int" { reject(mut program, unit.Path, unit.Source, start, end, "EV102", removedInt(), "checker")}
+		if resolved == "int" {
+			reject(mut program, unit.Path, unit.Source, start, end, "EV102", removedInt(), "checker")
+		} else if resolved != "" && ! primitive(resolved) && ! hasPrefix(resolved, "enum:") {
+			reject(mut program, unit.Path, unit.Source, start, end, "EV102", "unknown type " + resolved, "checker")
+		}
 		return resolved
 	}
 	if ! alias.Public && alias.Module != unit.Module{
@@ -7624,7 +7640,12 @@ fn pushBinding(context mut SemanticContext, incoming BindingInfo) {
 	context.BindingIndex[binding.Name] = context.BindingCount
 }
 
+// _ discards a value, so it names nothing and can appear again.
 fn bind(context mut SemanticContext, token FrontToken, bindingType text, mutable bool) {
+	if token.Value != "_" { bindName(mut context, token, bindingType, mutable)}
+}
+
+fn bindName(context mut SemanticContext, token FrontToken, bindingType text, mutable bool) {
 	let previous i64 = findBinding(context, token.Value)
 	if previous >= 0 && context.Bindings[previous].Scope >= context.Scope{
 		reject(mut context.Program, context.Function.Path, context.Function.Source, token.Start, token.End, "EV102", "duplicate declaration " + token.Value, "checker")

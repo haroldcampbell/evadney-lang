@@ -6,6 +6,21 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M71 · Four fixes found on the way
+
+- **Fixed:** `_` can appear more than once in a scope: `let a, _ = f()` and
+  then `let b, _ = g()`. It was reported as a duplicate declaration. `_ = f()`
+  works too, and reading `_` is an error.
+- **Fixed:** a type name that nothing declares is an error wherever it is
+  written: `EV102: unknown type itn`. A misspelled type in an alias, a
+  parameter, a record field or a map used to be accepted. If a program of
+  yours stops building with this message, correct the name.
+- **Fixed:** reading a field through a pointer without `*` says how to write it:
+  `q is a pointer; read the field with (*q).A`.
+- **Fixed:** `a &^ b`, which was never an operator, is refused by `ev check` with
+  the replacement `a & ~b`. It used to pass the check and fail the build.
+- The VS Code extension is 0.10.0. It colors the new integer types and `~`.
+
 ## M71 · Every integer width
 
 - **New types: `i8`, `i16`, `u8`, `u16`, `u32` and `u64`.** `u8` is another

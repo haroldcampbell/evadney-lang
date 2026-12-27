@@ -381,6 +381,19 @@ type BindingInfo struct {
 	Lambda int
 	Start int
 	End int
+	// Literal is the 1-based literal group of a local declared from a bare
+	// integer literal, or 0 (M71-LIT-01).
+	Literal int
+}
+
+// LiteralInfo is the integer type of a local declared from a bare literal
+// and of the locals copied from it. Type is empty until a use fixes it.
+// "number" is a 64-bit word that any integer type accepts, for uses that no
+// single type satisfies (M71-LIT-04).
+type LiteralInfo struct {
+	Start int
+	Type text
+	FitsByte bool
 }
 
 type ExpressionInfo struct {
@@ -401,6 +414,8 @@ type ExpressionInfo struct {
 	// Spread: a call argument or literal element written value...; Type is
 	// the spread collection's (M65 prototype).
 	Spread bool
+	// Literal is the literal group the value takes its type from, or 0.
+	Literal int
 }
 
 type TypeBinding struct {
@@ -494,6 +509,12 @@ type SemanticContext struct {
 	// that context (M55-EQ-04, checkExpressionAs).
 	LiteralType text
 	SlicePermissionNeeded bool
+	// Literals holds this pass's literal groups and LiteralSeeds the types
+	// the previous pass found. LiteralRecheck asks for another pass, because
+	// an earlier use was checked before its type was known.
+	Literals[] LiteralInfo
+	LiteralSeeds[] LiteralInfo
+	LiteralRecheck bool
 }
 
 type BodyParser struct {
@@ -4234,11 +4255,22 @@ fn checkSemanticsWith(program mut FrontProgram, reuse[] bool, retainBodies bool,
 						if numericSet { integerTypes[parameter.Name] = true}
 					}
 				}
-				var context SemanticContext = SemanticContext{ Program: program, Unit: unit, Function: function, Bindings: [] BindingInfo{},
-					BindingIndex: make(map[text] int), BindingCount: 0, Scope: 0, Lambda: 0, SyntaxLimit: syntaxLimit, QuoteDepth: 0, IntegerTypes: integerTypes,
-					TypeSets: typeSets, CatchDepth: 0, FinallyDepth: 0, FinallyLoops: 0}
+				let referenceCount int = len(program.References)
+				var context SemanticContext = bodyContext(program, unit, function, syntaxLimit, integerTypes, typeSets, mut []LiteralInfo{})
 				addParameters(mut context, function.Params, 0)
-				let returned bool = checkBlock(mut context, mut body)
+				var returned bool = checkBlock(mut context, mut body)
+				// A literal local's type can come from a later use. Check a
+				// fresh body with the type known; few functions need it.
+				for context.LiteralRecheck && ! context.Program.Failed && ! cursor.Failed{
+					mergeBodyState(mut program, context.Program)
+					program.References = program.References[: referenceCount]
+					parser = BodyParser{ Cursor: newCursor(mut unit.Tokens, function.BodyToken, 0, 0), Program: program, Unit: unit, CompatibilityAt: 0, CompatibilityMessage: ""}
+					body = readFunctionBody(mut parser)
+					mergeBodyState(mut program, parser.Program)
+					context = bodyContext(program, unit, function, syntaxLimit, integerTypes, typeSets, mut context.Literals)
+					addParameters(mut context, function.Params, 0)
+					returned = checkBlock(mut context, mut body)
+				}
 				if context.SlicePermissionNeeded && ! context.Program.Failed && ! cursor.Failed{ checkSlicePermissions(mut context, body)}
 				if ! context.Program.Failed && ! cursor.Failed{ checkAppendPlacement(mut context, body)}
 				mergeBodyState(mut program, context.Program)
@@ -4292,6 +4324,82 @@ fn checkSemanticsWith(program mut FrontProgram, reuse[] bool, retainBodies bool,
 		}
 	}
 	return 0
+}
+
+fn bodyContext(program FrontProgram, unit UnitInfo, function FunctionInfo, syntaxLimit int, integerTypes map[text] bool, typeSets map[text][] text, seeds mut []LiteralInfo) -> SemanticContext{
+	return SemanticContext{ Program: program, Unit: unit, Function: function, Bindings: [] BindingInfo{},
+		BindingIndex: make(map[text] int), BindingCount: 0, Scope: 0, Lambda: 0, SyntaxLimit: syntaxLimit, QuoteDepth: 0, IntegerTypes: integerTypes,
+		TypeSets: typeSets, CatchDepth: 0, FinallyDepth: 0, FinallyLoops: 0, Literals: [] LiteralInfo{}, LiteralSeeds: seeds}
+}
+
+fn concreteInteger(value text) -> bool { return value == "i32" || value == "i64" || value == "byte"}
+
+// literalGroup gives a local declared from node its literal group. A bare
+// literal starts a group; a value that still waits for its type shares one.
+fn literalGroup(context mut SemanticContext, start int, node mut BodyNode, got ExpressionInfo) -> int {
+	if got.Type != "number" { return 0}
+	if got.Literal > 0 { return got.Literal}
+	let spelling text = signedDecimal(node)
+	if spelling == "" { return 0}
+	var literal LiteralInfo = LiteralInfo{ Start: start, Type: "", FitsByte: fitsByte(spelling)}
+	for index := 0; index < len(context.LiteralSeeds); index ++ {
+		if context.LiteralSeeds[index].Start == start { literal.Type = context.LiteralSeeds[index].Type}
+	}
+	if concreteInteger(literal.Type) {
+		checkIntegerLiteral(mut context, mut node, literal.Type)
+		node.Checked.Type = literal.Type
+	}
+	context.Literals = append(context.Literals, literal)
+	return len(context.Literals)
+}
+
+fn fitsByte(spelling text) -> bool { return spelling[0] != '-' && decimalMagnitudeFits(spelling, "255")}
+
+// bindLiteral ties the binding just declared to its literal group.
+fn bindLiteral(context mut SemanticContext, group int) {
+	if group > 0 { context.Bindings[context.BindingCount - 1].Literal = group}
+}
+
+fn literalType(context SemanticContext, group int) -> text {
+	if context.Literals[group - 1].Type == "" { return "number"}
+	return context.Literals[group - 1].Type
+}
+
+fn setLiteral(context mut SemanticContext, group int, type text) {
+	context.Literals[group - 1].Type = type
+	// Uses checked so far lowered the local as a 64-bit word, which is
+	// also how an i64 is lowered.
+	context.LiteralRecheck = true
+}
+
+// fixLiteral records the first use that needs an integer type.
+fn fixLiteral(context mut SemanticContext, group int, type text) {
+	if group > 0 && concreteInteger(type) && context.Literals[group - 1].Type == "" {
+		let literal LiteralInfo = context.Literals[group - 1]
+		if type == "i64" { context.Literals[group - 1].Type = type
+		} else if type == "byte" && literal.FitsByte == false { context.Literals[group - 1].Type = "number"
+		} else { setLiteral(mut context, group, type)}
+	}
+}
+
+// passLiteral uses a literal local as a value of type wanted.
+fn passLiteral(context mut SemanticContext, got ExpressionInfo, wanted text) {
+	fixLiteral(mut context, got.Literal, wanted)
+	let type text = context.Literals[got.Literal - 1].Type
+	if wanted == "byte" && type != "byte" && type != "number" { setLiteral(mut context, got.Literal, "number")
+	} else if got.Type == "number" && wanted == "i32" && type == "i64" { context.LiteralRecheck = true}
+}
+
+// storeLiteral assigns a value of type got to a literal local.
+fn storeLiteral(context mut SemanticContext, group int, got ExpressionInfo, node BodyNode) {
+	let spelling text = signedDecimal(node)
+	if spelling != "" && ! fitsByte(spelling) {
+		context.Literals[group - 1].FitsByte = false
+		if context.Literals[group - 1].Type == "byte" { setLiteral(mut context, group, "number")}
+	}
+	fixLiteral(mut context, group, got.Type)
+	let type text = context.Literals[group - 1].Type
+	if type == "byte" && (got.Type == "i32" || got.Type == "i64") || type == "i32" && got.Type == "i64" { setLiteral(mut context, group, "i64")}
 }
 
 fn addParameters(context mut SemanticContext, parameters[] ParameterInfo, scope int) {
@@ -4642,7 +4750,12 @@ fn checkLocalDeclaration(context mut SemanticContext, node mut BodyNode) -> bool
 			reject(mut context.Program, context.Function.Path, context.Function.Source, values[index].Start, values[index].End, "EV102", "cannot use " + values[index].Type + " as " + declared, "checker")
 			return false
 		}
+		var group int = 0
+		if declared == "" && index < len(node.Operands) && len(node.Operands) == len(names) {
+			group = literalGroup(mut context, names[index].Start, mut node.Operands[index], values[index])
+		}
 		bind(mut context, names[index], bindingType, node.Token.Value == "var")
+		bindLiteral(mut context, group)
 		var dynamic bool = declared == "any"
 		if declared == "" && len(node.Operands) == len(names) { dynamic = dynamicNode(context, node.Operands[index])}
 		if dynamic { context.Bindings[findBinding(context, names[index].Value)].Dynamic = true}
@@ -4751,8 +4864,15 @@ fn checkSimpleStatement(context mut SemanticContext, node mut BodyNode) {
 		}
 		for index := 0; index < len(left) && index < len(right); index ++ {
 			if node.Token.Value == ":=" {
+				var group int = 0
+				if len(node.Operands[1].Operands) == len(left) { group = literalGroup(mut context, left[index].Start, mut node.Operands[1].Operands[index], right[index])}
 				bindToken(mut context, left[index], right[index].Type, true)
+				bindLiteral(mut context, group)
 			} else {
+				if left[index].Literal > 0 && len(node.Operands[1].Operands) == len(left) {
+					storeLiteral(mut context, left[index].Literal, right[index], node.Operands[1].Operands[index])
+					left[index].Type = literalType(context, left[index].Literal)
+				}
 				requireRecordWrite(mut context, targets[index])
 				requireMutable(mut context, left[index])
 				if(hasPrefix(left[index].Type, "enum:") && node.Token.Value != "=") ||
@@ -5094,6 +5214,10 @@ fn backingLiteral(node BodyNode, backing text) -> (text, bool) {
 
 fn checkAssignment(context mut SemanticContext, wanted text, nodes mut []BodyNode, index int, got ExpressionInfo) -> bool {
 	if erasesWriteCallback(wanted, got.Type) { return false}
+	if got.Literal > 0 {
+		passLiteral(mut context, got, wanted)
+		if wanted == "byte" { return true}
+	}
 	if index < len(nodes) {
 		var node BodyNode = nodes[index]
 		if got.Type == "result-constructor" {
@@ -5636,9 +5760,11 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 				result = node.Operands[0].Checked
 				right = rightNode.Checked
 			}
+			let shared int = joinOperands(mut context, mut result, mut right, operator.Value)
 			let leftType text = result.Type
 			let bothDynamic bool = index == 0 && dynamicNode(context, node.Operands[0]) && dynamicNode(context, rightNode)
 			result = binaryExpression(mut context, result, operator, right, bothDynamic)
+			if shared > 0 && numeric(result.Type) { result.Type = "number"; result.Literal = shared}
 			var width int = fixedWidth(result.Type)
 			if width == 64 {
 				if index == 0 { wideConstant = knownI64(node.Operands[0])}
@@ -5667,7 +5793,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 	if node.Kind == "parentheses" {
 		// Preserve the child's metadata when giving the enclosing expression its span.
 		let inner ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
-		return ExpressionInfo{ Type: inner.Type, Name: inner.Name, Binding: inner.Binding, Start: token.Start, End: node.End, Assignable: inner.Assignable, Mutable: inner.Mutable}
+		return ExpressionInfo{ Type: inner.Type, Name: inner.Name, Binding: inner.Binding, Start: token.Start, End: node.End, Assignable: inner.Assignable, Mutable: inner.Mutable, Literal: inner.Literal}
 	}
 	if node.Kind == "call" {
 		if context.Program.HasDataTypes{
@@ -6011,8 +6137,16 @@ fn staticArrayLength(type text) -> int {
 // variadic []T parameter matches each later argument with T, and a spread
 // argument with its element type.
 fn inferVariadicArguments(params[] ParameterInfo, arguments[] ExpressionInfo, parameters map[text] bool, bindings map[text] text) {
+	// A literal local without a type yet takes one the other arguments
+	// give, and is an i64 when they give none.
+	inferArguments(params, arguments, parameters, bindings, false)
+	inferArguments(params, arguments, parameters, bindings, true)
+}
+
+fn inferArguments(params[] ParameterInfo, arguments[] ExpressionInfo, parameters map[text] bool, bindings map[text] text, literals bool) {
 	let variadic bool = len(params) > 0 && params[len(params) - 1].Variadic
 	for index := 0; index < len(arguments) && (index < len(params) || variadic); index ++ {
+		if literals != (arguments[index].Literal > 0 && arguments[index].Type == "number") { continue}
 		var at int = index
 		if at >= len(params) { at = len(params) - 1}
 		let parameter ParameterInfo = params[at]
@@ -6022,6 +6156,7 @@ fn inferVariadicArguments(params[] ParameterInfo, arguments[] ExpressionInfo, pa
 			pattern = pattern[2:]
 			if arguments[index].Spread{ actual = indexedType(actual)}
 		}
+		if literals { actual = "i64"}
 		inferGenericType(pattern, actual, parameters, bindings)
 	}
 }
@@ -6179,6 +6314,22 @@ fn resolveFixedTypeMembers(context mut SemanticContext, syntax mut TypeSyntax, s
 	}
 }
 
+// joinOperands fixes a literal local from the other operand's type. It
+// returns the group when the operation has no type of its own yet.
+fn joinOperands(context mut SemanticContext, left mut ExpressionInfo, right mut ExpressionInfo, operator text) -> int {
+	if left.Literal == 0 && right.Literal == 0 || operator == "&&" || operator == "||" { return 0}
+	if ! shiftOperator(operator) {
+		if left.Literal > 0 { fixLiteral(mut context, left.Literal, right.Type)}
+		if right.Literal > 0 { fixLiteral(mut context, right.Literal, left.Type)}
+	}
+	if left.Literal > 0 && left.Type == "number" { left.Type = literalType(context, left.Literal)}
+	if right.Literal > 0 && right.Type == "number" { right.Type = literalType(context, right.Literal)}
+	if left.Type != "number" || right.Type != "number" && ! shiftOperator(operator) { return 0}
+	if left.Literal > 0 { return left.Literal}
+	if shiftOperator(operator) { return 0}
+	return right.Literal
+}
+
 fn checkUnary(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo{
 	let operator FrontToken = node.Token
 	let inner ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
@@ -6214,7 +6365,9 @@ fn checkUnary(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo{
 			}
 		}
 	}
-	return ExpressionInfo{ Type: resultType, Name: inner.Name, Binding: inner.Binding, Start: operator.Start, End: inner.End, Assignable: false, Mutable: inner.Mutable}
+	var literal int = 0
+	if resultType == "number" { literal = inner.Literal}
+	return ExpressionInfo{ Type: resultType, Name: inner.Name, Binding: inner.Binding, Start: operator.Start, End: inner.End, Assignable: false, Mutable: inner.Mutable, Literal: literal}
 }
 
 fn checkSelect(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo{
@@ -6278,7 +6431,9 @@ fn bindingExpression(context mut SemanticContext, index int, name text, start in
 	if context.Lambda > binding.Lambda && binding.Mutable{
 		reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "closure cannot capture a mutable binding", "checker")
 	}
-	return ExpressionInfo{ Type: binding.Type, Name: name, Start: start, End: end, Assignable: true, Mutable: binding.Mutable, Binding: raw.Decimal(binding.Start)}
+	var type text = binding.Type
+	if binding.Literal > 0 { type = literalType(context, binding.Literal)}
+	return ExpressionInfo{ Type: type, Name: name, Start: start, End: end, Assignable: true, Mutable: binding.Mutable, Binding: raw.Decimal(binding.Start), Literal: binding.Literal}
 }
 
 fn resolveDeclaration(context mut SemanticContext, name text, start int, end int, fieldStart int) -> ExpressionInfo{

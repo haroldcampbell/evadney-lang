@@ -115,3 +115,40 @@ fn TestM71Case7110Cost() {
 		fixture_support.Require(checked.ExitStatus == wanted, forms[index] + ": " + checked.Stderr)
 	}
 }
+
+// Case 7115: the first use with an integer type gives a literal local its
+// type. A fixed i32 stops past its range; an i64 goes on. An index and a
+// conversion fix nothing.
+fn TestM71Case7115FirstUse() {
+	let most text = "var i = 2147483647\n"
+	let s text = "let s i32 = 1\n"
+	let narrow[] text = [] text { "small(i)", "if i == s {}", "if s < i {}", "let t i32 = i", "i = s + 2147483646", "if i + 0 == s {}", "let t = s + i - 1", "let rows []i32 = []i32{i}", "let j = i\nsmall(j)"}
+	for index := 0; index < len(narrow); index ++ { stops("narrow" + raw.Decimal(index), most + s + narrow[index] + "\ni ++", "i32 overflow")}
+	// A use before the fixing one has the same type.
+	stops("earlier", most + "if i > 0 { i ++}\nsmall(i)", "i32 overflow")
+	let wideUses[] text = [] text { "wide(i)", "if i < len(xs) {}", "i = len(xs) + 2147483646", "wide(i)\nsmall(i)", "let n = xs[i - 2147483647]", "let n = i32(i)"}
+	for index := 0; index < len(wideUses); index ++ { prints("wide" + raw.Decimal(index), "let xs = []i32{1}\n" + most + wideUses[index] + "\ni ++\ncli.Out($\"${i}\")", "2147483648")}
+	stops("byte", "let b byte = 1\nvar i = 255\nif i == b {}\ni ++", "byte overflow")
+	stops("counter", s + "for var i = 2147483646; i > s; i ++ {}", "i32 overflow")
+	stops("closure", most + "let f = fn(v i32) -> i32 {\nvar k = 2147483647\nk = k + v\nreturn k\n}\nf(1)", "i32 overflow")
+}
+
+// Case 7116: a literal local that no use fixes is an i64.
+fn TestM71Case7116Default() {
+	prints("unfixed", "var i = 2147483647\ni ++\nvar j = i\nj += 1\ncli.Out($\"${i} ${j}\")", "2147483648 2147483649")
+	prints("generic", "let i = 2147483647\ncli.Out($\"${twice(i)}\\n\")\nreturn 0\n}\nfn twice<T: i32|i64>(v T) -> T { return v + v}\nfn rest() -> i32 {", "4294967294")
+}
+
+// Case 7119: a literal local whose uses need different types stays an i64.
+fn TestM71Case7119Conflicts() {
+	prints("assigned", "var i = 1\nsmall(i)\ni = wide(5000000000)\ncli.Out($\"${i}\")", "5000000000")
+	prints("stored", "var i = 1\ni = small(2)\ni = wide(5000000000)\ncli.Out($\"${i}\")", "5000000000")
+	prints("bytes", "var i = 65\nlet b byte = i\nlet w i64 = i\ni = 5000000000\nlet rows = []byte{66}\ni = rows[0]\ncli.Out($\"${b} ${w} ${i}\")", "65 65 66")
+	prints("negative", "var last = -1\nlet b byte = 7\nif last != b { last = b}\ncli.Out($\"${last}\")\nlast = -1\ncli.Out($\" ${last}\")", "7 -1")
+	prints("reset", "var last = 0\nlet b byte = 7\nlast = b\nlast = -1\ncli.Out($\"${last}\")", "-1")
+}
+
+// Case 7118: interpolation and format specs take every integer type.
+fn TestM71Case7118Interpolation() {
+	prints("formats", "let b byte = 171\nlet s i32 = 255\nlet w i64 = 1099511627775\nlet n int = 7\ncli.Out($\"${b} ${b:08x} ${s} ${s:08x} ${w} ${w:12x} ${n:03x}\")", "171 000000ab 255 000000ff 1099511627775   ffffffffff 007")
+}

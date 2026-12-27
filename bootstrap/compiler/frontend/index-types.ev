@@ -62,6 +62,10 @@ fn checkPosition(context mut SemanticContext, node BodyNode, position Expression
 // delete.
 fn checkMapKey(context mut SemanticContext, wanted text, node BodyNode, key ExpressionInfo) -> bool {
 	if ! indexTypeKnown(context, node, key) { return true}
+	if key.Literal > 0 {
+		passLiteral(mut context, key, wanted)
+		if wanted == "byte" { return true}
+	}
 	if key.Type != "any" && (assignable(wanted, key.Type) || widensEnum(context.Program, wanted, key.Type)) { return true}
 	return rejectIndex(mut context, key, "cannot use " + indexTypeName(context, key.Type) + " as " + indexTypeName(context, wanted) + " map key")
 }

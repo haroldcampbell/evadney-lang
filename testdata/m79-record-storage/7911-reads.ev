@@ -1,0 +1,27 @@
+module main
+use std.cli
+
+type P struct { N i32}
+type Q struct { A i32 Name text Inner P Cells[2] i32}
+
+fn next(calls mut []i32) -> int {
+	calls[0] += 1
+	return 0
+}
+
+fn main() -> i32 {
+	var q Q
+	let cells = q.Cells
+	cli.Out($"reads ${q.A} [${q.Name}] ${q.Inner.N} ${len(cells)} ${q.Cells[1]} ${q == nil} ${q.Inner == nil}\n")
+	var copy = q
+	copy.A = 1
+	cli.Out($"copy ${copy.A} ${q == nil}\n")
+	let arrays = map[text][2] i32 {}
+	let missing, present = arrays["a"]
+	cli.Out($"arrays ${len(arrays["a"])} ${len(missing)} ${present} ${len(arrays)}\n")
+	var calls = [] i32 { 0}
+	var items = make([] P, 1)
+	items[next(mut calls)].N = 3
+	cli.Out($"once ${calls[0]} ${items[0].N}\n")
+	return 0
+}

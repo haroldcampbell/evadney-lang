@@ -1,0 +1,85 @@
+module main
+use std.cli
+
+type P struct { N i32}
+type Q struct { A i32 Inner P Cells[2] i32 Rows[2] P}
+type Box<T> struct { Value T}
+
+fn set(p mut P) { p.N = 4}
+fn forward(p mut P) { set(mut p)}
+fn leave(p mut P) {}
+fn later(p mut P) { defer set(mut p)}
+fn inner(q mut Q) {
+	q.Inner.N = 7
+	q.Cells[1] = 8
+	q.Rows[0].N = 9
+}
+fn call(f fn(mut P), p mut P) { f(mut p)}
+fn fill<T>(box mut Box<T>, value T) { box.Value = value}
+
+fn main() -> i32 {
+	var p P
+	cli.Out($"unset ${p.N} ${p == nil}\n")
+	p.N = 3
+	var v = make([] P, 2)
+	v[1].N = 3
+	var a[2] P
+	a[0].N = 3
+	cli.Out($"first ${p.N} ${v[1].N} ${a[0].N} ${v[0] == nil}\n")
+	var q Q
+	q.Inner.N = 5
+	var r Q
+	r.Cells[1] = 6
+	var c P
+	c.N += 2
+	var i P
+	i.N ++
+	var s Q
+	s.Inner = p
+	p.N = 1
+	cli.Out($"nested ${q.Inner.N} ${len(q.Cells)} ${r.Cells[1]} ${c.N} ${i.N} ${s.Inner.N}\n")
+	var g P
+	set(mut g)
+	var h P
+	forward(mut h)
+	var j P
+	leave(mut j)
+	var k P
+	later(mut k)
+	var l = make([] P, 1)
+	call(set, mut l[0])
+	var m Q
+	inner(mut m)
+	var n P
+	let f = set
+	f(mut n)
+	var o Box<P>
+	fill(mut o, P{ N: 6})
+	cli.Out($"granted ${g.N} ${h.N} ${j == nil} ${k.N} ${l[0].N} ${n.N} ${o.Value.N}\n")
+	cli.Out($"inner ${m.Inner.N} ${m.Cells[0]}${m.Cells[1]} ${m.Rows[0].N} ${m.Rows[1] == nil}\n")
+	let blank P = nil
+	let entries = map[text] P{ "a": blank}
+	entries["a"].N = 3
+	var arrays = make([][2] i32, 2)
+	arrays[1][1] = 4
+	cli.Out($"entries ${entries["a"].N} ${arrays[1][0]}${arrays[1][1]} ${len(arrays[0])}\n")
+	var u = P{ N: 1}
+	for round := 0; round < 2; round ++ {
+		u.N += 1
+		if round == 0 { u = blank}
+	}
+	cli.Out($"reassigned ${u.N}\n")
+	// A write on one path creates nothing on another.
+	var w P
+	var x P
+	for round := 0; round < 0; x.N ++ { w.N = 1}
+	if len(v) == 0 { w.N = 1}
+	w.N = 2
+	x.N = 2
+	cli.Out($"paths ${w.N} ${x.N}\n")
+	var t P
+	let address =&t
+	t.N = 5
+	cli.Out($"address ${(*address) == nil}\n")
+	return 0
+}

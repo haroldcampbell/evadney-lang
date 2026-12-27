@@ -6,6 +6,24 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M79 · Record storage in generic code and unset records
+
+- **Fixed: a store in a generic function copies.** `xs[0] = xs[1]` in
+  `fn Dup<T>(xs mut []T)` made both elements share one record. Storing a `T`
+  now copies a record, data enum or fixed array, by every route to the function.
+- **Fixed: the first write to an unset record creates it.** After `var p P` or
+  `make([]P, 2)`, setting a field used to stop with `unknown field`. Reads still
+  give zero values, and the record is `nil` until it is written.
+- Passing an unset record as `mut` creates it, so it is no longer `nil` after
+  the call.
+- Setting a field through a missing map key still stops, now with
+  `cannot set a field of a missing map entry`.
+- An unset fixed array now has its declared length when read: a field of an
+  unset record, an element of `make([][2]i32, n)`, or a missing map key.
+- **Fixed:** arithmetic on a constrained `T` in a function literal inside a
+  generic function now builds.
+- Artifacts keep generation 7. The compiler builds itself about 10% faster.
+
 ## M75 and M78 · Enums with data, generic records and enums
 
 - **Enums with data.** A variant can carry named, typed fields:

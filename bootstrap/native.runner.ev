@@ -7171,7 +7171,7 @@ fn vmExecuteLoop(vm int) -> int {
 				continue
 			} else if op == 52 {
 				let record int = vmPointer(base, a)
-				if record == native.Null() { vmFail(vm, "unknown field"); status = 2; mode = 0
+				if record == native.Null() { vmFail(vm, "cannot set a field of a missing map entry"); status = 2; mode = 0
 				} else {
 					vmSetWord(record, b + 1, vmWord(base, c))
 					continue

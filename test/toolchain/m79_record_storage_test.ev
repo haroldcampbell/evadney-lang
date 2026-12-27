@@ -1,0 +1,46 @@
+module m79RecordStorage
+use std.test
+use fixture_support
+
+fn runOutput(name text) {
+	fixture_support.Stage("m79-record-storage", "m79")
+	fixture_support.Run([] text { "build", "-o", name + ".evb", "m79/" + name + ".ev"}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", name + ".evb"}, 0)
+	let wanted text = fixture_support.ReadFixtureText("m79/" + name + ".expected")
+	fixture_support.Require(ran.Stdout == wanted, "output of " + name + ":\n" + ran.Stdout + "\nexpected:\n" + wanted)
+}
+
+// Case 7901: a store in a generic function copies a record, a data enum or
+// a fixed array, by every route to the function.
+fn TestM79Case7901GenericStores() { runOutput("7901-generic-stores")}
+
+// Case 7902: slices, maps and fields that hold them stay shared, and values
+// without inline storage are unchanged.
+fn TestM79Case7902SharedReferences() { runOutput("7902-shared-references")}
+
+// Case 7910: the first write to an unset record creates it, in every kind of
+// place and before a call that takes it as mut.
+fn TestM79Case7910UnsetRecords() { runOutput("7910-unset-records")}
+
+// Case 7911: reading an unset record gives zero values and creates nothing,
+// and a written place evaluates its index once.
+fn TestM79Case7911Reads() { runOutput("7911-reads")}
+
+// Case 7912: a map key without an entry is not created by a field write.
+fn TestM79Case7912MissingMapKey() {
+	let writes[] text = [] text { "m[\"b\"].N = 3", "m[\"b\"].Inner.N = 3", "set(mut m[\"b\"])"}
+	for index := 0; index < len(writes); index ++ {
+		fixture_support.WriteText("missing.ev", "module main\ntype P struct { N i32 }\ntype Q struct { N i32 Inner P }\nfn set(q mut Q) { q.N = 4 }\n" +
+		"fn main() -> i32 {\nvar m = map[text]Q{\"a\": Q{N: 1}}\n" + writes[index] + "\nreturn 0 }\n")
+		fixture_support.Run([] text { "build", "-o", "missing.evb", "missing.ev"}, 0)
+		let ran test.CommandResult = test.RunEv([] text { "run", "missing.evb"})
+		fixture_support.Require(ran.ExitStatus == 2 && raw.TextContains(ran.Stderr, "cannot set a field of a missing map entry"), writes[index] + ":\n" + ran.Stderr)
+		test.Assert(raw.Remove("missing.evb"))
+	}
+}
+
+// Formatting a checked-in fixture changes nothing.
+fn TestM79Case7901Formatter() {
+	fixture_support.Stage("m79-record-storage", "m79")
+	fixture_support.Run([] text { "fmt", "--check", "m79"}, 0)
+}

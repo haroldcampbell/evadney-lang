@@ -397,13 +397,13 @@ type ExpressionInfo struct {
 	RuntimeBinding text
 	EnumTag text
 	IntegerParameter text
-	IntegerBindings[] IntegerBinding
+	TypeBindings[] TypeBinding
 	// Spread: a call argument or literal element written value...; Type is
 	// the spread collection's (M65 prototype).
 	Spread bool
 }
 
-type IntegerBinding struct {
+type TypeBinding struct {
 	Parameter text
 	Type text
 }
@@ -5700,7 +5700,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		}
 		callable = specializeGenericCallable(mut context, callable, named.TypeArguments, arguments)
 		checkWriteGrants(mut context, callable, mut node.Operands[1:])
-		node.Operands[0].Checked.IntegerBindings = callable.IntegerBindings
+		node.Operands[0].Checked.TypeBindings = callable.TypeBindings
 		if contains(callable.Binding, ".") && ! callable.Assignable{
 			context.Program.References = append(context.Program.References, DirectReference{
 				CallerModule: context.Function.Module, CallerName: context.Function.Name,
@@ -6535,7 +6535,7 @@ fn specializeGenericCallable(context mut SemanticContext, callable ExpressionInf
 	} else {
 		inferVariadicArguments(declared.Params, arguments, parameters, bindings)
 	}
-	var integers[] IntegerBinding = [] IntegerBinding{}
+	var bindingList[] TypeBinding = [] TypeBinding{}
 	let declaredUnitIndex int = context.Program.UnitByPath[declared.Path] - 1
 	var declaredUnit UnitInfo = context.Unit
 	if declaredUnitIndex >= 0 { declaredUnit = context.Program.Units[declaredUnitIndex]}
@@ -6546,6 +6546,7 @@ fn specializeGenericCallable(context mut SemanticContext, callable ExpressionInf
 			reject(mut context.Program, context.Function.Path, context.Function.Source, callable.Start, callable.End, "EV102", "cannot infer type argument " + parameter.Name + " for " + declared.Name, "checker")
 			continue
 		}
+		bindingList = append(bindingList, TypeBinding{ Parameter: parameter.Name, Type: bound})
 		if parameter.Constraint != "" {
 			let members[] text = constraintMembers(mut context.Program, declaredUnit, parameter.Constraint, make(map[text] bool), parameter.Start, parameter.End)
 			let possible, parameterBound = context.TypeSets[bound]
@@ -6555,7 +6556,6 @@ fn specializeGenericCallable(context mut SemanticContext, callable ExpressionInf
 			} else if ! constraintContains(members, bound) {
 				reject(mut context.Program, context.Function.Path, context.Function.Source, callable.Start, callable.End, "EV102", "type argument " + bound + " does not satisfy " + parameter.Constraint, "checker")
 			}
-			if bound == "i32" || bound == "i64" || bound == "int" { integers = append(integers, IntegerBinding{ Parameter: parameter.Name, Type: bound})}
 		}
 	}
 	let expected[] text = functionParameters(declared.Signature)
@@ -6566,7 +6566,7 @@ fn specializeGenericCallable(context mut SemanticContext, callable ExpressionInf
 	for index := 0; index < len(results); index ++ { instantiateWithin(mut context.Program, results[index])}
 	var specialized ExpressionInfo = callable
 	specialized.Type = functionType(expected, results)
-	specialized.IntegerBindings = integers
+	specialized.TypeBindings = bindingList
 	return specialized
 }
 

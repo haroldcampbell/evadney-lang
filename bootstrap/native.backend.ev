@@ -56,6 +56,8 @@ type NativeCompiler struct {
 	TableEntries[] TableEntry
 	// Chains counts jump tables, to name the code after each.
 	Chains int
+	// Traps: some instruction branches to $overflow.
+	Traps bool
 }
 
 // Program is the decoded artifact. Instructions are read from Payload at
@@ -500,6 +502,43 @@ fn addWord(compiler mut NativeCompiler, register int, source int, word int) {
 		constant(mut compiler, 17, word)
 		emit(mut compiler, arm64.AddRegister(register, source, 17))
 	}
+}
+
+// addChecked is addWord for integers, whose sum must fit.
+fn addChecked(compiler mut NativeCompiler, register int, source int, word int) {
+	if word >= 0 && word <= 4095 { emit(mut compiler, arm64.AddSetImmediate(register, source, word))
+	} else if word < 0 && word >= - 4095 { emit(mut compiler, arm64.SubSetImmediate(register, source,-word))
+	} else {
+		constant(mut compiler, 17, word)
+		emit(mut compiler, arm64.AddSet(register, source, 17))
+	}
+	stopOnOverflow(mut compiler, arm64.Vs())
+}
+
+fn stopOnOverflow(compiler mut NativeCompiler, condition int) {
+	compiler.Traps = true
+	conditionalBranch(mut compiler, "$overflow", condition)
+}
+
+// overflowStop is where an integer operation goes when its result does not
+// fit: it writes the VM's message and leaves the process with code 2.
+fn overflowStop(compiler mut NativeCompiler) {
+	let message text = "runtime: i64 overflow\n"
+	mark(mut compiler, "$overflow")
+	constant(mut compiler, 0, 2)
+	let messageAt int = dataCString(mut compiler, message)
+	dataAddress(mut compiler, messageAt, 1)
+	constant(mut compiler, 2, len(message))
+	importPointer(mut compiler, 0, 16)
+	emit(mut compiler, arm64.CallRegister(16))
+	emit(mut compiler, arm64.MoveNot(0, 1))
+	let exitAt int = dataCString(mut compiler, "_exit")
+	dataAddress(mut compiler, exitAt, 1)
+	importPointer(mut compiler, 3, 16)
+	emit(mut compiler, arm64.CallRegister(16))
+	emit(mut compiler, arm64.Move(16, 0))
+	constant(mut compiler, 0, 2)
+	emit(mut compiler, arm64.CallRegister(16))
 }
 
 // element finds word index (tagged) of the block in slot base. It returns
@@ -1293,8 +1332,11 @@ fn hostCall(compiler mut NativeCompiler, program Program, state mut FunctionStat
 	return true
 }
 
-// arithmetic lowers ops 4-8 and 33-42 on tagged integers. The native
-// subset does not check overflow or division by zero, as before M55.
+// arithmetic lowers ops 4-8 and 33-42 on tagged integers. A sum,
+// difference or product that does not fit the tagged word, which holds 63
+// bits, stops the program (M71-ALIAS-02), and so does a checked left
+// shift (80). The shifts 36 and 37 of a program that uses native values,
+// shift counts and division by zero are not checked, as before M55.
 fn arithmetic(compiler mut NativeCompiler, state mut FunctionState, op int, a int, b int, c int) -> bool {
 	if outside(mut state, b) || outside(mut state, c) { return true}
 	let known bool = state.IsConst[c]
@@ -1303,17 +1345,23 @@ fn arithmetic(compiler mut NativeCompiler, state mut FunctionState, op int, a in
 		var delta int = value * 2
 		if op == 5 || op == 39 { delta =-delta}
 		let left int = use(mut compiler, mut state, b)
-		addWord(mut compiler, define(mut compiler, mut state, a), left, delta)
+		addChecked(mut compiler, define(mut compiler, mut state, a), left, delta)
 		return true
 	}
-	if known && (op == 6 || op == 40 || op == 36) {
+	if known && (op == 6 || op == 40 || op == 36 || op == 80) {
 		// x is 2n + 1, so (x - 1) << k is 2 * (n << k).
 		var shift int =-1
-		if op == 36 && value >= 0 && value < 63 { shift = value}
-		if op != 36 { for power := 0; power < 30; power ++ { if value == 1 << power { shift = power}}}
+		if(op == 36 || op == 80) && value >= 0 && value < 63 { shift = value}
+		if op == 6 || op == 40 { for power := 0; power < 30; power ++ { if value == 1 << power { shift = power}}}
 		if shift >= 0 {
 			emit(mut compiler, arm64.SubImmediate(16, use(mut compiler, mut state, b), 1))
-			if shift > 0 { emit(mut compiler, arm64.ShiftLeftBy(16, 16, shift))}
+			if shift > 0 && op == 36 { emit(mut compiler, arm64.ShiftLeftBy(16, 16, shift))
+			} else if shift > 0 {
+				emit(mut compiler, arm64.ShiftLeftBy(17, 16, shift))
+				emit(mut compiler, arm64.CompareShifted(16, 17, shift))
+				stopOnOverflow(mut compiler, arm64.Ne())
+				emit(mut compiler, arm64.Move(16, 17))
+			}
 			emit(mut compiler, arm64.AddImmediate(define(mut compiler, mut state, a), 16, 1))
 			return true
 		}
@@ -1322,12 +1370,26 @@ fn arithmetic(compiler mut NativeCompiler, state mut FunctionState, op int, a in
 	let right int = use(mut compiler, mut state, c)
 	if op == 4 || op == 38 {
 		let result int = define(mut compiler, mut state, a)
-		emit(mut compiler, arm64.AddRegister(result, left, right))
-		emit(mut compiler, arm64.SubImmediate(result, result, 1))
+		emit(mut compiler, arm64.SubImmediate(16, left, 1))
+		emit(mut compiler, arm64.AddSet(result, 16, right))
+		stopOnOverflow(mut compiler, arm64.Vs())
 	} else if op == 5 || op == 39 {
 		let result int = define(mut compiler, mut state, a)
-		emit(mut compiler, arm64.SubRegister(result, left, right))
-		emit(mut compiler, arm64.AddImmediate(result, result, 1))
+		emit(mut compiler, arm64.SubImmediate(16, right, 1))
+		emit(mut compiler, arm64.SubSet(result, left, 16))
+		stopOnOverflow(mut compiler, arm64.Vs())
+	} else if op == 6 || op == 40 {
+		// With left 2n + 1 and right 2m + 1, the word is 2nm + 1. x16 is
+		// the high half of (left - 1) * m and x17 its low half.
+		emit(mut compiler, arm64.SubImmediate(16, left, 1))
+		emit(mut compiler, arm64.ShiftRightBy(17, right, 1))
+		emit(mut compiler, arm64.MulHigh(16, 16, 17))
+		emit(mut compiler, arm64.MulSub(17, 17, left, 17))
+		emit(mut compiler, arm64.SubRegister(17, 31, 17))
+		emit(mut compiler, arm64.CompareShifted(16, 17, 63))
+		stopOnOverflow(mut compiler, arm64.Ne())
+		emit(mut compiler, arm64.Move(16, 17))
+		emit(mut compiler, arm64.AddImmediate(define(mut compiler, mut state, a), 16, 1))
 	} else if op == 33 {
 		emit(mut compiler, arm64.And(define(mut compiler, mut state, a), left, right))
 	} else if op == 34 {
@@ -1335,14 +1397,23 @@ fn arithmetic(compiler mut NativeCompiler, state mut FunctionState, op int, a in
 	} else if op == 35 {
 		emit(mut compiler, arm64.Xor(16, left, right))
 		emit(mut compiler, arm64.AddImmediate(define(mut compiler, mut state, a), 16, 1))
+	} else if op == 80 {
+		// Shifting back gives n again unless a bit was lost.
+		emit(mut compiler, arm64.SubImmediate(16, left, 1))
+		emit(mut compiler, arm64.ShiftRightBy(17, right, 1))
+		emit(mut compiler, arm64.ShiftLeft(16, 16, 17))
+		emit(mut compiler, arm64.ShiftRightSigned(17, 16, 17))
+		emit(mut compiler, arm64.AddImmediate(17, 17, 1))
+		emit(mut compiler, arm64.Compare(17, left))
+		stopOnOverflow(mut compiler, arm64.Ne())
+		emit(mut compiler, arm64.AddImmediate(define(mut compiler, mut state, a), 16, 1))
 	} else {
 		emit(mut compiler, arm64.ShiftRightBy(16, left, 1))
 		emit(mut compiler, arm64.ShiftRightBy(17, right, 1))
 		var instruction int =-1
-		if op == 6 || op == 40 { instruction = arm64.Mul(16, 16, 17)}
 		if op == 7 || op == 41 { instruction = arm64.SignedDiv(16, 16, 17)}
 		if op == 36 { instruction = arm64.ShiftLeft(16, 16, 17)}
-		if op == 37 { instruction = arm64.ShiftRightSigned(16, 16, 17)}
+		if op == 37 || op == 81 { instruction = arm64.ShiftRightSigned(16, 16, 17)}
 		if instruction == - 1 { return false}
 		emit(mut compiler, instruction)
 		retag(mut compiler, define(mut compiler, mut state, a), 16)
@@ -1430,7 +1501,7 @@ fn instruction(compiler mut NativeCompiler, program Program, state mut FunctionS
 		defineConstant(compiler, mut state, a, tagged(value))
 	} else if op == 3 || op == 96 {
 		copySlot(mut compiler, mut state, a, b)
-	} else if op >= 4 && op <= 7 || op >= 33 && op <= 41 {
+	} else if op >= 4 && op <= 7 || op >= 33 && op <= 41 || op == 80 || op == 81 {
 		return arithmetic(mut compiler, mut state, op, a, b, c)
 	} else if op == 9 || op == 44 {
 		let value int = use(mut compiler, mut state, b)
@@ -1478,7 +1549,7 @@ fn instruction(compiler mut NativeCompiler, program Program, state mut FunctionS
 		conditionalBranch(mut compiler, bodyLabel(state, inst.Target), relation(op))
 	} else if op == 32 || op == 43 {
 		let value int = use(mut compiler, mut state, b)
-		addWord(mut compiler, define(mut compiler, mut state, a), value, 2 * signed16(c))
+		addChecked(mut compiler, define(mut compiler, mut state, a), value, 2 * signed16(c))
 	} else if op == 20 {
 		if wide >= len(program.Texts) { return false}
 		if compiler.TextOffsets[wide] < 0 { compiler.TextOffsets[wide] = dataCString(mut compiler, program.Texts[wide])}
@@ -1634,6 +1705,7 @@ fn compileProgram(program Program) -> (NativeCompiler, bool) {
 			return compiler, false
 		}
 	}
+	if compiler.Traps{ overflowStop(mut compiler)}
 	if compiler.EncodingFailed{
 		raw.CLIErr("native backend: instruction operands do not fit the AArch64 form\n")
 		return compiler, false
@@ -1656,8 +1728,8 @@ fn decodeArtifact(data[] byte) -> (Program, bool) {
 	if data[8] != 3 || data[9] != 0 || data[10] != 11 || data[11] != 0 {
 		return reject("only ABF v3 artifacts are lowered; rebuild it with this ev")
 	}
-	let length int = u32(data, 12) | u32(data, 16) << 32
-	if length != len(data) - 52 { return reject("artifact length differs from its header")}
+	let length int = u32(data, 12)
+	if length != len(data) - 52 || u32(data, 16) != 0 { return reject("artifact length differs from its header")}
 	let payload[] byte = data[52:]
 	let digest[] byte = raw.SHA256(payload)
 	for index := 0; index < len(digest); index ++ { if digest[index] != data[20 + index]{ return reject("artifact digest differs from its header")}}
@@ -1697,9 +1769,10 @@ fn decodeArtifact(data[] byte) -> (Program, bool) {
 	for index := 0; index < counts[1]; index ++ {
 		let low int = u32(payload, offsets[1] + index * 8)
 		let high int = u32(payload, offsets[1] + index * 8 + 4)
-		var value int = low | high << 32
-		if high >= 2147483648 { value = low | (high - 4294967296) << 32}
-		program.Ints = append(program.Ints, value)
+		// The high half carries the sign; shifting it unsigned would leave i64.
+		var signed int = high
+		if high >= 2147483648 { signed = high - 4294967296}
+		program.Ints = append(program.Ints, low | signed << 32)
 	}
 	let names map[text] bool = make(map[text] bool)
 	for index := 0; index < counts[3]; index ++ {

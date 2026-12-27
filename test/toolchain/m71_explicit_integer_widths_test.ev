@@ -152,3 +152,17 @@ fn TestM71Case7119Conflicts() {
 fn TestM71Case7118Interpolation() {
 	prints("formats", "let b byte = 171\nlet s i32 = 255\nlet w i64 = 1099511627775\nlet n int = 7\ncli.Out($\"${b} ${b:08x} ${s} ${s:08x} ${w} ${w:12x} ${n:03x}\")", "171 000000ab 255 000000ff 1099511627775   ffffffffff 007")
 }
+
+// Case 7108: decoders that relied on wrapping read the same values, and
+// refuse a length that wraps instead of stopping.
+fn TestM71Case7108Decoders() {
+	let head text = "module main\nuse std.cli\nuse std.wire\n\nfn show(format wire.Format, data []byte) {\nlet got = wire.Decode(format, data, 100, 4)\ncli.Out($\"${got.Status == wire.Status.OK} ${got.Record.ID}\\n\")\n}\nfn round(format wire.Format, id i32) {\nlet data, ok = wire.Encode(format, wire.Record{ID: id, Name: \"n\"})\nshow(format, data)\n}\nfn main() -> i32 {\n"
+	let body text = "show(wire.Format.Protobuf, []byte{8, 251, 255, 255, 255, 255, 255, 255, 255, 255, 1})\nshow(wire.Format.Protobuf, []byte{18, 251, 255, 255, 255, 255, 255, 255, 255, 255, 1})\nshow(wire.Format.Protobuf, []byte{8, 255, 255, 255, 255, 255, 255, 255, 255, 127})\nround(wire.Format.Gob, -2147483648)\nround(wire.Format.Gob, 2147483647)\n"
+	fixture_support.WriteText("decoders.ev", head + body + "return 0\n}\n")
+	fixture_support.Run([] text { "build", "-o", "decoders.evb", "decoders.ev"}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", "decoders.evb"}, 0)
+	fixture_support.Require(ran.Stdout == "true -5\nfalse 0\nfalse 0\ntrue -2147483648\ntrue 2147483647\n0\n", "7108: " + ran.Stdout)
+	fixture_support.WriteText("length.ev", "module main\n\nfn main() -> i32 {\nvar xs [99999999999999999999]i32\nreturn 0\n}\n")
+	let long test.CommandResult = fixture_support.Run([] text { "build", "-o", "length.evb", "length.ev"}, 1)
+	fixture_support.Require(long.Stderr == "length.ev:4:9: EV101: array length out of i64 range\n", "7108: " + long.Stderr)
+}

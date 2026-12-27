@@ -88,7 +88,12 @@ fn decode(word int, offset int) -> (text, text, text) {
 	if triple == 2596277248 { return "sdiv", threeRegisters(rd, rn, rm), ""}
 	if triple == 2596282368 { return "lsl", threeRegisters(rd, rn, rm), ""}
 	if triple == 2596284416 { return "asr", threeRegisters(rd, rn, rm), ""}
-	if triple == 3942645760 { return "cmp", x(rn) + ", " + x(rm), ""}
+	if triple == 3942645760 && rd == 31 { return "cmp", x(rn) + ", " + x(rm), ""}
+	if triple == 3942645760 { return "subs", threeRegisters(rd, rn, rm), ""}
+	if triple == 2868903936 { return "adds", threeRegisters(rd, rn, rm), ""}
+	if triple == 2604694528 { return "smulh", threeRegisters(rd, rn, rm), ""}
+	if word & 4292902912 == 2600501248 { return "msub", threeRegisters(rd, rn, rm) + ", " + x(word >> 10 & 31), ""}
+	if word & 4292870175 == 3951034399 { return "cmp", x(rn) + ", " + x(rm) + ", asr " + immediate(word >> 10 & 63), ""}
 	if triple == 4167071744 { return "ldr", x(rd) + ", [" + base(rn) + ", " + x(rm) + ", lsl #3]", ""}
 	if word & 4290837504 == 2470509568 { return "asr", x(rd) + ", " + x(rn) + ", " + immediate(word >> 16 & 63), ""}
 	if word & 4290772992 == 3544186880 && (word >> 16 & 63) == ((word >> 10 & 63) + 1 & 63) {
@@ -119,7 +124,9 @@ fn decode(word int, offset int) -> (text, text, text) {
 	if immediateForm == 3103784960 { return "str", memory(w(rd), rn, imm12 * 4), ""}
 	if immediateForm == 3506438144 { return "sub", base(rd) + ", " + base(rn) + ", " + immediate(imm12), ""}
 	if immediateForm == 3510632448 { return "sub", base(rd) + ", " + base(rn) + ", " + immediate(imm12) + ", lsl #12", ""}
-	if immediateForm == 4043309056 { return "cmp", base(rn) + ", " + immediate(imm12), ""}
+	if immediateForm == 4043309056 && rd == 31 { return "cmp", base(rn) + ", " + immediate(imm12), ""}
+	if immediateForm == 4043309056 { return "subs", x(rd) + ", " + base(rn) + ", " + immediate(imm12), ""}
+	if immediateForm == 2969567232 { return "adds", x(rd) + ", " + base(rn) + ", " + immediate(imm12), ""}
 	if immediateForm == 1895825408 { return "cmp", w(rn) + ", " + immediate(imm12), ""}
 	if immediateForm == 4181721088 { return "ldr", memory(x(rd), rn, imm12 * 8), ""}
 	if immediateForm == 4177526784 { return "str", memory(x(rd), rn, imm12 * 8), ""}

@@ -134,7 +134,7 @@ fn decodeProtobuf(data[] byte, maxString int) -> DecodeResult{
 		if field == 1 {
 			var value int = 0
 			value, next, ok = readVarint(data, cursor)
-			if ! ok || kind != 0 { return DecodeResult{ Status: Status.Malformed}}
+			if ! ok || kind != 0 || ! fitsI32(value) { return DecodeResult{ Status: Status.Malformed}}
 			record.ID = i32(value)
 			cursor = next
 		} else if field == 2 {
@@ -178,7 +178,10 @@ fn readVarint(data[] byte, cursor int) -> (int, int, bool) {
 	for shift < 64 && position < len(data) {
 		let current byte = data[position]
 		position ++
-		value = value | int(current & 127) << shift
+		// The tenth byte holds bit 63, the sign.
+		if shift == 63 {
+			if current & 1 == 1 { value = value | -9223372036854775808}
+		} else { value = value | int(current & 127) << shift}
 		if current < 128 { return value, position, true}
 		shift += 7
 	}
@@ -190,7 +193,7 @@ fn readBytes(data[] byte, cursor int, limit int) -> ([] byte, int, Status) {
 	var start int = 0
 	var ok bool = false
 	length, start, ok = readVarint(data, cursor)
-	if ! ok || length > len(data) - start { return[] byte {}, cursor, Status.Malformed}
+	if ! ok || length < 0 || length > len(data) - start { return[] byte {}, cursor, Status.Malformed}
 	if length > limit { return[] byte {}, cursor, Status.Limit}
 	return data[start: start + length], start + length, Status.OK
 }
@@ -209,7 +212,8 @@ fn skipProtobuf(data[] byte, cursor int, kind int) -> (int, bool) {
 		var start int = 0
 		var ok bool = false
 		length, start, ok = readVarint(data, cursor)
-		return start + length, ok && length <= len(data) - start
+		if ! ok || length < 0 || length > len(data) - start { return cursor, false}
+		return start + length, true
 	}
 	if kind == 5 { return cursor + 4, cursor + 4 <= len(data)}
 	return cursor, false
@@ -414,7 +418,7 @@ fn decodeGob(data[] byte, maxString int) -> DecodeResult{
 	for cursor < len(data) {
 		var delta int = 0
 		delta, cursor, ok = readGobUint(data, cursor)
-		if ! ok { return DecodeResult{ Status: Status.Malformed}}
+		if ! ok || delta < 0 { return DecodeResult{ Status: Status.Malformed}}
 		if delta == 0 {
 			if cursor != len(data) { return DecodeResult{ Status: Status.Malformed}}
 			return DecodeResult{ Record: record, Status: Status.OK}
@@ -423,12 +427,12 @@ fn decodeGob(data[] byte, maxString int) -> DecodeResult{
 		if field == 0 {
 			var encoded int = 0
 			encoded, cursor, ok = readGobUint(data, cursor)
-			if ! ok { return DecodeResult{ Status: Status.Malformed}}
+			if ! ok || ! fitsI32(decodeSigned(encoded)) { return DecodeResult{ Status: Status.Malformed}}
 			record.ID = i32(decodeSigned(encoded))
 		} else if field == 1 {
 			var stringLength int = 0
 			stringLength, cursor, ok = readGobUint(data, cursor)
-			if ! ok || stringLength > len(data) - cursor { return DecodeResult{ Status: Status.Malformed}}
+			if ! ok || stringLength < 0 || stringLength > len(data) - cursor { return DecodeResult{ Status: Status.Malformed}}
 			if stringLength > maxString { return DecodeResult{ Status: Status.Limit}}
 			record.Name = text(data[cursor: cursor + stringLength])
 			cursor += stringLength
@@ -466,9 +470,13 @@ fn readGobUint(data[] byte, cursor int) -> (int, int, bool) {
 	let width int = 256 - first
 	if width <= 0 || width > 8 || position + width > len(data) { return 0, position, false}
 	var value int = 0
+	// Eight bytes hold a whole word, whose first bit is the sign.
+	if width == 8 && data[position] >= 128 { value = -1}
 	for index := 0; index < width; index ++ { value = value << 8 | int(data[position + index])}
 	return value, position + width, true
 }
+
+fn fitsI32(value int) -> bool { return value >= - 2147483648 && value <= 2147483647}
 
 fn encodeSigned(value int) -> int {
 	if value < 0 { return(-value << 1) - 1}
@@ -476,7 +484,7 @@ fn encodeSigned(value int) -> int {
 }
 
 fn decodeSigned(value int) -> int {
-	if value & 1 == 1 { return-((value + 1) >> 1)}
+	if value & 1 == 1 { return-(value >> 1) - 1}
 	return value >> 1
 }
 

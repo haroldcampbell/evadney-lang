@@ -5342,14 +5342,16 @@ fn vmNewMap(kind int) -> int {
 }
 
 fn vmHash(kind int, key int) -> int {
-	var hash int = native.Tag(native.RawAnd(native.RawXor(key, native.RawShiftRight(key, native.Untag(31))), native.Untag(1073741823)))
+	// The products wrap, so they are raw words.
+	var mixed int = native.RawAnd(native.RawXor(key, native.RawShiftRight(key, native.Untag(31))), native.Untag(1073741823))
 	if kind == 2 {
 		let value int = key
 		let length int = vmLength(value)
-		hash = length
-		for index := 0; index < length; index ++ { hash = hash * 31 + native.LoadU8(native.PointerAdd(value, 8 + index))}
+		let factor int = native.Untag(31)
+		mixed = native.Untag(length)
+		for index := 0; index < length; index ++ { mixed = native.RawAdd(native.RawMul(mixed, factor), native.Untag(native.LoadU8(native.PointerAdd(value, 8 + index))))}
 	}
-	hash = hash * 1000003
+	let hash int = native.Tag(native.RawMul(mixed, native.Untag(1000003)))
 	return hash ^ (hash >> 20)
 }
 

@@ -2344,14 +2344,15 @@ fn parseTypeSyntax(cursor mut Cursor) -> TypeSyntax{
 		advance(mut cursor)
 		var size text = ""
 		if cursor.Token.Class == "number" {
-			if ! decimalLiteral(cursor.Token.Value) { fail(mut cursor, cursor.Token.Start, cursor.Token.End, "array length must be a decimal integer")}
+			if ! decimalLiteral(cursor.Token.Value) { fail(mut cursor, cursor.Token.Start, cursor.Token.End, "array length must be a decimal integer")
+			} else if ! decimalMagnitudeFits(cursor.Token.Value, "9223372036854775807") { fail(mut cursor, cursor.Token.Start, cursor.Token.End, "array length out of i64 range")}
 			size = cursor.Token.Value
 			advance(mut cursor)
 		}
 		expect(mut cursor, "]")
 		let element TypeSyntax = parseTypeSyntax(mut cursor)
 		var length int =-1
-		if size != "" { length = decimal(size)}
+		if size != "" && ! cursor.Failed{ length = decimal(size)}
 		return TypeSyntax{ Kind: "slice", Canonical: "[" + size + "]" + element.Canonical, Length: length, Arguments: [] TypeSyntax{ element}}
 	}
 	if cursor.Token.Value == "map" {

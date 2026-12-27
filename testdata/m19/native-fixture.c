@@ -22,6 +22,12 @@ static void record_load(void) {
 int32_t signed_identity(int32_t input) { return input; }
 uint32_t unsigned_max(void) { return UINT32_MAX; }
 uint32_t unsigned_identity(uint32_t input) { return input; }
+int8_t byte_negate(int8_t input) { return (int8_t)-input; }
+uint8_t byte_not(uint8_t input) { return (uint8_t)~input; }
+int16_t short_sum(int16_t left, int16_t right) { return (int16_t)(left + right); }
+uint64_t size_half(uint64_t input) { return input / 2; }
+uint64_t size_not(uint64_t input) { return ~input; }
+int64_t mixed(int8_t a, uint16_t b, int32_t c, uint32_t d, int64_t e) { return a + b + c + (int64_t)d + e; }
 int32_t release_count(void) { return releases; }
 int32_t use_count(void) { return uses; }
 

@@ -1,0 +1,33 @@
+module main
+use std.authority
+use std.cli
+use std.ffi
+
+// Case 7162: verify-darwin.py calls native-fixture.c with every width.
+
+type ForeignScope enum<authority.Scope> { C: "ffi.c"}
+
+fn call(symbol text, signature text, arguments[] ffi.Value) -> text {
+	let grant, _ = authority.Request(ForeignScope.C)
+	let result = ffi.Invoke(grant, ffi.Binding{ Library: "fixture", ABI: "1.0.0", Symbol: symbol, Signature: signature}, arguments)
+	let value = result.Value
+	match value {
+		I8(number) { return text(number)}
+		U8(number) { return text(number)}
+		I16(number) { return text(number)}
+		I64(number) { return text(number)}
+		U64(number) { return text(number)}
+		default { return "no value"}
+	}
+}
+
+fn main() -> i32 {
+	cli.Out(call("byte_negate", "(i8)->i8", [] ffi.Value{ ffi.Value.I8(7)}) + " ")
+	cli.Out(call("byte_not", "(u8)->u8", [] ffi.Value{ ffi.Value.U8(5)}) + " ")
+	cli.Out(call("short_sum", "(i16,i16)->i16", [] ffi.Value{ ffi.Value.I16(-400), ffi.Value.I16(100)}) + " ")
+	cli.Out(call("size_half", "(u64)->u64", [] ffi.Value{ ffi.Value.U64(18446744073709551615)}) + " ")
+	cli.Out(call("size_not", "(u64)->u64", [] ffi.Value{ ffi.Value.U64(0)}) + " ")
+	let mixed = [] ffi.Value{ ffi.Value.I8(-1), ffi.Value.U16(65535), ffi.Value.I32(-1), ffi.Value.U32(4294967295), ffi.Value.I64(0)}
+	cli.Out(call("mixed", "(i8,u16,i32,u32,i64)->i64", mixed) + "\n")
+	return 0
+}

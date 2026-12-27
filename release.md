@@ -6,6 +6,36 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M71 · Every integer width
+
+- **New types: `i8`, `i16`, `u8`, `u16`, `u32` and `u64`.** `u8` is another
+  name for `byte`. Each stops with `runtime: <type> overflow` when a result
+  leaves its range. Slices and arrays of 8-, 16- and 32-bit types are packed.
+- **A value widens by itself** to a type that holds all its values: `u8` to
+  `i16`, `u32` to `i64`. Every other conversion is written, `i8(x)`, and stops
+  if the value does not fit. `i8 + u8` and `u64 + i64` need a conversion.
+- **`~x`** gives the complement in `x`'s type.
+- **Changed: `<<` on a `byte` drops the bits shifted out,** as it does for
+  every unsigned type. It used to stop. A signed `<<` still stops.
+- **`Integer` now names all eight types,** so a generic function over it can't
+  negate its values. Constrain it to signed types to use unary `-`.
+- **`enum<T>` and `switch` take any integer type.**
+- **`std.bits`** gains `WrappingAdd`, `WrappingSub`, `WrappingMul`,
+  `CheckedAdd`, `CheckedSub`, `CheckedMul`, `SaturatingAdd` and `SaturatingSub`.
+- **`std.json`** gains `I8` to `I64` and `U8` to `U64`, and the status `Range`.
+- **`std.text`** parses and formats each type: `ParseU8`, `ParseU64`,
+  `FormatU64`, `FormatNumberU64` and others.
+- **Changed: `std.ffi` arguments and results are `ffi.Value`,** an enum with a
+  variant for each type. A signature names up to five integer arguments of any
+  width. A value of another type is `InvalidArguments`. Write
+  `[]ffi.Value{ffi.Value.I32(1)}` for `[]i64{1}`, and read a result with `match`.
+- **Fixed:** copying an `ffi.Handle` stopped the program with
+  `invalid record copy`.
+- **Fixed:** a literal past `i32` works as an `i64` map key.
+- **Fixed:** a type mismatch on a value typed `any` says `i64`, not `int`.
+- A function of your own named like a new type, such as `u16`, must be renamed.
+- Artifacts are generation 8. Rebuild older ones.
+
 ## M71 · `int` and `:=` are removed
 
 `int` and `:=` are gone. Both changes break source; the migration release

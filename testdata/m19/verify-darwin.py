@@ -69,6 +69,12 @@ def verify_fixture(runner, fixtures, work, environment, legacy_runner):
         "read_owned": "(handle)->i32:Fixture",
         "read_other": "(handle)->i32:Other",
         "release": "(release)->void:Fixture",
+        "byte_negate": "(i8)->i8",
+        "byte_not": "(u8)->u8",
+        "short_sum": "(i16,i16)->i16",
+        "size_half": "(u64)->u64",
+        "size_not": "(u64)->u64",
+        "mixed": "(i8,u16,i32,u32,i64)->i64",
     }
     policy = Path(environment["EV_FFI_POLICY"])
     write_policy(policy, "fixture", library, "1.0.0", bindings)
@@ -107,6 +113,11 @@ def verify_fixture(runner, fixtures, work, environment, legacy_runner):
     write_policy(policy, "fixture", library, "1.0.0", bindings)
     result = run([runner, "run", artifact, "--", "live"], environment=environment)
     assert result.stdout == "42\n", result.stdout
+    # M71-LIB-03: every width, and mixed arguments.
+    typed = work / "typed.evb"
+    run([runner, "build", "-o", typed, fixtures.parent / "m71-explicit-integer-widths/foreign.ev"])
+    result = run([runner, "run", typed], environment=environment)
+    assert result.stdout == "-7 250 -300 9223372036854775807 18446744073709551615 4295032828\n0\n", result.stdout
     if legacy_runner:
         rejected = run([legacy_runner, "run", artifact], environment=environment, exit_code=2)
         assert "unsupported Evadney" in rejected.stderr, rejected.stderr

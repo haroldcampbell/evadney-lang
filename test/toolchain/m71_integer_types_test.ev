@@ -218,6 +218,62 @@ fn TestM71Case7152Printing() {
 		let type Range = types[index]
 		prints("print" + type.Name, "let a " + type.Name + " = " + type.Most + "\nlet b " + type.Name + " = 10\ncli.Out($\"${a} ${b:x} ${b:06} ${b:>4} ${b:+}\" + \" \" + a + \" \" + text(a) + \"\\n\")", type.Most + " a 000010   10 +10 " + type.Most + " " + type.Most + "\n")
 	}
+	prints("top", "let u u64 = 18446744073709551615\ncli.Out($\"${u:x} ${u:#b} ${u:022} ${u:+}\\n\")", "ffffffffffffffff 0b1111111111111111111111111111111111111111111111111111111111111111 0018446744073709551615 +18446744073709551615\n")
+}
+
+// Case 7160: std.bits arithmetic that does not stop.
+fn TestM71Case7160Bits() {
+	let types = ranges()
+	for var index = 0; index < len(types); index ++ {
+		let type Range = types[index]
+		let body text = "let a " + type.Name + " = " + type.Most + "\nlet z " + type.Name + " = " + type.Least + "\nlet sum, sumFits = bits.CheckedAdd(a, 1)\nlet same, sameFits = bits.CheckedAdd(a, 0)\nlet less, lessFits = bits.CheckedSub(z, 1)\nlet twice, twiceFits = bits.CheckedMul(a, 2)\ncli.Out($\"${bits.WrappingAdd(a, 1) == z} ${bits.WrappingSub(z, 1) == a} ${bits.WrappingAdd(bits.WrappingMul(a, 2), 2) == a - a} ${bits.SaturatingAdd(a, 1) == a} ${bits.SaturatingSub(z, 1) == z} ${sum}${sumFits} ${same == a}${sameFits} ${less}${lessFits} ${twice}${twiceFits}\\n\")"
+		printsWith("bits" + type.Name, "use std.bits", body, "true true true true true 0false truetrue 0false 0false\n")
+	}
+	printsWith("signs", "use std.bits", "let a i8 = -100\nlet b i8 = 100\ncli.Out($\"${bits.SaturatingAdd(a, -100)} ${bits.SaturatingSub(b, -100)} ${bits.SaturatingAdd(a, b)} ${bits.WrappingMul(b, 3)}\\n\")", "-128 127 0 44\n")
+}
+
+// Case 7161: std.json reads an integer of a wanted type.
+fn TestM71Case7161JSON() {
+	let head text = "use std.json\nfn name(status json.Status) -> text {\nif status == json.Status.Ok { return \"Ok\"}\nif status == json.Status.Range { return \"Range\"}\nif status == json.Status.WrongType { return \"WrongType\"}\nreturn \"other\"}\nfn one(input text) -> json.Value { let value, _ = json.Parse(input, json.DefaultLimits())\nreturn value}\n"
+	let names[] text = [] text { "I8", "I16", "I32", "I64", "U8", "U8", "U16", "U32", "U64"}
+	let types = ranges()
+	for var index = 0; index < len(types); index ++ {
+		let type Range = types[index]
+		let call text = "json." + names[index]
+		printsWith("json" + type.Name, head, "let a, s = " + call + "(one(\"" + type.Most + "\"))\nlet b, t = " + call + "(one(\"" + past(type.Most) + "\"))\nlet c, u = " + call + "(one(\"\\\"a\\\"\"))\nlet d, v = " + call + "(one(\"1.5\"))\nlet e, w = " + call + "(one(\"" + type.Least + "\"))\nlet f, x = " + call + "(one(\"-99999999999999999999\"))\ncli.Out($\"${a}${name(s)} ${b}${name(t)} ${c}${name(u)} ${d}${name(v)} ${e}${name(w)} ${f}${name(x)}\\n\")",
+		type.Most + "Ok 0Range 0WrongType 0WrongType " + type.Least + "Ok 0Range\n")
+	}
+}
+
+// Case 7162: a std.ffi argument must have the signature's type. The calls
+// themselves are tested by testdata/m19/verify-darwin.py, which needs a C
+// compiler. Without a policy a well-typed call is Denied (2).
+fn TestM71Case7162ForeignArguments() {
+	let head text = "use std.authority\nuse std.enums\nuse std.ffi\ntype ForeignScope enum<authority.Scope> { C: \"ffi.c\"}\nfn call(signature text, values []ffi.Value) -> i64 {\nlet grant, _ = authority.Request(ForeignScope.C)\nlet result = ffi.Invoke(grant, ffi.Binding{Library: \"l\", ABI: \"1\", Symbol: \"s\", Signature: signature}, values)\nif result.Value != ffi.Value.None { return -1}\nreturn enums.Value(result.Outcome)}\n"
+	let calls[] text = [] text { "\"(i32)->i32\", []ffi.Value{ffi.Value.I32(1)}", "\"(i32)->i32\", []ffi.Value{ffi.Value.I64(1)}", "\"(i32)->i32\", []ffi.Value{}", "\"(u64)->u64\", []ffi.Value{ffi.Value.U64(18446744073709551615)}",
+		"\"(i8,u16,u8)->void\", []ffi.Value{ffi.Value.I8(-1), ffi.Value.U16(1), ffi.Value.U8(1)}", "\"(i8,u16)->void\", []ffi.Value{ffi.Value.U16(1), ffi.Value.I8(1)}", "\"(int)->void\", []ffi.Value{ffi.Value.I64(1)}", "\"()->i16\", []ffi.Value{ffi.Value.None}",
+		"\"(i64,i64,i64,i64,i64,i64)->void\", []ffi.Value{}"}
+	var body text = ""
+	for var index = 0; index < len(calls); index ++ { body += "cli.Out(text(call(" + calls[index] + ")) + \" \")\n"}
+	fixture_support.WriteText("calls.ev", source(head, body))
+	fixture_support.Run([] text { "build", "-o", "calls.evb", "calls.ev"}, 0)
+	let ran test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "run", "calls.evb"}, Environment: [] text { "EV_CAPABILITIES=ffi.c", "EV_FFI_POLICY"}})
+	fixture_support.Require(ran.ExitStatus == 0 && ran.Stdout == "2 5 5 2 2 5 0 5 0 0\n", "7162: " + ran.Stdout + ran.Stderr)
+}
+
+// Case 7163: std.text parses and formats every type.
+fn TestM71Case7163Text() {
+	let names[] text = [] text { "I8", "I16", "", "", "U8", "U8", "U16", "U32", "U64"}
+	let types = ranges()
+	for var index = 0; index < len(types); index ++ {
+		if names[index] == "" { continue}
+		let type Range = types[index]
+		let call text = "text.Parse" + names[index]
+		let status text = " == text.ParseIntStatus."
+		printsWith("text" + type.Name, "use std.text", "let a, s = " + call + "(\"" + type.Most + "\")\nlet b, t = " + call + "(\"" + past(type.Most) + "\")\nlet c, u = " + call + "(\"1x\")\nlet d, v = " + call + "(\"" + type.Least + "\")\nlet e, w = " + call + "(\"-99999999999999999999\")\ncli.Out($\"${a} ${s" + status + "Ok} ${b} ${t" + status + "OutOfRange} ${c} ${u" + status + "InvalidSyntax} ${d} ${v" + status + "Ok} ${e} ${w" + status + "OutOfRange}\\n\")",
+		type.Most + " true 0 true 0 true " + type.Least + " true 0 true\n")
+	}
+	printsWith("bases64", "use std.text", "let u u64 = 18446744073709551615\nlet a, s = text.ParseU64Base(\"FFFFffffFFFFffff\", text.Base.Hex)\nlet b, t = text.ParseU64Literal(\"0xffff_ffff_ffff_ffff\")\nlet c, v = text.ParseU64Base(\"10000000000000000\", text.Base.Hex)\ncli.Out(text.FormatU64(u) + \" \" + text.FormatU64Base(u, text.Base.Octal) + \" \" + text.FormatNumberU64(u, text.Spec{Width: 22}) + $\" ${a == u} ${b == u} ${c} ${v == text.ParseIntStatus.OutOfRange}\\n\")", "18446744073709551615 1777777777777777777777   18446744073709551615 true true 0 true\n")
 }
 
 // The packed names are the same type: u8 is byte in every position.

@@ -112,6 +112,42 @@ fn ParseI64(value text) -> (i64, ParseI64Status) {
 }
 
 fn FormatI64(value i64) -> text { return "" + value}
+fn FormatU64(value u64) -> text { return "" + value}
+
+// parseWithin parses a decimal from low to high, for a type below 64 bits.
+fn parseWithin(value text, low i64, high i64) -> (i64, ParseIntStatus) {
+	let parsed, status = ParseI64(value)
+	if status == ParseI64Status.InvalidSyntax{ return 0, ParseIntStatus.InvalidSyntax}
+	if status == ParseI64Status.OutOfRange || parsed < low || parsed > high { return 0, ParseIntStatus.OutOfRange}
+	return parsed, ParseIntStatus.Ok
+}
+
+fn ParseI8(value text) -> (i8, ParseIntStatus) {
+	let parsed, status = parseWithin(value,-128, 127)
+	return i8(parsed), status
+}
+
+fn ParseI16(value text) -> (i16, ParseIntStatus) {
+	let parsed, status = parseWithin(value,-32768, 32767)
+	return i16(parsed), status
+}
+
+fn ParseU8(value text) -> (u8, ParseIntStatus) {
+	let parsed, status = parseWithin(value, 0, 255)
+	return u8(parsed), status
+}
+
+fn ParseU16(value text) -> (u16, ParseIntStatus) {
+	let parsed, status = parseWithin(value, 0, 65535)
+	return u16(parsed), status
+}
+
+fn ParseU32(value text) -> (u32, ParseIntStatus) {
+	let parsed, status = parseWithin(value, 0, 4294967295)
+	return u32(parsed), status
+}
+
+fn ParseU64(value text) -> (u64, ParseIntStatus) { return ParseU64Base(value, Base.Decimal)}
 
 fn HasPrefix(value text, prefix text) -> bool {
 	return len(prefix) <= len(value) && value[: len(prefix)] == prefix
@@ -326,6 +362,26 @@ fn FormatI64Base(value i64, base Base) -> text {
 	return digits
 }
 
+fn FormatU64Base(value u64, base Base) -> text {
+	let buffer[] byte = make([] byte, 64)
+	return text(buffer[writeUnsigned(mut buffer, 64, value, u64(radixOf(base)), false):])
+}
+
+// writeUnsigned is writeMagnitude for a u64.
+fn writeUnsigned(buffer mut []byte, end i64, value u64, radix u64, upper bool) -> i64 {
+	var digitSet text = "0123456789abcdef"
+	if upper { digitSet = "0123456789ABCDEF"}
+	var rest u64 = value
+	var at i64 = end
+	for {
+		at --
+		buffer[at] = digitSet[rest % radix]
+		rest = rest / radix
+		if rest == 0 { break}
+	}
+	return at
+}
+
 fn FormatIntBase(value i64, base Base) -> text { return FormatI64Base(value, base)}
 
 fn digitValue(value byte) -> i64 {
@@ -352,18 +408,43 @@ fn accumulate(value text, start i64, radix i64, negative bool) -> (i64, ParseInt
 	return-total, ParseIntStatus.Ok
 }
 
+// accumulateUnsigned is accumulate for a u64; a negative value other than
+// zero is out of range.
+fn accumulateUnsigned(value text, start i64, radix u64, negative bool) -> (u64, ParseIntStatus) {
+	var total u64 = 0
+	for var index = start; index < len(value); index ++ {
+		if value[index] != '_' {
+			let digit u64 = u64(digitValue(value[index]))
+			if total >(18446744073709551615 - digit) / radix { return 0, ParseIntStatus.OutOfRange}
+			total = total * radix + digit
+		}
+	}
+	if negative && total > 0 { return 0, ParseIntStatus.OutOfRange}
+	return total, ParseIntStatus.Ok
+}
+
 fn signLength(value text) -> i64 {
 	if len(value) > 0 && (value[0] == '-' || value[0] == '+') { return 1}
 	return 0
 }
 
+fn hasDigits(value text, start i64, radix i64) -> bool {
+	if start == len(value) { return false}
+	for var index = start; index < len(value); index ++ { if digitValue(value[index]) >= radix { return false}}
+	return true
+}
+
+fn ParseU64Base(value text, base Base) -> (u64, ParseIntStatus) {
+	let radix i64 = radixOf(base)
+	let start i64 = signLength(value)
+	if ! hasDigits(value, start, radix) { return 0, ParseIntStatus.InvalidSyntax}
+	return accumulateUnsigned(value, start, u64(radix), start == 1 && value[0] == '-')
+}
+
 fn ParseIntBase(value text, base Base) -> (i64, ParseIntStatus) {
 	let radix i64 = radixOf(base)
 	let start i64 = signLength(value)
-	if start == len(value) { return 0, ParseIntStatus.InvalidSyntax}
-	for var index = start; index < len(value); index ++ {
-		if digitValue(value[index]) >= radix { return 0, ParseIntStatus.InvalidSyntax}
-	}
+	if ! hasDigits(value, start, radix) { return 0, ParseIntStatus.InvalidSyntax}
 	return accumulate(value, start, radix, start == 1 && value[0] == '-')
 }
 
@@ -371,6 +452,21 @@ fn ParseIntBase(value text, base Base) -> (i64, ParseIntStatus) {
 // 0x, 0o or 0b in either case, single '_' between digits or after the
 // prefix, and no leading zero on a decimal.
 fn ParseIntLiteral(value text) -> (i64, ParseIntStatus) {
+	let start, radix = literalDigits(value)
+	if radix == 0 { return 0, ParseIntStatus.InvalidSyntax}
+	return accumulate(value, start, radix, value[0] == '-')
+}
+
+// ParseU64Literal is ParseIntLiteral for a u64.
+fn ParseU64Literal(value text) -> (u64, ParseIntStatus) {
+	let start, radix = literalDigits(value)
+	if radix == 0 { return 0, ParseIntStatus.InvalidSyntax}
+	return accumulateUnsigned(value, start, u64(radix), value[0] == '-')
+}
+
+// literalDigits checks an integer literal's syntax and returns where its
+// digits start and their base, 0 if it is invalid.
+fn literalDigits(value text) -> (i64, i64) {
 	let signed i64 = signLength(value)
 	var start i64 = signed
 	var radix i64 = 10
@@ -380,7 +476,7 @@ fn ParseIntLiteral(value text) -> (i64, ParseIntStatus) {
 		if marker == 'x' || marker == 'X' { radix = 16}
 		if marker == 'o' || marker == 'O' { radix = 8}
 		if marker == 'b' || marker == 'B' { radix = 2}
-		if radix == 10 { return 0, ParseIntStatus.InvalidSyntax}
+		if radix == 10 { return 0, 0}
 		start += 2
 		afterPrefix = true
 	}
@@ -388,18 +484,18 @@ fn ParseIntLiteral(value text) -> (i64, ParseIntStatus) {
 	var previousUnderscore bool = afterPrefix
 	for var index = start; index < len(value); index ++ {
 		if value[index] == '_' {
-			if previousUnderscore && !(afterPrefix && index == start) { return 0, ParseIntStatus.InvalidSyntax}
-			if digits == 0 && ! afterPrefix { return 0, ParseIntStatus.InvalidSyntax}
-			if index > start && value[index - 1] == '_' { return 0, ParseIntStatus.InvalidSyntax}
+			if previousUnderscore && !(afterPrefix && index == start) { return 0, 0}
+			if digits == 0 && ! afterPrefix { return 0, 0}
+			if index > start && value[index - 1] == '_' { return 0, 0}
 			previousUnderscore = true
 		} else {
-			if digitValue(value[index]) >= radix { return 0, ParseIntStatus.InvalidSyntax}
+			if digitValue(value[index]) >= radix { return 0, 0}
 			digits ++
 			previousUnderscore = false
 		}
 	}
-	if digits == 0 || previousUnderscore { return 0, ParseIntStatus.InvalidSyntax}
-	return accumulate(value, start, radix, signed == 1 && value[0] == '-')
+	if digits == 0 || previousUnderscore { return 0, 0}
+	return start, radix
 }
 
 // scalarLength is the byte length of the valid UTF-8 sequence at at, or 0.
@@ -519,7 +615,16 @@ fn scalarText(value i64) -> text {
 	return text(four)
 }
 
-fn FormatNumber(value i64, spec Spec) -> text {
+fn FormatNumber(value i64, spec Spec) -> text { return formatNumber(value, 0, spec)}
+
+// FormatNumberU64 is FormatNumber for a u64.
+fn FormatNumberU64(value u64, spec Spec) -> text {
+	if value <= 9223372036854775807 { return formatNumber(i64(value), 0, spec)}
+	return formatNumber(0, value, spec)
+}
+
+// formatNumber formats value, or large when it is not zero.
+fn formatNumber(value i64, large u64, spec Spec) -> text {
 	if spec.Style == Style.Char{
 		return padMeasured(scalarText(value), 1, spec.Width, spec.Fill, alignOr(spec.Align, Align.Left))
 	}
@@ -545,7 +650,9 @@ fn FormatNumber(value i64, spec Spec) -> text {
 	if spec.Zero{ width = clampWidth(spec.Width)}
 	let size i64 = 67 + width
 	let buffer[] byte = make([] byte, size)
-	var at i64 = writeMagnitude(mut buffer, size, value, radix, spec.Style == Style.UpperHex)
+	var at i64 = 0
+	if large > 0 { at = writeUnsigned(mut buffer, size, large, u64(radix), spec.Style == Style.UpperHex)
+	} else { at = writeMagnitude(mut buffer, size, value, radix, spec.Style == Style.UpperHex)}
 	for size - at + len(prefix) + len(sign) < width {
 		at --
 		buffer[at] = '0'
@@ -601,6 +708,10 @@ fn specOf(fill text, align i64, flags i64, width i64, precision i64, style i64) 
 
 fn placeholderNumber(value i64, fill text, align i64, flags i64, width i64, style i64) -> text {
 	return FormatNumber(value, specOf(fill, align, flags, width, 0, style))
+}
+
+fn placeholderU64(value u64, fill text, align i64, flags i64, width i64, style i64) -> text {
+	return FormatNumberU64(value, specOf(fill, align, flags, width, 0, style))
 }
 
 fn placeholderText(value text, fill text, align i64, flags i64, width i64, precision i64) -> text {

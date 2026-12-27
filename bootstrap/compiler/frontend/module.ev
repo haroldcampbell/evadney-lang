@@ -5715,6 +5715,7 @@ fn checkFormatted(context mut SemanticContext, operand BodyNode, checked Express
 	if format.Type == 'X' { style = 4}
 	if format.Type == 'c' { style = 5}
 	var formatter text = "placeholderNumber"
+	if typeName == "u64" { formatter = "placeholderU64"}
 	return formatCall(operand, spec, formatter, mut []BodyNode{ operand, textArgument(fill), intArgument(format.Align), intArgument(flags), width, intArgument(style)})
 }
 

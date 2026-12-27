@@ -1,5 +1,6 @@
 module stdlib.ffi
 use std.authority
+use std.text
 
 type Binding struct {
 	Library text
@@ -8,7 +9,9 @@ type Binding struct {
 	Signature text
 }
 
-type Handle struct {}
+// Handle names a resource that a C library gave out. place is its place in
+// the runner's list; 0 is no resource. A copy names the same resource.
+type Handle struct { place i64}
 
 type Status enum<i32> {
 	InvalidBinding: 0
@@ -23,16 +26,116 @@ type Status enum<i32> {
 	WrongHandleType: 9
 }
 
+// Value is an argument or a result with its C type's width: char is i8,
+// unsigned char u8, short i16, int i32, unsigned int u32, long and long
+// long i64, size_t u64, ssize_t and ptrdiff_t i64 (M71-LIB-03). A call that
+// returns nothing, or fails, has the value None.
+type Value enum {
+	None
+	I8(value i8)
+	I16(value i16)
+	I32(value i32)
+	I64(value i64)
+	U8(value u8)
+	U16(value u16)
+	U32(value u32)
+	U64(value u64)
+}
+
 type Result struct {
-	Value i64
+	Value Value
 	Resource Handle
 	Outcome Status
 }
 
-fn Invoke(grant authority.Capability, binding Binding, arguments[] i64) -> Result{
-	return raw.CInvoke(grant, binding, arguments, Handle{})
+// returned is the runner's answer: the result as a 64-bit word.
+type returned struct {
+	Word i64
+	Resource Handle
+	Outcome Status
+}
+
+// Invoke calls a C function with up to five arguments. Their types must be
+// the signature's: InvalidArguments otherwise.
+fn Invoke(grant authority.Capability, binding Binding, arguments[] Value) -> Result{
+	let types, scalar = argumentTypes(binding.Signature)
+	var words[] i64 = [] i64 {}
+	var matches bool = !scalar || len(types) == len(arguments)
+	for var index = 0; index < len(arguments); index ++ {
+		let type, word = wordAt(arguments, index)
+		if matches && scalar && types[index] != type { matches = false}
+		words = append(words, word)
+	}
+	// The runner checks the grant and the binding first, and accepts no
+	// signature with six arguments.
+	if ! matches { words = make([] i64, 6)}
+	return resultOf(binding.Signature, raw.CInvoke(grant, binding, words, Handle{}))
 }
 
 fn InvokeHandle(grant authority.Capability, binding Binding, handle Handle) -> Result{
-	return raw.CInvoke(grant, binding, [] i64 {}, handle)
+	return resultOf(binding.Signature, raw.CInvoke(grant, binding, [] i64 {}, handle))
+}
+
+// argumentTypes are the types in a (T, ...)->T signature's parentheses;
+// false for the handle and release forms.
+fn argumentTypes(signature text) -> ([] text, bool) {
+	var types[] text = [] text {}
+	let end i64 = text.Index(signature, ")")
+	if end < 1 || signature[0] != '(' { return types, false}
+	let list text = signature[1: end]
+	if list == "handle" || list == "release" { return types, false}
+	var start i64 = 0
+	for var index = 0; index <= len(list) && len(list) > 0; index ++ {
+		if index == len(list) || list[index] == ',' {
+			types = append(types, list[start: index])
+			start = index + 1
+		}
+	}
+	return types, true
+}
+
+fn wordAt(values[] Value, index i64) -> (text, i64) {
+	match values[index]{
+		None{ return "", 0}
+		I8(number) { return "i8", number}
+		I16(number) { return "i16", number}
+		I32(number) { return "i32", number}
+		I64(number) { return "i64", number}
+		U8(number) { return "u8", number}
+		U16(number) { return "u16", number}
+		U32(number) { return "u32", number}
+		U64(number) { return "u64", signedWord(number)}
+	}
+}
+
+// signedWord is the i64 with a u64's bits, and unsignedWord its opposite.
+fn signedWord(value u64) -> i64 {
+	if value <= 9223372036854775807 { return i64(value)}
+	return i64(value - 9223372036854775808) - 9223372036854775807 - 1
+}
+
+fn unsignedWord(value i64) -> u64 {
+	if value >= 0 { return u64(value)}
+	return u64(value + 9223372036854775807 + 1) + 9223372036854775808
+}
+
+fn resultOf(signature text, answer returned) -> Result{
+	return Result{ Value: valueOf(signature, answer), Resource: answer.Resource, Outcome: answer.Outcome}
+}
+
+fn valueOf(signature text, answer returned) -> Value{
+	let arrow i64 = text.Index(signature, ">")
+	if answer.Outcome != Status.Ok || arrow < 0 { return Value.None}
+	var type text = signature[arrow + 1:]
+	let colon i64 = text.Index(type, ":")
+	if colon >= 0 { type = type[: colon]}
+	if type == "i8" { return Value.I8(i8(answer.Word))}
+	if type == "i16" { return Value.I16(i16(answer.Word))}
+	if type == "i32" { return Value.I32(i32(answer.Word))}
+	if type == "i64" { return Value.I64(answer.Word)}
+	if type == "u8" { return Value.U8(u8(answer.Word))}
+	if type == "u16" { return Value.U16(u16(answer.Word))}
+	if type == "u32" { return Value.U32(u32(answer.Word))}
+	if type == "u64" { return Value.U64(unsignedWord(answer.Word))}
+	return Value.None
 }

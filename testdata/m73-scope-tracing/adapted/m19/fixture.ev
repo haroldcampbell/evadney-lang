@@ -10,12 +10,20 @@ fn binding(symbol text, signature text) -> ffi.Binding{
 	return ffi.Binding{ Library: "fixture", ABI: "1.0.0", Symbol: symbol, Signature: signature}
 }
 
+fn number(value ffi.Value) -> i64 {
+	match value {
+		I32(result) { return result}
+		U32(result) { return result}
+		default { return 0}
+	}
+}
+
 fn runScalar(grant authority.Capability, mode text) -> ffi.Status{
-	if mode == "missing" { return ffi.Invoke(grant, binding("never_exported", "()->u32"), [] i64 {}).Outcome}
-	if mode == "undeclared" { return ffi.Invoke(grant, binding("use_count", "()->i32"), [] i64 {}).Outcome}
-	if mode == "unsupported" { return ffi.Invoke(grant, binding("unsigned_max", "()->float"), [] i64 {}).Outcome}
-	if mode == "range" { return ffi.Invoke(grant, binding("signed_identity", "(i32)->i32"), [] i64 { 2147483648}).Outcome}
-	return ffi.Invoke(grant, binding("unsigned_max", "()->u32"), [] i64 {}).Outcome
+	if mode == "missing" { return ffi.Invoke(grant, binding("never_exported", "()->u32"), [] ffi.Value{}).Outcome}
+	if mode == "undeclared" { return ffi.Invoke(grant, binding("use_count", "()->i32"), [] ffi.Value{}).Outcome}
+	if mode == "unsupported" { return ffi.Invoke(grant, binding("unsigned_max", "()->float"), [] ffi.Value{}).Outcome}
+	if mode == "range" { return ffi.Invoke(grant, binding("signed_identity", "(i32)->i32"), [] ffi.Value{ ffi.Value.I64(2147483648)}).Outcome}
+	return ffi.Invoke(grant, binding("unsigned_max", "()->u32"), [] ffi.Value{}).Outcome
 }
 
 fn main() -> i32 {
@@ -26,32 +34,32 @@ fn main() -> i32 {
 		cli.Exit(0)
 		return 0
 	}
-	let high = ffi.Invoke(grant, binding("unsigned_max", "()->u32"), [] i64 {})
-	let signed = ffi.Invoke(grant, binding("signed_identity", "(i32)->i32"), [] i64 {-2147483648})
-	let back = ffi.Invoke(grant, binding("unsigned_identity", "(u32)->u32"), [] i64 { 4294967295})
-	if high.Outcome != ffi.Status.Ok || high.Value != 4294967295 { return 1}
-	if signed.Outcome != ffi.Status.Ok || signed.Value != - 2147483648 { return 2}
-	if back.Outcome != ffi.Status.Ok || back.Value != 4294967295 { return 3}
+	let high = ffi.Invoke(grant, binding("unsigned_max", "()->u32"), [] ffi.Value{})
+	let signed = ffi.Invoke(grant, binding("signed_identity", "(i32)->i32"), [] ffi.Value{ ffi.Value.I32(-2147483648)})
+	let back = ffi.Invoke(grant, binding("unsigned_identity", "(u32)->u32"), [] ffi.Value{ ffi.Value.U32(4294967295)})
+	if high.Outcome != ffi.Status.Ok || number(high.Value) != 4294967295 { return 1}
+	if signed.Outcome != ffi.Status.Ok || number(signed.Value) != - 2147483648 { return 2}
+	if back.Outcome != ffi.Status.Ok || number(back.Value) != 4294967295 { return 3}
 	let allocate = binding("acquire", "()->owned:Fixture:release")
 	let destroy = binding("release", "(release)->void:Fixture")
 	let view = binding("read_owned", "(handle)->i32:Fixture")
-	let first = ffi.Invoke(grant, allocate, [] i64 {})
+	let first = ffi.Invoke(grant, allocate, [] ffi.Value{})
 	if first.Outcome != ffi.Status.Ok{ return 4}
 	let alias = first.Resource
 	let live = ffi.InvokeHandle(grant, view, alias)
-	if live.Outcome != ffi.Status.Ok || live.Value != 42 { return 5}
+	if live.Outcome != ffi.Status.Ok || number(live.Value) != 42 { return 5}
 	let wrong = ffi.InvokeHandle(grant, binding("read_other", "(handle)->i32:Other"), alias)
 	if wrong.Outcome != ffi.Status.WrongHandleType{ return 6}
 	if ffi.InvokeHandle(grant, destroy, first.Resource).Outcome != ffi.Status.Ok{ return 7}
 	if ffi.InvokeHandle(grant, view, alias).Outcome != ffi.Status.StaleHandle{ return 8}
 	if ffi.InvokeHandle(grant, destroy, alias).Outcome != ffi.Status.StaleHandle{ return 9}
-	let second = ffi.Invoke(grant, allocate, [] i64 {})
+	let second = ffi.Invoke(grant, allocate, [] ffi.Value{})
 	if second.Outcome != ffi.Status.Ok{ return 10}
 	if ffi.InvokeHandle(grant, view, first.Resource).Outcome != ffi.Status.StaleHandle{ return 11}
 	if ffi.InvokeHandle(grant, destroy, second.Resource).Outcome != ffi.Status.Ok{ return 12}
-	let failed = ffi.Invoke(grant, binding("acquire_null", "()->owned:Fixture:release"), [] i64 {})
+	let failed = ffi.Invoke(grant, binding("acquire_null", "()->owned:Fixture:release"), [] ffi.Value{})
 	if failed.Outcome != ffi.Status.NullHandle{ return 13}
-	if ffi.Invoke(grant, binding("release_count", "()->i32"), [] i64 {}).Value != 2 { return 14}
-	if ffi.Invoke(grant, binding("use_count", "()->i32"), [] i64 {}).Value != 1 { return 15}
+	if number(ffi.Invoke(grant, binding("release_count", "()->i32"), [] ffi.Value{}).Value) != 2 { return 14}
+	if number(ffi.Invoke(grant, binding("use_count", "()->i32"), [] ffi.Value{}).Value) != 1 { return 15}
 	return 42
 }

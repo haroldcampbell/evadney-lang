@@ -3028,18 +3028,45 @@ fn cLoaded(name i64, library i64) -> bool {
 
 fn cSymbolName(name i64) -> bool { return vmLength(name) <= 128 && variableNameValid(name)}
 
-// cSignature numbers the call forms: 1 ()->i32, 2 ()->u32, 3 (i32)->i32,
-// 4 (u32)->u32, 5 ()->void, 6 (i32)->void, 7 (u32)->void,
+// cScalars reads a (T, ...)->T signature of up to five integer arguments
+// as an array of type codes, the result's (0 for void) first. It is Null
+// for another form.
+fn cScalars(signature i64) -> i64 {
+	let none i64 = native.Null()
+	let parts i64 = textSplit(signature, 41)
+	if vmLength(parts) != 2 { return none}
+	let left i64 = arrayAt(parts, 0)
+	let right i64 = arrayAt(parts, 1)
+	if ! textStarts(left, "(") || ! textStarts(right, "->") { return none}
+	let types i64 = vmNewArray(0, 8)
+	let result i64 = textPart(right, 2, vmLength(right))
+	let code i64 = cTypeCode(result)
+	if code == 0 && ! vmTextIs(result, "void") { return none}
+	vmAppend(types, code)
+	if vmLength(left) == 1 { return types}
+	let names i64 = textSplit(textPart(left, 1, vmLength(left)), 44)
+	if vmLength(names) > 5 { return none}
+	for var index = 0; index < vmLength(names); index ++ {
+		let argument i64 = cTypeCode(arrayAt(names, index))
+		if argument == 0 { return none}
+		vmAppend(types, argument)
+	}
+	return types
+}
+
+// cTypeCode is an integer type's code (vmTypeCode) by its name in a C
+// signature.
+fn cTypeCode(name i64) -> i64 {
+	if vmTextIs(name, "u8") { return 5}
+	if vmTextIs(name, "byte") || vmTextIs(name, "int") { return 0}
+	return vmTypeCode(name)
+}
+
+// cSignature numbers the call forms: 1 integers (cScalars),
 // 8 ()->owned:KIND:DESTRUCTOR, 9 (handle)->i32:KIND,
 // 10 (release)->void:KIND; 0 is none of them.
 fn cSignature(signature i64) -> i64 {
-	if vmTextIs(signature, "()->i32") { return 1}
-	if vmTextIs(signature, "()->u32") { return 2}
-	if vmTextIs(signature, "(i32)->i32") { return 3}
-	if vmTextIs(signature, "(u32)->u32") { return 4}
-	if vmTextIs(signature, "()->void") { return 5}
-	if vmTextIs(signature, "(i32)->void") { return 6}
-	if vmTextIs(signature, "(u32)->void") { return 7}
+	if cScalars(signature) != native.Null() { return 1}
 	let fields i64 = textSplit(signature, 58)
 	if vmLength(fields) < 2 { return 0}
 	if vmLength(arrayAt(fields, 1)) == 0 { return 0}
@@ -3051,7 +3078,7 @@ fn cSignature(signature i64) -> i64 {
 	return 0
 }
 
-// cReturn returns a std.ffi Result: its status, value and, for an owned
+// cReturn answers std.ffi: a status, a raw word and, for an owned
 // resource, a handle. A handle is a record whose second word is the
 // resource's place in the host state's list + 1. A resource is a kept
 // block: [pointer, or 0 once released][kind][destructor][library digest].
@@ -3060,13 +3087,13 @@ fn cReturn(vm i64, entry i64, frame i64, status i64, value i64, resource i64) ->
 	let result i64 = newRecord(type)
 	let handle i64 = vmObject(4, 16)
 	vmSet(handle, 1, resource)
-	setField(type, result, "Value", native.Untag(value))
+	setField(type, result, "Word", value)
 	setField(type, result, "Resource", handle)
 	setField(type, result, "Outcome", native.Untag(status))
 	return returnPointer(frame, result)
 }
 fn cResource(vm i64, handle i64) -> i64 {
-	// A handle the program made itself has no second word.
+	// A handle the program made itself has the place 0.
 	if handle == native.Null() { return handle}
 	if vmGet(vmHeader(handle), 1) < 16 { return native.Null()}
 	let resources i64 = hostList(vm, 25)
@@ -3077,78 +3104,84 @@ fn cResource(vm i64, handle i64) -> i64 {
 
 fn cInvoke(vm i64, entry i64, frame i64) -> bool {
 	let grant i64 = fieldWord(vm, entry, frame, 0, "Token")
-	if ! vmTextIs(fieldWord(vm, entry, frame, 0, "Scope"), "ffi.c") || ! tokenGrants(vm, grant, "ffi.c") || ! cLoaderEnvironmentOK() { return cReturn(vm, entry, frame, 2, 0, 0)}
+	if ! vmTextIs(fieldWord(vm, entry, frame, 0, "Scope"), "ffi.c") || ! tokenGrants(vm, grant, "ffi.c") || ! cLoaderEnvironmentOK() { return cReturn(vm, entry, frame, 2, native.Null(), 0)}
 	let library i64 = fieldWord(vm, entry, frame, 1, "Library")
 	let version i64 = fieldWord(vm, entry, frame, 1, "ABI")
 	let wanted i64 = fieldWord(vm, entry, frame, 1, "Symbol")
 	let signature i64 = fieldWord(vm, entry, frame, 1, "Signature")
 	let mode i64 = cSignature(signature)
-	if ! cSymbolName(wanted) || mode == 0 { return cReturn(vm, entry, frame, 0, 0, 0)}
+	if ! cSymbolName(wanted) || mode == 0 { return cReturn(vm, entry, frame, 0, native.Null(), 0)}
 	let values i64 = vmPointer(frame, 2)
-	var count i64 = 0
-	if mode == 3 || mode == 4 || mode == 6 || mode == 7 { count = 1}
-	if vmLength(values) != count { return cReturn(vm, entry, frame, 5, 0, 0)}
-	var argument i64 = native.Null()
-	if count == 1 {
-		argument = vmElementWord(values, 0)
-		var width i64 = 32
-		if mode == 4 || mode == 7 { width = 33}
-		if width == 33 && native.RawLess(argument, native.Null()) || ! vmWideFits(argument, width) { return cReturn(vm, entry, frame, 5, 0, 0)}
+	let count i64 = vmLength(values)
+	// The arguments, extended to 64 bits as the C convention wants them.
+	let words i64 = vmNewArray(5, 8)
+	var types i64 = native.Null()
+	var expected i64 = 0
+	if mode == 1 {
+		types = cScalars(signature)
+		expected = vmLength(types) - 1
+	}
+	if count != expected { return cReturn(vm, entry, frame, 5, native.Null(), 0)}
+	for var index = 0; index < count; index ++ {
+		let word i64 = vmElementWord(values, index)
+		let type i64 = native.Tag(vmElementWord(types, index + 1))
+		if type != 8 && ! vmConverts(type, word, false) { return cReturn(vm, entry, frame, 5, native.Null(), 0)}
+		vmSetElementWord(words, index, word)
 	}
 	let policyPath i64 = launchSetting(vm, "EV_FFI_POLICY", 8)
-	if ! cAbsolutePath(policyPath) { return cReturn(vm, entry, frame, 2, 0, 0)}
+	if ! cAbsolutePath(policyPath) { return cReturn(vm, entry, frame, 2, native.Null(), 0)}
 	let source i64 = readFile(policyPath, 65536)
-	if source == native.Null() { return cReturn(vm, entry, frame, 2, 0, 0)}
+	if source == native.Null() { return cReturn(vm, entry, frame, 2, native.Null(), 0)}
 	let policy i64 = jsonCanonical(vmPointer(source, 3), vmLength(source))
 	let approved i64 = jsonMember(jsonMember(policy, textOf("libraries")), library)
-	if ! jsonIsObject(approved) { return cReturn(vm, entry, frame, 2, 0, 0)}
-	if ! sameText(jsonStringMember(approved, textOf("abi")), version) { return cReturn(vm, entry, frame, 3, 0, 0)}
+	if ! jsonIsObject(approved) { return cReturn(vm, entry, frame, 2, native.Null(), 0)}
+	if ! sameText(jsonStringMember(approved, textOf("abi")), version) { return cReturn(vm, entry, frame, 3, native.Null(), 0)}
 	let symbols i64 = jsonMember(approved, textOf("symbols"))
-	if ! sameText(jsonStringMember(symbols, wanted), signature) { return cReturn(vm, entry, frame, 2, 0, 0)}
+	if ! sameText(jsonStringMember(symbols, wanted), signature) { return cReturn(vm, entry, frame, 2, native.Null(), 0)}
 	let checksum i64 = jsonStringMember(approved, textOf("sha256"))
-	if checksum == native.Null() { return cReturn(vm, entry, frame, 3, 0, 0)}
+	if checksum == native.Null() { return cReturn(vm, entry, frame, 3, native.Null(), 0)}
 	let parts i64 = textSplit(signature, 58)
 	let resource i64 = cResource(vm, vmPointer(frame, 3))
 	if mode >= 9 {
-		if resource == native.Null() { return cReturn(vm, entry, frame, 9, 0, 0)}
-		if vmGet(resource, 0) == 0 { return cReturn(vm, entry, frame, 8, 0, 0)}
+		if resource == native.Null() { return cReturn(vm, entry, frame, 9, native.Null(), 0)}
+		if vmGet(resource, 0) == 0 { return cReturn(vm, entry, frame, 8, native.Null(), 0)}
 		var matches bool = sameText(vmPointer(resource, 1), arrayAt(parts, 1)) && sameText(vmPointer(resource, 3), checksum)
 		if mode == 10 && ! sameText(vmPointer(resource, 2), wanted) { matches = false}
-		if ! matches { return cReturn(vm, entry, frame, 9, 0, 0)}
+		if ! matches { return cReturn(vm, entry, frame, 9, native.Null(), 0)}
 	}
 	if mode == 8 {
-		if ! cSymbolName(arrayAt(parts, 2)) { return cReturn(vm, entry, frame, 0, 0, 0)}
+		if ! cSymbolName(arrayAt(parts, 2)) { return cReturn(vm, entry, frame, 0, native.Null(), 0)}
 		let release i64 = vmConcat(textOf("(release)->void:"), arrayAt(parts, 1))
-		if ! sameText(jsonStringMember(symbols, arrayAt(parts, 2)), release) { return cReturn(vm, entry, frame, 2, 0, 0)}
+		if ! sameText(jsonStringMember(symbols, arrayAt(parts, 2)), release) { return cReturn(vm, entry, frame, 2, native.Null(), 0)}
 	}
 	// The list holds, for each library, its name, approval and address.
 	let loaded i64 = hostList(vm, 16)
 	var image i64 = native.Null()
 	for var index = 0; index < listCount(loaded); index = index + 3 {
 		if sameText(listAt(loaded, index), library) {
-			if ! sameText(listAt(loaded, index + 1), approved) { return cReturn(vm, entry, frame, 3, 0, 0)}
+			if ! sameText(listAt(loaded, index + 1), approved) { return cReturn(vm, entry, frame, 3, native.Null(), 0)}
 			image = listAt(loaded, index + 2)
 		}
 	}
 	if image == native.Null() {
 		let allowed i64 = jsonMember(approved, textOf("dependencies"))
 		let images i64 = vmNewArray(0, 8)
-		if ! jsonIsObject(allowed) { return cReturn(vm, entry, frame, 3, 0, 0)}
-		if ! cPrepareImage(jsonStringMember(approved, textOf("path")), checksum, native.Null(), allowed, vmNewMap(2), images) { return cReturn(vm, entry, frame, 3, 0, 0)}
-		if ! sameText(arrayAt(arrayAt(images, vmLength(images) - 1), 1), version) { return cReturn(vm, entry, frame, 3, 0, 0)}
+		if ! jsonIsObject(allowed) { return cReturn(vm, entry, frame, 3, native.Null(), 0)}
+		if ! cPrepareImage(jsonStringMember(approved, textOf("path")), checksum, native.Null(), allowed, vmNewMap(2), images) { return cReturn(vm, entry, frame, 3, native.Null(), 0)}
+		if ! sameText(arrayAt(arrayAt(images, vmLength(images) - 1), 1), version) { return cReturn(vm, entry, frame, 3, native.Null(), 0)}
 		image = cLoadImages(images)
-		if image == native.Null() { return cReturn(vm, entry, frame, 6, 0, 0)}
+		if image == native.Null() { return cReturn(vm, entry, frame, 6, native.Null(), 0)}
 		listAdd(loaded, keepText(library))
 		listAdd(loaded, keepText(approved))
 		listAdd(loaded, image)
 	}
 	let function i64 = sys.Symbol(image, cString(wanted))
-	if function == native.Null() { return cReturn(vm, entry, frame, 4, 0, 0)}
+	if function == native.Null() { return cReturn(vm, entry, frame, 4, native.Null(), 0)}
 	let none i64 = native.Null()
 	if mode == 8 {
-		if sys.Symbol(image, cString(arrayAt(parts, 2))) == none { return cReturn(vm, entry, frame, 4, 0, 0)}
+		if sys.Symbol(image, cString(arrayAt(parts, 2))) == none { return cReturn(vm, entry, frame, 4, native.Null(), 0)}
 		let pointer i64 = sys.Invoke(function, 0, none, none, none, none, none)
-		if pointer == none { return cReturn(vm, entry, frame, 7, 0, 0)}
+		if pointer == none { return cReturn(vm, entry, frame, 7, native.Null(), 0)}
 		let owned i64 = sys.Allocate(32)
 		vmSetWord(owned, 0, pointer)
 		vmSetPointer(owned, 1, keepText(arrayAt(parts, 1)))
@@ -3156,7 +3189,7 @@ fn cInvoke(vm i64, entry i64, frame i64) -> bool {
 		vmSetPointer(owned, 3, keepText(checksum))
 		let resources i64 = hostList(vm, 25)
 		listAdd(resources, owned)
-		return cReturn(vm, entry, frame, 1, 0, listCount(resources))
+		return cReturn(vm, entry, frame, 1, native.Null(), listCount(resources))
 	}
 	if mode == 10 {
 		// A destructor takes the address of the pointer it releases.
@@ -3165,13 +3198,16 @@ fn cInvoke(vm i64, entry i64, frame i64) -> bool {
 		vmSet(resource, 0, 0)
 		sys.Invoke(function, 1, slot, none, none, none, none)
 		sys.Free(slot)
-		return cReturn(vm, entry, frame, 1, 0, 0)
+		return cReturn(vm, entry, frame, 1, native.Null(), 0)
 	}
-	if mode == 9 { argument = vmWord(resource, 0); count = 1}
-	var result i64 = sys.InvokeNumber(function, count, argument, none, none, none, none)
-	if mode >= 5 && mode <= 7 { result = 0}
-	if(mode == 2 || mode == 4) && result < 0 { result = result + 65536 * 65536}
-	return cReturn(vm, entry, frame, 1, result, 0)
+	if mode == 9 {
+		let read i64 = sys.Invoke(function, 1, vmWord(resource, 0), none, none, none, none)
+		return cReturn(vm, entry, frame, 1, vmCut(3, read), 0)
+	}
+	let result i64 = sys.Invoke(function, count, vmElementWord(words, 0), vmElementWord(words, 1), vmElementWord(words, 2), vmElementWord(words, 3), vmElementWord(words, 4))
+	let returned i64 = native.Tag(vmElementWord(types, 0))
+	if returned == 0 { return cReturn(vm, entry, frame, 1, none, 0)}
+	return cReturn(vm, entry, frame, 1, vmCut(returned, result), 0)
 }
 fn sameText(left i64, right i64) -> bool { return left != native.Null() && vmTextEqual(left, right) == 1}
 
@@ -5496,9 +5532,7 @@ fn vmLoadPayload(payload i64, length i64) -> i64 {
 	if length < 20 { return rejectArtifact("truncated ABF v3 payload")}
 	if ! sys.Equal(payload, "ABF3", 4) { return rejectArtifact("invalid ABF v3 payload")}
 	let generation i64 = vmU32(native.PointerAdd(payload, 4))
-	// The seed that builds this release writes generation 7, which means
-	// the same here.
-	if generation != vmGeneration() && generation != 7 {
+	if generation != vmGeneration() {
 		return rejectArtifactText(textWith(vmConcat(textOf("artifact from compiler generation "), vmDecimal(generation)), " cannot run on this runner; rebuild it with this ev"))
 	}
 	let entry i64 = vmU32(native.PointerAdd(payload, 12))

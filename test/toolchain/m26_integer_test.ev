@@ -44,8 +44,8 @@ fn TestFixedIntegerDiagnostics() {
 	test.Assert(raw.TextContains(overflow.Stderr, "i64 overflow"))
 	let literal test.CommandResult = run([] text { "check", "m26/wide-literal.ev"}, 1)
 	test.Assert(raw.TextContains(literal.Stderr, "integer literal out of i64 range"))
-	let mixed test.CommandResult = run([] text { "check", "m26/mixed.ev"}, 1)
-	test.Assert(raw.TextContains(mixed.Stderr, "mixed i64 operands"))
+	// An i32 operand widens to i64 (M71).
+	run([] text { "check", "m26/mixed.ev"}, 0)
 	let reference test.CommandResult = run([] text { "check", "m26/interface.ev"}, 1)
 	test.Assert(raw.TextContains(reference.Stderr, "cannot use i64 as interface argument"))
 }

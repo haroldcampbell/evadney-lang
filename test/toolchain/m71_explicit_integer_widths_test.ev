@@ -1,0 +1,55 @@
+module m71ExplicitIntegerWidths
+use std.test
+use fixture_support
+
+fn build(name text, body text) {
+	fixture_support.WriteText(name + ".ev", "module main\nuse std.cli\n\nfn wide(v i64) -> i64 { return v}\nfn small(v i32) -> i32 { return v}\nfn main() -> i32 {\n" + body + "\nreturn 0\n}\n")
+	fixture_support.Run([] text { "build", "-o", name + ".evb", name + ".ev"}, 0)
+}
+
+fn prints(name text, body text, wanted text) {
+	build(name, body + "\ncli.Out(\"\\n\")")
+	let ran test.CommandResult = fixture_support.Run([] text { "run", name + ".evb"}, 0)
+	fixture_support.Require(ran.Stdout == wanted + "\n0\n", name + ":\n" + ran.Stdout + "\nexpected:\n" + wanted)
+}
+
+fn stops(name text, body text, wanted text) {
+	build(name, body)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", name + ".evb"}, 2)
+	fixture_support.Require(ran.Stderr == "runtime: " + wanted + "\n", name + ": " + ran.Stderr)
+}
+
+// Case 7105: int and i64 are one type, and i64(x) on an int adds no
+// instruction.
+fn TestM71Case7105Alias() {
+	prints("alias", "let a int = 5\nlet b i64 = a\nlet rows []int = []int{1, 2}\nlet same []i64 = rows\ncli.Out($\"${a + b} ${wide(a)} ${len(same)}\")", "10 5 2")
+	build("plain", "let a int = 5\nwide(a)")
+	build("casts", "let a int = 5\nwide(i64(a))")
+	let plain test.CommandResult = fixture_support.Run([] text { "inspect", "plain.evb"}, 0)
+	let converted test.CommandResult = fixture_support.Run([] text { "inspect", "casts.evb"}, 0)
+	fixture_support.Require(plain.Stdout != "", "7105: empty listing")
+	fixture_support.Require(len(plain.Stdout) == len(converted.Stdout), "7105: the conversion changed the code")
+}
+
+// Case 7106: every int operation that can leave the range traps.
+fn TestM71Case7106Overflow() {
+	let largest text = "var x int = 9223372036854775807\n"
+	let least text = "var x int = -9223372036854775808\n"
+	let bodies[] text = [] text { largest + "x = x + 1", largest + "x ++", largest + "x += x", least + "x = x - 1", least + "x --",
+		least + "x = -x", least + "let y int = -1\nx = x / y", least + "let y int = -1\nx = x * y", largest + "x = x * 2", largest + "x = x << 1"}
+	for index := 0; index < len(bodies); index ++ { stops("overflow" + raw.Decimal(index), bodies[index], "i64 overflow")}
+	stops("count", "var x int = 6\nlet n int = 64\nx = x << n", "fixed-width shift count out of range")
+	prints("least", "let x int = -9223372036854775808\nlet pair = [2]int{-9223372036854775808, 1}\ncli.Out($\"${x} ${pair[0] == x}\")", "-9223372036854775808 true")
+}
+
+// Case 7107: len and cap are i64.
+fn TestM71Case7107Lengths() {
+	prints("lengths", "let xs = []i32{1, 2, 3}\nlet n i64 = len(xs)\nlet c i64 = cap(xs)\ncli.Out($\"${n} ${c >= n}\")", "3 true")
+}
+
+// Case 7119: byte, i32 and i64 mix by widening; i64 to i32 is checked.
+fn TestM71Case7119Conversions() {
+	prints("widening", "let b byte = 9\nlet s i32 = 7\nlet w i64 = 5\ncli.Out($\"${b + s} ${b + w} ${s + w} ${wide(s)} ${wide(b)} ${small(w)}\")", "16 14 12 7 9 5")
+	prints("beyond", "let s i32 = 2000000000\nlet w i64 = 2000000000\ncli.Out($\"${s + w}\")", "4000000000")
+	stops("narrowing", "let w i64 = 5000000000\nsmall(w)", "i32 overflow")
+}

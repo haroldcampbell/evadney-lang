@@ -2973,13 +2973,13 @@ fn checkDeclarationsWith(program mut FrontProgram, requireEntry bool, testing bo
 				}
 			} else if function.Name == "build" && driverEntry {
 				found = true
-				if len(function.Params) != 2 || function.Params[0].Type != "text" || function.Params[1].Type != "text" || len(function.Results) != 1 || function.Results[0] != "int" {
+				if len(function.Params) != 2 || function.Params[0].Type != "text" || function.Params[1].Type != "text" || len(function.Results) != 1 || function.Results[0] != "i64" {
 					reject(mut program, function.Path, function.Source, function.NameStart, function.NameEnd, "EV102", "expected driver build(text, text) -> int", "checker")
 					return declarationFailure(program, quiet)
 				}
 			} else if function.Name == "command" && driverEntry {
 				found = true
-				if len(function.Params) != 1 || function.Params[0].Type != "[]text" || len(function.Results) != 1 || function.Results[0] != "int" {
+				if len(function.Params) != 1 || function.Params[0].Type != "[]text" || len(function.Results) != 1 || function.Results[0] != "i64" {
 					reject(mut program, function.Path, function.Source, function.NameStart, function.NameEnd, "EV102", "expected driver command([]text) -> int", "checker")
 					return declarationFailure(program, quiet)
 				}
@@ -3194,11 +3194,10 @@ fn constraintMembers(program mut FrontProgram, unit UnitInfo, spelling text, vis
 		if arm == "Integer" {
 			result = appendConstraintMember(mut result, "i32")
 			result = appendConstraintMember(mut result, "i64")
-			result = appendConstraintMember(mut result, "int")
 			continue
 		}
 		if primitive(arm) {
-			result = appendConstraintMember(mut result, expandDeclaredType(mut program, unit, arm, [] TypeParameterInfo{}, start, end))
+			result = appendConstraintMember(mut result, expandDeclaredType(mut program, unit, normalizeType(arm), [] TypeParameterInfo{}, start, end))
 			continue
 		}
 		let declared ConstraintInfo = constraintLookup(mut program, unit, arm)
@@ -3349,7 +3348,8 @@ fn fail(cursor mut Cursor, start int, end int, message text) {
 
 fn normalizeType(value text) -> text {
 	if value == "I32" || value == "int32" { return "i32"}
-	if value == "Int" { return "int"}
+	// int is another name for i64 until M71 S03 removes it.
+	if value == "Int" || value == "int" { return "i64"}
 	if value == "Bool" { return "bool"}
 	if value == "Byte" { return "byte"}
 	if value == "Text" || value == "string" { return "text"}
@@ -4222,7 +4222,7 @@ fn checkSemanticsWith(program mut FrontProgram, reuse[] bool, retainBodies bool,
 						var numericSet bool = len(members) > 0
 						for memberIndex := 0; memberIndex < len(members); memberIndex ++ {
 							let member text = members[memberIndex]
-							if member != "i32" && member != "i64" && member != "int" { numericSet = false}
+							if member != "i32" && member != "i64" { numericSet = false}
 						}
 						if numericSet { integerTypes[parameter.Name] = true}
 					}
@@ -4362,7 +4362,7 @@ fn switchLiteralKey(context mut SemanticContext, selector text, node mut BodyNod
 		if widensEnum(context.Program, selector, value.Type) { return value.Type + ":" + value.EnumTag}
 		return "enum:" + value.EnumTag
 	}
-	if selector == "i32" || selector == "i64" || selector == "int" {
+	if selector == "i32" || selector == "i64" {
 		let spelling text = signedDecimal(node)
 		if spelling == "" {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, value.Start, value.End, "EV102", "integer switch case requires a signed decimal literal", "checker")
@@ -4395,7 +4395,7 @@ fn checkSwitch(context mut SemanticContext, node mut BodyNode) -> bool {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, selector.Start, selector.End, "EV102", sourceName(context.Unit, selectorType) + " carries data; use match", "checker")
 		return false
 	}
-	if selectorType != "i32" && selectorType != "i64" && selectorType != "int" && selectorType != "text" && selectorType != "bool" && ! hasPrefix(selectorType, "enum:") {
+	if selectorType != "i32" && selectorType != "i64" && selectorType != "text" && selectorType != "bool" && ! hasPrefix(selectorType, "enum:") {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, selector.Start, selector.End, "EV102", "switch selector must be an enum, integer, text, or bool", "checker")
 		return false
 	}
@@ -4630,7 +4630,7 @@ fn checkLocalDeclaration(context mut SemanticContext, node mut BodyNode) -> bool
 			reject(mut context.Program, context.Function.Path, context.Function.Source, names[index].Start, node.End, "EV102", "handle the Result with match and use Err(_) to discard the error", "checker")
 			return false
 		}
-		if declared == "" && bindingType == "wide-number" { checkIntegerLiteral(mut context, mut node.Operands[index], "int")}
+		if declared == "" && bindingType == "wide-number" { checkIntegerLiteral(mut context, mut node.Operands[index], "i64")}
 		if index < len(values) && declared != "" && ! checkAssignment(mut context, declared, mut node.Operands, index, values[index]) {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, values[index].Start, values[index].End, "EV102", "cannot use " + values[index].Type + " as " + declared, "checker")
 			return false
@@ -4825,10 +4825,10 @@ fn checkExpressionsAs(context mut SemanticContext, nodes mut []BodyNode, wanted[
 }
 
 // checkExpressionAs checks node where its value must have type wanted. A
-// literal expression takes an int or i64 context's type, and is folded in
+// literal expression takes an i64 context's type, and is folded in
 // it (M55-EQ-04); i32 is the default type, so it needs no context.
 fn checkExpressionAs(context mut SemanticContext, node mut BodyNode, wanted text) -> ExpressionInfo{
-	if(wanted == "int" || wanted == "i64") && len(context.LiteralType) == 0 && literalExpression(node) {
+	if wanted == "i64" && len(context.LiteralType) == 0 && literalExpression(node) {
 		context.LiteralType = wanted
 		let checked ExpressionInfo = checkExpression(mut context, mut node)
 		context.LiteralType = ""
@@ -4924,7 +4924,7 @@ fn interpolationHint(context SemanticContext, token FrontToken) -> bool {
 			if binding < 0 { return false}
 			let kind text = context.Bindings[binding].Type
 			// The M37 kinds: M37's fixtures record no advice for i64 (M62 divergence).
-			if kind != "text" && kind != "i32" && kind != "int" && kind != "bool" { return false}
+			if kind != "text" && kind != "i32" && kind != "i64" && kind != "bool" { return false}
 			found = true
 		}
 		index ++
@@ -5101,10 +5101,10 @@ fn checkAssignment(context mut SemanticContext, wanted text, nodes mut []BodyNod
 			nodes[index].ResultBranch = constructor.Operands[0].Token.Value
 			return true
 		}
-		if wanted == "i32" || wanted == "i64" || wanted == "int" || wanted == "byte" || got.Type == "wide-number" {
+		if wanted == "i32" || wanted == "i64" || wanted == "byte" || got.Type == "wide-number" {
 			if checkIntegerLiteral(mut context, mut nodes[index], wanted) { return true}
 		}
-		if wanted == "i32" && (got.Type == "int" || got.Type == "any") { nodes[index].FixedCast = 32}
+		if wanted == "i32" && (got.Type == "i64" || got.Type == "any") { nodes[index].FixedCast = 32}
 		if wanted == "i64" && got.Type == "any" { nodes[index].FixedCast = 64}
 	}
 	if assignable(wanted, got.Type) || widensEnum(context.Program, wanted, got.Type) { return true}
@@ -5153,9 +5153,8 @@ fn checkIntegerLiteral(context mut SemanticContext, node mut BodyNode, wanted te
 	let spelling text = signedDecimal(node)
 	if spelling == "" { return false}
 	let negative bool = spelling[0] == '-'
-	// int is 64 bits (M55 S03, S05 B4).
 	var limit text = "9223372036854775807"
-	var width text = "int"
+	var width text = "i64"
 	if negative { limit = "9223372036854775808"}
 	if wanted == "i32" {
 		width = wanted
@@ -5177,7 +5176,7 @@ fn checkIntegerLiteral(context mut SemanticContext, node mut BodyNode, wanted te
 		return true
 	}
 	if wanted == "i64" { node.WideLiteral = spelling}
-	return wanted == "i32" || wanted == "i64" || wanted == "int"
+	return wanted == "i32" || wanted == "i64"
 }
 
 fn acceptsBacking(node BodyNode, expression ExpressionInfo, backing text) -> bool {
@@ -5271,7 +5270,7 @@ fn specCount(spec text, at int, what text, least int) -> (int, text, int, text) 
 			let c byte = name[index]
 			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') { plain = false}
 		}
-		if ! plain { return 0, "", close + 1, "dynamic " + what + " must name an int or i32 binding"}
+		if ! plain { return 0, "", close + 1, "dynamic " + what + " must name an i64 or i32 binding"}
 		return 0, name, close + 1, ""
 	}
 	var end int = at
@@ -5362,7 +5361,7 @@ fn parseFormatSpec(spec text) -> FormatSpec{
 
 fn intArgument(value int) -> BodyNode{
 	let token FrontToken = FrontToken{ Kind: "number", Class: "number", Value: raw.Decimal(value)}
-	return BodyNode{ Kind: "literal", Token: token, Checked: ExpressionInfo{ Type: "int"}, ConstantInt: value, ConstantIntKnown: true}
+	return BodyNode{ Kind: "literal", Token: token, Checked: ExpressionInfo{ Type: "i64"}, ConstantInt: value, ConstantIntKnown: true}
 }
 
 fn textArgument(value text) -> BodyNode{
@@ -5396,8 +5395,8 @@ fn specName(context mut SemanticContext, spec FrontToken, name text, what text) 
 	let failedBefore bool = context.Program.Failed
 	let checked ExpressionInfo = checkExpression(mut context, mut node)
 	if ! failedBefore && context.Program.Failed{ return node, true}
-	if checked.Type != "int" && checked.Type != "i32" {
-		reject(mut context.Program, context.Function.Path, context.Function.Source, spec.Start, spec.End, "EV102", "dynamic " + what + " must name an int or i32 binding", "checker")
+	if checked.Type != "i64" && checked.Type != "i32" {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, spec.Start, spec.End, "EV102", "dynamic " + what + " must name an i64 or i32 binding", "checker")
 	}
 	return node, true
 }
@@ -5419,7 +5418,7 @@ fn checkFormatted(context mut SemanticContext, operand BodyNode, checked Express
 	let source text = context.Function.Source
 	let typeName text = specTypeName(checked.Type)
 	var kind text = ""
-	if typeName == "i32" || typeName == "int" || typeName == "i64" || typeName == "number" { kind = "integer"}
+	if typeName == "i32" || typeName == "i64" || typeName == "number" { kind = "integer"}
 	if typeName == "byte" { kind = "byte"}
 	if typeName == "text" { kind = "text"}
 	if typeName == "bool" { kind = "bool"}
@@ -5489,7 +5488,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 				node.Operands[index] = checkFormatted(mut context, operand, checked, spec)
 			} else if checked.Type == "stdlib.text.Cell" {
 				node.Operands[index] = formatCall(operand, spec, "placeholderCell", mut []BodyNode{ operand, textArgument(" "), intArgument(0), intArgument(0)})
-			} else if checked.Type != "text" && checked.Type != "i32" && checked.Type != "int" && checked.Type != "i64" && checked.Type != "byte" && checked.Type != "bool" && checked.Type != "number" && checked.Type != "any" {
+			} else if checked.Type != "text" && checked.Type != "i32" && checked.Type != "i64" && checked.Type != "byte" && checked.Type != "bool" && checked.Type != "number" && checked.Type != "any" {
 				reject(mut context.Program, context.Function.Path, context.Function.Source, checked.Start, checked.End, "EV102", "interpolation placeholder requires text, i32, int, i64, byte, bool or text.Cell; got " + checked.Type, "checker")
 			}
 		}
@@ -5544,7 +5543,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		if token.Class == "string" { literalType = "text"}
 		if token.Class == "char" { literalType = "char"}
 		if token.Class == "number" && ! decimalMagnitudeFits(token.Value, "2147483647") {
-			literalType = "int"
+			literalType = "i64"
 			if ! decimalMagnitudeFits(token.Value, "9223372036854775807") { literalType = "wide-number"}
 		}
 		// A literal in a literal expression takes the context's type
@@ -5631,7 +5630,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 			let bothDynamic bool = index == 0 && dynamicNode(context, node.Operands[0]) && dynamicNode(context, rightNode)
 			result = binaryExpression(mut context, result, operator, right, bothDynamic)
 			var width int = fixedWidth(result.Type)
-			if width == 64 || literalType == "int" && result.Type == "int" {
+			if width == 64 {
 				if index == 0 { wideConstant = knownI64(node.Operands[0])}
 				wideConstant = checkWideConstant(mut context, operator, wideConstant, knownI64(rightNode), result.Type)
 			} else { wideConstant = ""}
@@ -5729,7 +5728,6 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 			}
 			// byte(300) is refused, as i32(3000000000) is (M55-EQ-06).
 			if target == "byte" { checkIntegerLiteral(mut context, mut argument, "byte")}
-			if target == "int" && (arguments[0].Type == "i64" || arguments[0].Type == "any") { node.FixedCast = 63}
 			if target == "i32" && len(argument.WideLiteral) == 0 && node.FixedCast == 0 { node.FixedCast = 32}
 			node.Operands[1] = argument
 			node.IntegerConversion = node.FixedCast > 0
@@ -6189,10 +6187,10 @@ fn checkUnary(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo{
 		// byte is unsigned (M55-EQ-06), as u8 in Rust and UInt8 in Swift.
 		reject(mut context.Program, context.Function.Path, context.Function.Source, operator.Start, inner.End, "EV102", "operator - requires a signed integer, not byte", "checker")
 	}
-	// -9223372036854775808 is the smallest int, though its magnitude is not
+	// -9223372036854775808 is the smallest i64, though its magnitude is not
 	// one (S05 B4).
-	if resultType == "wide-number" && operator.Value == "-" && decimalMagnitudeFits(signedDecimal(node), "9223372036854775808") { resultType = "int"}
-	if(resultType == "i64" || resultType == "int" && context.LiteralType == "int") && operator.Value == "-" {
+	if resultType == "wide-number" && operator.Value == "-" && decimalMagnitudeFits(signedDecimal(node), "9223372036854775808") { resultType = "i64"}
+	if resultType == "i64" && operator.Value == "-" && signedDecimal(node) == "" {
 		node.ConstantWide = checkWideConstant(mut context, operator, "0", knownI64(node.Operands[0]), resultType)
 	}
 	if resultType == "i32" && operator.Value == "-" {
@@ -6641,12 +6639,12 @@ fn checkWriteGrants(context mut SemanticContext, callable ExpressionInfo, nodes 
 
 fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mut []BodyNode, arguments mut []ExpressionInfo, start int, end int) -> ExpressionInfo{
 	if ! spreadAccepted(mut context, callable, arguments) { return ExpressionInfo{ Type: "any", Start: start, End: end}}
-	if callable.Type == "builtin:len" || callable.Type == "builtin:copy" { return ExpressionInfo{ Type: "int", Start: start, End: end}}
+	if callable.Type == "builtin:len" || callable.Type == "builtin:copy" { return ExpressionInfo{ Type: "i64", Start: start, End: end}}
 	if callable.Type == "builtin:cap" {
 		if len(arguments) != 1 || ! hasPrefix(arguments[0].Type, "[") && arguments[0].Type != "any" {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "cap expects a slice or an array", "checker")
 		}
-		return ExpressionInfo{ Type: "int", Start: start, End: end}
+		return ExpressionInfo{ Type: "i64", Start: start, End: end}
 	}
 	if callable.Type == "builtin:new" {
 		if len(arguments) != 1 || ! hasPrefix(arguments[0].Type, "type:") {
@@ -6848,7 +6846,7 @@ fn binaryExpression(context mut SemanticContext, left ExpressionInfo, operator F
 		reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "operator " + operator.Value + " needs a concrete operand, but both sides are any; convert one first, for example let n int = value", "checker")
 		return ExpressionInfo{ Type: "any", Start: start, End: end}
 	}
-	if(left.Type == "i64" || right.Type == "i64") && left.Type != right.Type{
+	if(left.Type == "i64" || right.Type == "i64") && left.Type != right.Type && !(mixesWithI64(context, left.Type) && mixesWithI64(context, right.Type)) {
 		let shift bool = (operator.Value == "<<" || operator.Value == ">>") && left.Type == "i64" && numeric(right.Type)
 		if ! shift && !(operator.Value == "+" && (left.Type == "text" || right.Type == "text")) {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "mixed i64 operands require an explicit conversion", "checker")
@@ -6875,6 +6873,7 @@ fn binaryExpression(context mut SemanticContext, left ExpressionInfo, operator F
 		var resultType text = left.Type
 		if resultType == "number" { resultType = right.Type}
 		if resultType == "number" { resultType = "i32"}
+		if operator.Value != "<<" && operator.Value != ">>" { resultType = widerInteger(resultType, right.Type)}
 		return ExpressionInfo{ Type: resultType, Start: start, End: end}
 	}
 	if left.Type != "any" && right.Type != "any" {
@@ -6908,15 +6907,13 @@ fn checkI64Constant(context mut SemanticContext, token FrontToken, left text, ri
 	return checkWideConstant(mut context, token, left, right, "i64")
 }
 
-// checkWideConstant folds a 64-bit constant operation. int is 64 bits on
-// the VM and folds with i64's checked rules (M55-EQ-04).
+// checkWideConstant folds a 64-bit constant operation with i64's checked
+// rules (M55-EQ-04).
 fn checkWideConstant(context mut SemanticContext, token FrontToken, left text, right text, type text) -> text {
 	if len(left) == 0 || len(right) == 0 { return ""}
 	let result, failure = raw.CheckI64Constant(token.Value, left, right)
 	if len(failure) > 0 {
-		var message text = failure
-		if type == "int" && failure == "i64 overflow" { message = "constant overflows int"}
-		reject(mut context.Program, context.Function.Path, context.Function.Source, token.Start, token.End, "EV102", message, "checker")
+		reject(mut context.Program, context.Function.Path, context.Function.Source, token.Start, token.End, "EV102", failure, "checker")
 	}
 	return result
 }
@@ -7348,8 +7345,9 @@ fn assignable(wanted text, got text) -> bool {
 	}
 	if wanted == "number" && numeric(got) { return true}
 	if got == "number" && numeric(wanted) { return true}
-	if wanted == "int" && (got == "i32" || got == "byte") { return true}
-	if wanted == "i32" && got == "int" { return true}
+	if wanted == "i64" && (got == "i32" || got == "byte") { return true}
+	// Narrowing is implicit, and checked, until M71 S03.
+	if wanted == "i32" && got == "i64" { return true}
 	if wanted == "i32" && got == "byte" { return true}
 	if wanted == "byte" && got == "char" { return true}
 	return false
@@ -7374,12 +7372,23 @@ fn fixedWidth(value text) -> int {
 	if value == "i64" { return 64}
 	return 0
 }
-fn numeric(value text) -> bool { return value == "number" || value == "i32" || value == "i64" || value == "int" || value == "byte" || value == "char"}
+fn numeric(value text) -> bool { return value == "number" || value == "i32" || value == "i64" || value == "byte" || value == "char"}
+
+// mixesWithI64 reports a type that an operation with an i64 accepts: an
+// integer, or an any, which is converted to one.
+fn mixesWithI64(context SemanticContext, value text) -> bool { return value == "any" || numericFor(context, value)}
+
+// widerInteger is the type of an operation on two integers: the operand
+// that holds every value of the other (M71-TY-11).
+fn widerInteger(left text, right text) -> text {
+	if left == "i32" && right == "i64" || left == "byte" && (right == "i32" || right == "i64") { return right}
+	return left
+}
 fn numericFor(context SemanticContext, value text) -> bool { return numeric(value) || context.IntegerTypes[value]}
-fn primitive(value text) -> bool { let normalized text = normalizeType(value); return normalized == "i32" || normalized == "i64" || normalized == "int" || normalized == "bool" || normalized == "byte" || normalized == "char" || normalized == "text" || normalized == "any" || normalized == "interface"}
+fn primitive(value text) -> bool { let normalized text = normalizeType(value); return normalized == "i32" || normalized == "i64" || normalized == "bool" || normalized == "byte" || normalized == "char" || normalized == "text" || normalized == "any" || normalized == "interface"}
 fn referenceType(value text) -> bool {
 	if value == "interface" || value == "text" { return true}
-	if value == "any" || value == "number" || value == "i32" || value == "i64" || value == "int" || value == "bool" || value == "byte" || value == "char" || hasPrefix(value, "enum:") { return false}
+	if value == "any" || value == "number" || value == "i32" || value == "i64" || value == "bool" || value == "byte" || value == "char" || hasPrefix(value, "enum:") { return false}
 	return hasPrefix(value, "[]") || hasPrefix(value, "[") || hasPrefix(value, "map[") || hasPrefix(value, "*") || hasPrefix(value, "fn(") || value != ""
 }
 fn comparable(value text) -> bool { return !hasPrefix(value, "[]") && ! hasPrefix(value, "map[") && ! hasPrefix(value, "fn(")}

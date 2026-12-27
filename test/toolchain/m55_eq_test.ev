@@ -45,7 +45,7 @@ fn TestM55EQ01AnyText() { expectAny("any_text", "", 0)}
 
 fn TestM55EQ01AnyCollections() { expectAny("any_collections", "", 0)}
 
-fn TestM55EQ01AnyConversion() { expectAny("any_conversion", "runtime: any value of type text is not int\n", 2)}
+fn TestM55EQ01AnyConversion() { expectAny("any_conversion", "runtime: any value of type text is not i64\n", 2)}
 
 fn TestM55EQ01AnyRange() {
 	fixture_support.Stage("m55/eq", "eq")
@@ -79,7 +79,7 @@ fn TestM55EQ01ArrayConversionTypes() {
 	fixture_support.Stage("m55/eq", "eq")
 	let checked test.CommandResult = test.RunEv([] text { "check", "eq/array_conversion_types.ev"})
 	fixture_support.Require(checked.ExitStatus == 1, "check exit " + raw.Decimal(checked.ExitStatus))
-	fixture_support.Require(checked.Stderr == "eq/array_conversion_types.ev:8:26: EV102: cannot convert [2]i32 to []int\n",
+	fixture_support.Require(checked.Stderr == "eq/array_conversion_types.ev:8:26: EV102: cannot convert [2]i32 to []i64\n",
 	"check stderr: " + checked.Stderr)
 }
 
@@ -98,8 +98,9 @@ fn TestM55EQ01I32BitOperators() {
 // literals and a constant shift count of 63.
 fn TestM55EQ01IntLiterals64() {
 	fixture_support.Stage("m55/eq", "eq")
-	expect(onVM("eq/int_literals_64.ev", "int_literals_64", [] text {}), fixture_support.ReadFixtureText("eq/int_literals_64.stdout"), "", 0)
-	let checked test.CommandResult = test.RunEv([] text { "check", "eq/int_literals_64.ev"})
+	fixture_support.Stage("m71-explicit-integer-widths/adapted/m55", "adapted")
+	expect(onVM("adapted/int_literals_64.ev", "int_literals_64", [] text {}), fixture_support.ReadFixtureText("adapted/int_literals_64.stdout"), "", 0)
+	let checked test.CommandResult = test.RunEv([] text { "check", "adapted/int_literals_64.ev"})
 	fixture_support.Require(checked.ExitStatus == 0, "check: " + checked.Stderr)
 }
 
@@ -151,7 +152,7 @@ fn TestM55EQ04IntLiteralDiagnostics() {
 		"i32 = 0x80000000", "14: EV102: integer literal out of i32 range",
 		"byte = 0x100", "15: EV102: integer literal out of byte range",
 		"i32 = 2147483647 + 1", "14: EV102: constant overflows i32",
-		"int = 9223372036854775807 + 1", "34: EV102: constant overflows int",
+		"int = 9223372036854775807 + 1", "34: EV102: i64 overflow",
 		"int = 1 << 64", "16: EV102: fixed-width shift count out of range",
 		"i64 = 1 << 64", "16: EV102: fixed-width shift count out of range",
 		"= 1 << 40", "12: EV102: fixed-width shift count out of range",
@@ -175,8 +176,8 @@ fn TestM55EQ05ArrayLiteralDiagnostics() {
 	let cases[] text = [] text {
 		"[2] i32 = [2] i32 { 1, 2, 3, 4}", "18: EV102: array literal [2]i32 needs exactly 2 elements, found 4",
 		"[2] i32 = [2] i32 { 1}", "18: EV102: array literal [2]i32 needs exactly 2 elements, found 1",
-		"= [3] int { 1, 2}", "10: EV102: array literal [3]int needs exactly 3 elements, found 2",
-		"= [2] int {}", "10: EV102: array literal [2]int needs exactly 2 elements, found 0",
+		"= [3] int { 1, 2}", "10: EV102: array literal [3]i64 needs exactly 3 elements, found 2",
+		"= [2] int {}", "10: EV102: array literal [2]i64 needs exactly 2 elements, found 0",
 		"= [2] int { 0: 1, 1: 2}", "20: EV102: array and slice literal elements take no keys",
 		"= [] int { 2: 7}", "19: EV102: array and slice literal elements take no keys",
 	}

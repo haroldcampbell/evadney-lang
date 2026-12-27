@@ -25,7 +25,7 @@ fn prefix(value text, start text) -> bool {
 }
 
 fn scalar(type text) -> bool {
-	return type == "number" || type == "int" || type == "i32" || type == "i64" ||
+	return type == "number" || type == "i32" || type == "i64" ||
 	type == "bool" || type == "byte" || type == "char" || prefix(type, "enum:")
 }
 

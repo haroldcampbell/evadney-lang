@@ -29,10 +29,13 @@ fn expectOnVM(name text, stderr text, status i32) {
 	fixture_support.Require(run.Stderr == stderr, name + ": stderr differs\nexpected: " + stderr + "\nVM: " + run.Stderr)
 }
 
-// M55-MEM-01: int is a full 64-bit integer that wraps at 64 bits; i64
+// M55-MEM-01: int is a full 64-bit integer (it traps since M71); i64
 // values, map keys and shift counts keep all 64 bits; an int that does not
 // fit i32 fails the conversion even when its low 63 bits would.
-fn TestM55RawSlots() { expectOnVM("b_int64", "runtime: i32 overflow\n", 2)}
+fn TestM55RawSlots() {
+	fixture_support.Stage("m71-explicit-integer-widths/adapted/m55", "mem")
+	expectOnVM("b_int64", "runtime: i32 overflow\n", 2)
+}
 
 // Case 5508 (M55-MEM-01, M55-MEM-02), with EV_VM_HEAP=1 as the
 // inspection probe: a []i32 of a million elements owns a 4,000,000-byte

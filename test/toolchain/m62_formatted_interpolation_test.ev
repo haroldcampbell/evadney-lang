@@ -105,7 +105,7 @@ fn checkRow(index int, declaration text, placeholder text, message text) {
 fn TestM62Case6218TypeDiagnostics() {
 	let declarations[] text = [] text { "let s text = \"a\"", "let x int = 1", "let s text = \"a\"", "let s text = \"a\"", "let s text = \"a\"", "let x int = 1", "let v any = 1", "let ok bool = true"}
 	let placeholders[] text = [] text { "${s:x}", "${x:c}", "${s:+}", "${s:#}", "${s:05}", "${x:.3}", "${v:5}", "${ok:.2}"}
-	let messages[] text = [] text { "EV102: format type x needs an integer; got text", "EV102: format type c needs a byte; got int", "EV102: + needs a number; got text", "EV102: # needs a number; got text", "EV102: 0 needs a number; got text", "EV102: precision applies to text; got int", "EV102: format spec needs text, bool, text.Cell or an integer; got any", "EV102: precision applies to text; got bool"}
+	let messages[] text = [] text { "EV102: format type x needs an integer; got text", "EV102: format type c needs a byte; got i64", "EV102: + needs a number; got text", "EV102: # needs a number; got text", "EV102: 0 needs a number; got text", "EV102: precision applies to text; got i64", "EV102: format spec needs text, bool, text.Cell or an integer; got any", "EV102: precision applies to text; got bool"}
 	for index := 0; index < len(placeholders); index ++ { checkRow(index, declarations[index], placeholders[index], messages[index])}
 	fixture_support.WriteText("enum.ev", "module main\nuse std.cli\n\ntype Color enum {\n\tRed\n}\n\nfn main() -> i32 {\n\tlet c Color = Color.Red\n\tcli.Out($\"${c:5}\\n\")\n\treturn 0\n}\n")
 	let rejected test.CommandResult = fixture_support.Run([] text { "check", "enum.ev"}, 1)
@@ -115,11 +115,11 @@ fn TestM62Case6218TypeDiagnostics() {
 fn TestM62Case6219GrammarDiagnostics() {
 	let grammar text = "EV102: format spec: expected [[fill]align][+][#][0][width][.precision][type]"
 	let placeholders[] text = [] text { "${x:}", "${x:x08}", "${x:<+>5}", "${x:z}", "${x:256}", "${x:-}", "${x: }", "${x:#}", "${x:#5}", "${x:<05}", "${x:*>05}", "${x:{w}}", "${x:{a.b}}", "${x:{f()}}", "${x:008}", "${x:.}"}
-	let messages[] text = [] text { "EV102: empty format spec", grammar, grammar, "EV102: unknown format type z; use x, X, o, b or c", "EV102: format width must be 1 through 255", "EV102: only + is a format sign", "EV102: only + is a format sign", "EV102: # needs x, X, o or b", "EV102: # needs x, X, o or b", "EV102: 0 can't be combined with fill or align", "EV102: 0 can't be combined with fill or align", "EV102: dynamic width must name an int or i32 binding", "EV102: dynamic width must name an int or i32 binding", "EV102: dynamic width must name an int or i32 binding", grammar, grammar}
+	let messages[] text = [] text { "EV102: empty format spec", grammar, grammar, "EV102: unknown format type z; use x, X, o, b or c", "EV102: format width must be 1 through 255", "EV102: only + is a format sign", "EV102: only + is a format sign", "EV102: # needs x, X, o or b", "EV102: # needs x, X, o or b", "EV102: 0 can't be combined with fill or align", "EV102: 0 can't be combined with fill or align", "EV102: dynamic width must name an i64 or i32 binding", "EV102: dynamic width must name an i64 or i32 binding", "EV102: dynamic width must name an i64 or i32 binding", grammar, grammar}
 	for index := 0; index < len(placeholders); index ++ { checkRow(index, "let x int = 1", placeholders[index], messages[index])}
 	checkRow(20, "let s text = \"a\"", "${s:.256}", "EV102: format precision must be 0 through 255")
 	checkRow(21, "let b byte = 1", "${b:+c}", "EV102: c takes no sign, #, 0 or precision")
-	checkRow(22, "let s text = \"a\"", "${s:.{w}}", "EV102: dynamic precision must name an int or i32 binding")
+	checkRow(22, "let s text = \"a\"", "${s:.{w}}", "EV102: dynamic precision must name an i64 or i32 binding")
 }
 
 fn TestM62Case6220DiagnosticSpans() {

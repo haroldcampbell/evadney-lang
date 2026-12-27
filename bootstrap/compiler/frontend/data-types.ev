@@ -57,7 +57,7 @@ fn enumCarriesData(declared EnumInfo) -> bool {
 }
 
 fn dataEnumRecord(declared EnumInfo) -> RecordInfo{
-	var fields[] FieldInfo = [] FieldInfo{ FieldInfo{ Name: "$case", Type: "int", Start: declared.NameStart, End: declared.NameEnd}}
+	var fields[] FieldInfo = [] FieldInfo{ FieldInfo{ Name: "$case", Type: "i64", Start: declared.NameStart, End: declared.NameEnd}}
 	for index := 0; index < len(declared.Variants); index ++ {
 		declared.Variants[index].First = len(fields)
 		let variant VariantInfo = declared.Variants[index]
@@ -581,7 +581,7 @@ fn plainVariant(node BodyNode) -> bool {
 fn caseOperand(program FrontProgram, node BodyNode) -> BodyNode{
 	var inner BodyNode = node
 	for inner.Kind == "parentheses" { inner = inner.Operands[0]}
-	let checked ExpressionInfo = ExpressionInfo{ Type: "int", Start: node.Checked.Start, End: node.Checked.End}
+	let checked ExpressionInfo = ExpressionInfo{ Type: "i64", Start: node.Checked.Start, End: node.Checked.End}
 	if ! plainVariant(inner) { return BodyNode{ Kind: "case", Token: node.Token, End: node.End, Operands: [] BodyNode{ node}, Checked: checked}}
 	let tag int = CaseTag(program.RecordDecls[inner.Checked.Type], inner.Variant)
 	return BodyNode{ Kind: "literal", Token: FrontToken{ Kind: "number", Class: "number", Value: raw.Decimal(tag), Start: node.Token.Start, End: node.Token.End},

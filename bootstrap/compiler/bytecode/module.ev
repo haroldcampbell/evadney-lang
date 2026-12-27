@@ -207,7 +207,7 @@ fn OpNames() -> [] text {
 // Deadline expiry at CALL, RET, JMP and the cleanup instructions reports
 // the deadline's owner, and RAISE keeps its exception's location.
 fn CanFail(op int) -> bool {
-	if op == 7 || op == 8 || op == 18 || op == 22 || op == 26 || op == 28 || op == 29 || op == 30 || op == 31 { return true}
+	if op >= 4 && op <= 9 || op == 32 || op == 18 || op == 22 || op == 26 || op == 28 || op == 29 || op == 30 || op == 31 { return true}
 	if op >= 38 && op <= 47 { return true}
 	if op == 52 || op == 53 || op == 56 || op == 57 || op == 58 || op == 65 || op == 66 || op == 68 { return true}
 	if op >= 71 && op <= 76 || op == 80 || op == 81 || op == 86 || op == 88 { return true}
@@ -868,7 +868,7 @@ fn scalarType(e Emitter, type text) -> bool {
 	let known, found = e.Scalars[type]
 	if found { return known}
 	let kind text = typeKind(type)
-	let scalar bool = kind == "int" || kind == "bool" || kind == "byte" || kind == "i32" || kind == "i64"
+	let scalar bool = kind == "int" || kind == "bool" || kind == "byte" || kind == "i32"
 	e.Scalars[type] = scalar
 	return scalar
 }
@@ -1242,7 +1242,7 @@ fn declareNames(e mut Emitter, node frontend.BodyNode, names[] frontend.FrontTok
 
 fn zero(e mut Emitter, node frontend.BodyNode, declared text, target int) -> bool {
 	let kind text = typeKind(declared)
-	if kind == "int" || kind == "bool" || kind == "byte" || kind == "i32" || kind == "i64" {
+	if kind == "int" || kind == "bool" || kind == "byte" || kind == "i32" {
 		emitTarget(mut e, 1, target, 0)
 		return true
 	}
@@ -1812,14 +1812,15 @@ fn typeKind(type text) -> text {
 		if compact[textIndex(compact, "]") + 1:] == "byte" { return "bytes"}
 		return "words"
 	}
-	if compact == "number" || compact == "char" { return "int"}
+	// i64 is the working integer: its values are whole slot words.
+	if compact == "number" || compact == "char" || compact == "i64" { return "int"}
 	if compact == "i32" { return "i32"}
 	if compact == "text" || compact == "string" { return "text"}
 	if compact == "[]byte" { return "bytes"}
 	if len(compact) > 2 && compact[: 2] == "[]" { return "words"}
 	if len(compact) > 5 && compact[: 5] == "enum:" { return "int"}
 	if len(compact) > 4 && compact[: 4] == "map[" { return "map"}
-	if compact == "[]int" || compact == "[]bool" || compact == "[]text" || compact == "[]string" { return "words"}
+	if compact == "[]bool" || compact == "[]text" || compact == "[]string" { return "words"}
 	return compact
 }
 
@@ -2068,7 +2069,6 @@ fn switchStatement(e mut Emitter, node frontend.BodyNode) -> bool {
 				if ! ok { return false}
 				let test int = temp(mut e)
 				if kind == "text" { emit(mut e, 25, test, subject, value)
-				} else if kind == "i64" { emit(mut e, 82, test, subject, value)
 				} else { emit(mut e, 10, test, subject, value)}
 				skip = emitTarget(mut e, 17, test, 0)
 			}
@@ -2217,7 +2217,7 @@ fn compoundAssign(e mut Emitter, node frontend.BodyNode, left frontend.BodyNode,
 	let operator text = token[: len(token) - 1]
 	let leftKind text = typeKind(left.Checked.Type)
 	let parameter text = left.Checked.IntegerParameter
-	if len(parameter) == 0 && leftKind != "int" && leftKind != "i32" && leftKind != "i64" && leftKind != "text" && leftKind != "byte" {
+	if len(parameter) == 0 && leftKind != "int" && leftKind != "i32" && leftKind != "text" && leftKind != "byte" {
 		return fail(mut e, node.Token.Start, "compound assignment on " + left.Checked.Type)
 	}
 	let local int = plainLocal(e, left)
@@ -2242,13 +2242,8 @@ fn compoundAssign(e mut Emitter, node frontend.BodyNode, left frontend.BodyNode,
 		rightKind = leftKind
 	}
 	if len(parameter) > 0 {
-		if ! genericArithmetic(mut e, node.Token.Start, operator, parameter, current, current, parameter, value, rightKind) { return false}
+		if ! genericArithmetic(mut e, node.Token.Start, operator, parameter, current, current, value) { return false}
 		return store(mut e, left, current)
-	}
-	if leftKind == "i64" && rightKind != "i64" && operator != "<<" && operator != ">>" {
-		let wide int = temp(mut e)
-		emit(mut e, 85, wide, value, 0)
-		value = wide
 	}
 	if leftKind == "text" { value = textOf(mut e, rightKind, value)}
 	if ! arithmetic(mut e, node.Token.Start, operator, leftKind, current, current, value) { return false}
@@ -2374,18 +2369,12 @@ fn incdecPlace(e mut Emitter, node frontend.BodyNode, target frontend.BodyNode) 
 	var step int = 1
 	if node.Token.Value == "--" { step =-1}
 	let parameter text = target.Checked.IntegerParameter
-	if kind == "i64" || len(parameter) > 0 {
+	if len(parameter) > 0 {
 		let current int = temp(mut e)
 		if ! into(mut e, target, current) { return false}
 		let one int = temp(mut e)
 		loadInteger(mut e, one, step)
-		if len(parameter) > 0 {
-			if ! genericArithmetic(mut e, node.Token.Start, "+", parameter, current, current, parameter, one, "int") { return false}
-		} else {
-			emit(mut e, 85, one, one, 0)
-			emit(mut e, 72, current, current, one)
-			span(mut e, node.Token.Start)
-		}
+		if ! genericArithmetic(mut e, node.Token.Start, "+", parameter, current, current, one) { return false}
 		return store(mut e, target, current)
 	}
 	if kind == "byte" {
@@ -2567,7 +2556,9 @@ fn unbox(e mut Emitter, node frontend.BodyNode, wanted text, target int) -> bool
 	return true
 }
 
-fn unboxValue(e mut Emitter, start int, value int, name text, target int) {
+fn unboxValue(e mut Emitter, start int, value int, kind text, target int) {
+	var name text = kind
+	if kind == "int" { name = "i64"}
 	let saved int = e.Next
 	let label int = temp(mut e)
 	emitTarget(mut e, 20, label, textConstant(mut e, name))
@@ -2692,7 +2683,7 @@ fn elementType(type text) -> text {
 // reference (dynamicTypeName), or "" for a type with none.
 fn anyTypeName(e mut Emitter, type text) -> text {
 	let kind text = typeKind(type)
-	if kind == "int" || kind == "i32" || kind == "i64" || kind == "bool" || kind == "byte" { return kind}
+	if kind == "int" || kind == "i32" || kind == "bool" || kind == "byte" { return kind}
 	if textEnum(mut e, type) { return "text"}
 	if isEnum(mut e, type) { return "int"}
 	return dynamicTypeName(e, type)
@@ -2801,25 +2792,16 @@ fn dynamicTypeName(e Emitter, type text) -> text {
 	return ""
 }
 
-// convertInteger converts an integer value to width 64 (i64), 63 (int) or
+// convertInteger converts an integer value to width 64 (i64) or
 // 32 (i32), checked. A value typed any is taken to hold an
 // i64 when an i64 is wanted, as values typed any only reach i64 that way.
 fn convertInteger(e mut Emitter, start int, width int, source text, value int, target int) -> bool {
 	if width == 64 {
-		if source == "i64" || source == "any" {
-			if value != target { emit(mut e, 3, target, value, 0)}
-		} else { emit(mut e, 85, target, value, 0)}
-		return true
-	}
-	if width == 63 {
-		if source == "i64" || source == "any" {
-			emit(mut e, 86, target, value, 63)
-			span(mut e, start)
-		} else if value != target { emit(mut e, 3, target, value, 0)}
+		if value != target { emit(mut e, 3, target, value, 0)}
 		return true
 	}
 	if width == 32 {
-		if source == "i64" { emit(mut e, 86, target, value, 32)} else { emit(mut e, 43, target, value, 0)}
+		emit(mut e, 43, target, value, 0)
 		span(mut e, start)
 		return true
 	}
@@ -3048,7 +3030,7 @@ fn binary(e mut Emitter, node frontend.BodyNode, target int) -> bool {
 				value = textOf(mut e, rightType, value)
 			}
 			if generic != "" {
-				if ! genericArithmetic(mut e, start, operator, generic, destination, left, leftType, value, rightType) { return false}
+				if ! genericArithmetic(mut e, start, operator, generic, destination, left, value) { return false}
 				kind = generic
 			} else if ! arithmetic(mut e, start, operator, kind, destination, left, value) { return false}
 			if operator == "==" || operator == "!=" || operator == "<" || operator == "<=" || operator == ">" || operator == ">=" {
@@ -3071,7 +3053,7 @@ fn operationKind(leftType text, rightType text, width int) -> text {
 	if left == "text" || right == "text" { kind = "text"}
 	if kind != "text" && (kind == "i32" || right == "i32") { kind = "int"}
 	if kind != "text" && width == 32 { kind = "i32"}
-	if kind != "text" && (width == 64 || left == "i64" || right == "i64") { kind = "i64"}
+	if kind != "text" && width == 64 { kind = "int"}
 	return kind
 }
 
@@ -3080,9 +3062,9 @@ fn operationKind(leftType text, rightType text, width int) -> text {
 fn smallConstant(node frontend.BodyNode) -> (int, bool) {
 	if node.Kind == "parentheses" && plainNode(node) { return smallConstant(node.Operands[0])}
 	if node.Kind != "literal" { return 0, false}
-	if len(node.WideLiteral) > 0 || len(node.ResultBranch) > 0 || len(node.CompareBacking.Name) > 0 { return 0, false}
+	if len(node.ResultBranch) > 0 || len(node.CompareBacking.Name) > 0 { return 0, false}
 	if node.IntegerConversion{ return 0, false}
-	if node.FixedCast > 0 && node.FixedCast != 32 { return 0, false}
+	if node.FixedCast > 0 && node.FixedCast != 32 && node.FixedCast != 64 { return 0, false}
 	var value int = 0
 	if node.Token.Class == "number" {
 		let parsed, ok = parseDecimal(node.Token.Value)
@@ -3229,7 +3211,7 @@ fn compareBranch(e mut Emitter, node frontend.BodyNode, when bool) -> (int, bool
 		width = 0
 		if index < len(node.FixedOperations) { width = node.FixedOperations[index]}
 		if index < len(node.GenericOperations) && node.GenericOperations[index] != "" { return 0, false, true}
-		if width != 0 && width != 32 { return 0, false, true}
+		if width != 0 && width != 32 && width != 64 { return 0, false, true}
 		if index == last { break}
 		leftKind = operationKind(leftKind, typeKind(known(mut e, node.Operands[index + 1])), width)
 		if leftKind != "int" && leftKind != "i32" { return 0, false, true}
@@ -3239,7 +3221,7 @@ fn compareBranch(e mut Emitter, node frontend.BodyNode, when bool) -> (int, bool
 	if last > 0 { leftNode = chainPrefix(node, last)}
 	var rightNode frontend.BodyNode = node.Operands[last + 1]
 	let kind text = operationKind(leftKind, typeKind(known(mut e, rightNode)), width)
-	if kind == "text" || kind == "i64" { return 0, false, true}
+	if kind == "text" { return 0, false, true}
 	if kind != "int" && kind != "i32" && kind != "byte" && kind != "bool" && relation > 1 { return 0, false, true}
 	// Negate for a jump on false: == and != swap, < and >=, <= and >.
 	let negated[] int = [] int { 1, 0, 5, 4, 3, 2}
@@ -3271,38 +3253,19 @@ fn compareBranch(e mut Emitter, node frontend.BodyNode, when bool) -> (int, bool
 fn textOf(e mut Emitter, kind text, value int) -> int {
 	if kind == "text" || kind == "any" { return value}
 	let result int = temp(mut e)
-	if kind == "i64" { emit(mut e, 87, result, value, 0)
-	} else if kind == "bool" { emit(mut e, 61, result, value, 0)
+	if kind == "bool" { emit(mut e, 61, result, value, 0)
 	} else { emit(mut e, 24, result, value, 0)}
 	return result
 }
 
 // genericArithmetic applies an operator on a constrained type parameter's
-// values, choosing the i64, i32 or int form by the hidden width parameter.
-// An operand of a concrete integer type (a literal) becomes an i64 on the
-// i64 path.
-fn genericArithmetic(e mut Emitter, start int, operator text, parameter text, destination int, left int, leftKind text, right int, rightKind text) -> bool {
+// values, choosing the i32 or i64 form by the hidden width parameter.
+fn genericArithmetic(e mut Emitter, start int, operator text, parameter text, destination int, left int, right int) -> bool {
 	let width int = lookup(e, "$width:" + parameter)
 	if width < 0 { return fail(mut e, start, "integer operation on " + parameter + " without its width")}
 	let saved int = e.Next
 	let constant int = temp(mut e)
 	let test int = temp(mut e)
-	loadInteger(mut e, constant, 64)
-	emit(mut e, 10, test, width, constant)
-	let notWide int = emitTarget(mut e, 17, test, 0)
-	var wideLeft int = left
-	var wideRight int = right
-	if leftKind == "int" || leftKind == "i32" {
-		wideLeft = temp(mut e)
-		emit(mut e, 85, wideLeft, left, 0)
-	}
-	if(rightKind == "int" || rightKind == "i32") && operator != "<<" && operator != ">>" {
-		wideRight = temp(mut e)
-		emit(mut e, 85, wideRight, right, 0)
-	}
-	if ! arithmetic(mut e, start, operator, "i64", destination, wideLeft, wideRight) { return false}
-	let wideDone int = emitTarget(mut e, 15, 0, 0)
-	patch(mut e, notWide, here(e))
 	loadInteger(mut e, constant, 32)
 	emit(mut e, 10, test, width, constant)
 	let notNarrow int = emitTarget(mut e, 17, test, 0)
@@ -3310,42 +3273,12 @@ fn genericArithmetic(e mut Emitter, start int, operator text, parameter text, de
 	let narrowDone int = emitTarget(mut e, 15, 0, 0)
 	patch(mut e, notNarrow, here(e))
 	if ! arithmetic(mut e, start, operator, "int", destination, left, right) { return false}
-	patch(mut e, wideDone, here(e))
 	patch(mut e, narrowDone, here(e))
 	e.Next = saved
 	return true
 }
 
 fn arithmetic(e mut Emitter, start int, operator text, kind text, destination int, left int, right int) -> bool {
-	if kind == "i64" {
-		var op int = 0
-		if operator == "+" { op = 72}
-		if operator == "-" { op = 73}
-		if operator == "*" { op = 74}
-		if operator == "/" { op = 75}
-		if operator == "%" { op = 76}
-		if operator == "&" { op = 77}
-		if operator == "|" { op = 78}
-		if operator == "^" { op = 79}
-		if operator == "<<" { op = 80}
-		if operator == ">>" { op = 81}
-		if op > 0 {
-			emit(mut e, op, destination, left, right)
-			span(mut e, start)
-			return true
-		}
-		if operator == "==" { emit(mut e, 82, destination, left, right); return true}
-		if operator == "!=" {
-			emit(mut e, 82, destination, left, right)
-			emit(mut e, 14, destination, destination, 0)
-			return true
-		}
-		if operator == "<" { emit(mut e, 83, destination, left, right); return true}
-		if operator == ">" { emit(mut e, 83, destination, right, left); return true}
-		if operator == "<=" { emit(mut e, 84, destination, left, right); return true}
-		if operator == ">=" { emit(mut e, 84, destination, right, left); return true}
-		return fail(mut e, start, "i64 operator " + operator)
-	}
 	if kind == "text" {
 		if operator == "+" { emit(mut e, 23, destination, left, right); return true}
 		if operator == "==" { emit(mut e, 25, destination, left, right); return true}
@@ -3414,8 +3347,12 @@ fn arithmetic(e mut Emitter, start int, operator text, kind text, destination in
 	if operator == "&" { emit(mut e, 33, destination, left, right); return true}
 	if operator == "|" { emit(mut e, 34, destination, left, right); return true}
 	if operator == "^" { emit(mut e, 35, destination, left, right); return true}
-	if operator == "<<" { emit(mut e, 36, destination, left, right); return true}
-	if operator == ">>" { emit(mut e, 37, destination, left, right); return true}
+	// A shift checks its count, and << that no bit is lost. A native-subset
+	// program shifts raw machine words.
+	var shift int = 80
+	if e.RawAny{ shift = 36}
+	if operator == "<<" { emit(mut e, shift, destination, left, right); return true}
+	if operator == ">>" { emit(mut e, shift + 1, destination, left, right); return true}
 	return fail(mut e, start, "operator " + operator)
 }
 
@@ -3426,15 +3363,16 @@ fn unary(e mut Emitter, node frontend.BodyNode, target int) -> bool {
 		return true
 	}
 	if operator == "+" { return into(mut e, node.Operands[0], target)}
+	// The least i64 has no positive counterpart, so a negative literal is
+	// read whole.
+	if operator == "-" && node.Operands[0].Kind == "literal" && node.Operands[0].Token.Class == "number" && len(node.Checked.IntegerParameter) == 0 {
+		loadInteger(mut e, target, wideInteger("-" + node.Operands[0].Token.Value))
+		return true
+	}
 	let value, ok = operand(mut e, node.Operands[0])
 	if ! ok { return false}
 	if operator == "-" && typeKind(node.Checked.Type) == "int" && len(node.Checked.IntegerParameter) == 0 {
 		emit(mut e, 9, target, value, 0)
-		return true
-	}
-	if operator == "-" && typeKind(node.Checked.Type) == "i64" {
-		emit(mut e, 88, target, value, 0)
-		span(mut e, node.Token.Start)
 		return true
 	}
 	if operator == "-" && typeKind(node.Checked.Type) == "i32" {
@@ -3506,7 +3444,6 @@ fn mapKey(e mut Emitter, type text) -> int {
 	let key text = typeKind(compact[4: end])
 	if textEnum(mut e, compact[4: end]) { return 2}
 	if key == "text" { return 2}
-	if key == "i64" { return 3}
 	if key == "int" || key == "i32" || key == "byte" || key == "bool" || isEnum(mut e, compact[4: end]) { return 1}
 	return 0
 }
@@ -3527,7 +3464,6 @@ fn interpolation(e mut Emitter, node frontend.BodyNode, target int) -> bool {
 		} else if kind == "text" { emit(mut e, 3, piece, item, 0)
 		} else if kind == "int" || kind == "i32" || kind == "byte" { emit(mut e, 24, piece, item, 0)
 		} else if kind == "bool" { emit(mut e, 61, piece, item, 0)
-		} else if kind == "i64" { emit(mut e, 87, piece, item, 0)
 		} else { return fail(mut e, value.Token.Start, "interpolation of " + value.Checked.Type)}
 		emit(mut e, 23, result, result, piece)
 		let segment int = temp(mut e)
@@ -3807,12 +3743,13 @@ fn loadBacking(e mut Emitter, declared frontend.EnumInfo, index int, target int)
 		emitTarget(mut e, 20, target, textConstant(mut e, spelling))
 		return true
 	}
-	var negative bool = len(spelling) > 0 && spelling[0] == '-'
-	var digits text = spelling
-	if negative { digits = spelling[1:]}
-	let number, parsed = parseDecimal(digits)
+	if len(spelling) > 0 && spelling[0] == '-' {
+		loadInteger(mut e, target, wideInteger(spelling))
+		return true
+	}
+	let number, parsed = parseDecimal(spelling)
 	if ! parsed { return fail(mut e, declared.Start, "enum backing " + spelling)}
-	if negative { loadInteger(mut e, target, 0 - number)} else { loadInteger(mut e, target, number)}
+	loadInteger(mut e, target, number)
 	return true
 }
 
@@ -4033,13 +3970,12 @@ fn hostArgument(type text) -> int {
 	if kind == "bool" { return 2}
 	if kind == "text" { return 3}
 	if kind == "bytes" { return 4}
-	if kind == "i64" { return 8}
 	var compact text = ""
 	for index := 0; index < len(type); index ++ {
 		if type[index] != ' ' { compact = compact + type[index: index + 1]}
 	}
 	if compact == "[]text" || compact == "[]string" { return 5}
-	if compact == "[]int" { return 6}
+	if compact == "[]int" || compact == "[]i64" { return 6}
 	if compact == "[]bool" { return 7}
 	return 0
 }
@@ -4445,7 +4381,7 @@ fn emitWidth(e mut Emitter, function frontend.FunctionInfo, parameter text, call
 	let bindings[] frontend.TypeBinding = callee.Checked.TypeBindings
 	for index := 0; index < len(bindings); index ++ {
 		let bound text = bindings[index].Type
-		if bindings[index].Parameter == parameter && (bound == "i32" || bound == "i64" || bound == "int") { return loadWidth(mut e, bound, register)}
+		if bindings[index].Parameter == parameter && (bound == "i32" || bound == "i64") { return loadWidth(mut e, bound, register)}
 	}
 	for index := 0; index < len(function.TypeParameters); index ++ {
 		if function.TypeParameters[index].Name == parameter && index < len(callee.TypeArguments) {
@@ -4464,9 +4400,8 @@ fn emitWidth(e mut Emitter, function frontend.FunctionInfo, parameter text, call
 
 fn loadWidth(e mut Emitter, type text, register int) -> bool {
 	let kind text = typeKind(type)
-	if kind == "int" { loadInteger(mut e, register, 63)
+	if kind == "int" { loadInteger(mut e, register, 64)
 	} else if kind == "i32" { loadInteger(mut e, register, 32)
-	} else if kind == "i64" { loadInteger(mut e, register, 64)
 	} else {
 		let known int = lookup(e, "$width:" + type)
 		if known >= 0 { emit(mut e, 3, register, known, 0)} else { loadInteger(mut e, register, 0)}

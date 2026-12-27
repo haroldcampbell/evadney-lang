@@ -129,7 +129,7 @@ fn TestM65Cases6522To6525And6528CallDiagnostics() {
 		"EV102: cannot use []i32 as i32 argument" + hint, "EV102: cannot use [2]i32 as i32 argument" + hint, "EV102: cannot use [3][2]i32 as [2]i32 argument" + hint,
 		"EV102: ... needs a [N]i32 or []i32; got []i64", "EV102: ... can only fill the variadic parameter; argument 1 is fixed",
 		"EV102: wrong argument count: Pair needs at least 1", "EV102: ... needs a variadic parameter; Plain has none",
-		"EV102: cannot use fn(...i32)->(int) as fn([]i32)->(int)", "EV102: cannot use fn([]i32)->(int) as fn(...i32)->(int)",
+		"EV102: cannot use fn(...i32)->(i64) as fn([]i32)->(i64)", "EV102: cannot use fn([]i32)->(i64) as fn(...i32)->(i64)",
 		"EV102: cannot use []i32 as i32 argument" + hint, "EV101: variadic parameter a must be the last parameter",
 		"EV102: ... needs a [N]any or []any; got []i32",
 	}

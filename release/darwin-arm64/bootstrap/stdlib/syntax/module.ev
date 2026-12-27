@@ -4,13 +4,13 @@ type Node struct {
 	Kind text
 	Spelling text
 	Type text
-	Start int
-	End int
+	Start i64
+	End i64
 	Children[] Node
 	Operators[] text
 }
 
-fn WithChild(tree Node, index int, replacement Node) -> (Node, bool) {
+fn WithChild(tree Node, index i64, replacement Node) -> (Node, bool) {
 	if index < 0 || index >= len(tree.Children) {
 		return tree, false
 	}
@@ -18,7 +18,7 @@ fn WithChild(tree Node, index int, replacement Node) -> (Node, bool) {
 		return tree, false
 	}
 	let children[] Node = make([] Node, len(tree.Children))
-	for at := 0; at < len(children); at ++ {
+	for var at = 0; at < len(children); at ++ {
 		children[at] = tree.Children[at]
 	}
 	children[index] = replacement

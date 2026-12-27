@@ -9,15 +9,15 @@ use compiler.frontend
 use compiler.help
 use compiler.profile
 
-fn build(path text, output text) -> int {
+fn build(path text, output text) -> i64 {
 	return compileWithPolicy(path, output, true, false, true, mut bootstrapPolicies(path))
 }
 
-fn buildWithScopePolicy(path text, output text, policyPath text) -> int {
+fn buildWithScopePolicy(path text, output text, policyPath text) -> i64 {
 	return compileWithScopePolicy(path, output, true, false, true, mut []frontend.PackagePolicy{}, policyPath)
 }
 
-fn bootstrapPair(args[] text) -> int {
+fn bootstrapPair(args[] text) -> i64 {
 	if len(args) != 5 { return 2}
 	let reuse map[text] frontend.LexedSource = make(map[text] frontend.LexedSource)
 	let trace text = raw.Getenv("EV_COMPILER_TRACE")
@@ -26,28 +26,28 @@ fn bootstrapPair(args[] text) -> int {
 	if trace != "" { firstTrace = trace + ".compiler"; secondTrace = trace + ".toolchain"}
 	let firstPolicies[] frontend.PackagePolicy = bootstrapPolicies(args[1])
 	let secondPolicies[] frontend.PackagePolicy = bootstrapPolicies(args[3])
-	let first int = compileWithInputs(args[1], args[2], true, false, false, mut firstPolicies, reuse, firstTrace)
+	let first i64 = compileWithInputs(args[1], args[2], true, false, false, mut firstPolicies, reuse, firstTrace)
 	if first != 0 { return first}
 	return compileWithInputs(args[3], args[4], true, false, false, mut secondPolicies, reuse, secondTrace)
 }
 
-fn buildTest(path text, output text, tokens map[text] frontend.LexedSource) -> int {
+fn buildTest(path text, output text, tokens map[text] frontend.LexedSource) -> i64 {
 	return compileWithInputs(path, output, false, true, true, mut []frontend.PackagePolicy{}, tokens, raw.Getenv("EV_COMPILER_TRACE"))
 }
 
-fn buildPackage(path text, output text) -> int {
+fn buildPackage(path text, output text) -> i64 {
 	return compile(path, output, true, false, true)
 }
 
-fn buildPackageWithPolicy(path text, output text, policies mut []frontend.PackagePolicy) -> int {
+fn buildPackageWithPolicy(path text, output text, policies mut []frontend.PackagePolicy) -> i64 {
 	return compileWithPolicy(path, output, true, false, true, mut policies)
 }
 
-fn buildPackageWithPoliciesAndScope(path text, output text, policies mut []frontend.PackagePolicy, policyPath text) -> int {
+fn buildPackageWithPoliciesAndScope(path text, output text, policies mut []frontend.PackagePolicy, policyPath text) -> i64 {
 	return compileWithScopePolicy(path, output, true, false, true, mut policies, policyPath)
 }
 
-fn buildWithOptions(path text, output text, policies mut []frontend.PackagePolicy, policy text, options mut frontend.BuildOptions) -> int {
+fn buildWithOptions(path text, output text, policies mut []frontend.PackagePolicy, policy text, options mut frontend.BuildOptions) -> i64 {
 	var allowed[] text = [] text {}
 	if policy != "" {
 		let scopes, ok, message = readScopePolicy(policy)
@@ -84,7 +84,7 @@ fn checkPolicies(path text) -> [] frontend.PackagePolicy{
 	if len(entry) > 0 { return entry}
 	let input text = raw.PathClean(path)
 	var project text = raw.PathDir(input)
-	for depth := 0; depth < 16; depth ++ {
+	for var depth i64 = 0; depth < 16; depth ++ {
 		let relative, related = raw.PathRelative(project, input)
 		if related && len(relative) > 10 && relative[: 10] == "bootstrap/" &&
 		raw.IsRegular(raw.PathJoin(project, "toolchain/active-sources.txt")) {
@@ -107,13 +107,13 @@ fn manifestPolicies(project text, root text, target text, required text) -> [] f
 	manifest, read = raw.ReadText(manifestPath, 1048576)
 	if ! read { return[] frontend.PackagePolicy{}}
 	var files[] text = [] text {}
-	var start int = 0
-	for index := 0; index <= len(manifest); index ++ {
+	var start i64 = 0
+	for var index = 0; index <= len(manifest); index ++ {
 		if index < len(manifest) && manifest[index] != '\n' { continue}
 		let row text = manifest[start: index]
 		start = index + 1
-		var split int =-1
-		for at := 0; at + 4 <= len(row); at ++ {
+		var split i64 =-1
+		for var at = 0; at + 4 <= len(row); at ++ {
 			if row[at: at + 4] == " -> " { split = at; break}
 		}
 		if split < 0 { continue}
@@ -134,54 +134,54 @@ fn hasOwner(owners text, target text) -> bool {
 	let wrapped text = "," + owners + ","
 	let wanted text = "," + target + ","
 	if len(wanted) > len(wrapped) { return false}
-	for index := 0; index + len(wanted) <= len(wrapped); index ++ {
+	for var index = 0; index + len(wanted) <= len(wrapped); index ++ {
 		if wrapped[index: index + len(wanted)] == wanted { return true}
 	}
 	return false
 }
 
-fn Build(path text, output text) -> int { return build(path, output)}
-fn BootstrapPair(args[] text) -> int { return bootstrapPair(args)}
-fn BuildTest(path text, output text, tokens map[text] frontend.LexedSource) -> int {
+fn Build(path text, output text) -> i64 { return build(path, output)}
+fn BootstrapPair(args[] text) -> i64 { return bootstrapPair(args)}
+fn BuildTest(path text, output text, tokens map[text] frontend.LexedSource) -> i64 {
 	return buildTest(path, output, tokens)
 }
-fn BuildWithOptions(path text, output text, policies mut []frontend.PackagePolicy, policy text, request frontend.BuildOptions) -> (int, frontend.BuildOptions) {
+fn BuildWithOptions(path text, output text, policies mut []frontend.PackagePolicy, policy text, request frontend.BuildOptions) -> (i64, frontend.BuildOptions) {
 	var options frontend.BuildOptions = request
-	let status int = buildWithOptions(path, output, mut policies, policy, mut options)
+	let status i64 = buildWithOptions(path, output, mut policies, policy, mut options)
 	return status, options
 }
-fn Check(path text) -> int { return check(path)}
-fn CheckRecords(path text) -> int {
+fn Check(path text) -> i64 { return check(path)}
+fn CheckRecords(path text) -> i64 {
 	var options frontend.BuildOptions = frontend.BuildOptions{ RecordsAudit: true}
 	return compileConfigured(path, "", false, false, false, mut checkPolicies(path), nil, "", mut []text {}, false, "", mut options)
 }
-fn CheckPackage(path text, policies mut []frontend.PackagePolicy) -> int {
+fn CheckPackage(path text, policies mut []frontend.PackagePolicy) -> i64 {
 	return compileWithPolicy(path, "", false, false, true, mut policies)
 }
 // CheckWithOptions checks a package file without writing an artifact and
 // collects build advice when options ask for it.
-fn CheckWithOptions(path text, policies mut []frontend.PackagePolicy, options mut frontend.BuildOptions) -> int {
+fn CheckWithOptions(path text, policies mut []frontend.PackagePolicy, options mut frontend.BuildOptions) -> i64 {
 	return compileConfigured(path, "", false, false, true, mut policies, nil, raw.Getenv("EV_COMPILER_TRACE"), mut []text {}, false, "", mut options)
 }
-fn CheckWithScopePolicy(path text, policyPath text) -> int { return checkWithScopePolicy(path, policyPath)}
+fn CheckWithScopePolicy(path text, policyPath text) -> i64 { return checkWithScopePolicy(path, policyPath)}
 // CheckHinted checks one file as ev check does, and writes the build
 // advice for it when hints are on.
-fn CheckHinted(path text, hints bool) -> int {
+fn CheckHinted(path text, hints bool) -> i64 {
 	if path == "--help" {
 		raw.CLIOut(help.CheckPage())
 		return 0
 	}
 	var options frontend.BuildOptions = frontend.BuildOptions{ Hints: hints}
-	let status int = compileConfigured(path, "", false, false, true, mut checkPolicies(path), nil, raw.Getenv("EV_COMPILER_TRACE"), mut []text {}, false, "", mut options)
+	let status i64 = compileConfigured(path, "", false, false, true, mut checkPolicies(path), nil, raw.Getenv("EV_COMPILER_TRACE"), mut []text {}, false, "", mut options)
 	if status == 0 {
-		for index := 0; index < len(options.Advice); index ++ { diagnostics.Advise(options.Advice[index])}
+		for var index = 0; index < len(options.Advice); index ++ { diagnostics.Advise(options.Advice[index])}
 	}
 	return status
 }
-fn CheckScopeReport(args[] text) -> int { return checkScopeReport(args)}
-fn Inspect(path text) -> int { return inspect(path)}
+fn CheckScopeReport(args[] text) -> i64 { return checkScopeReport(args)}
+fn Inspect(path text) -> i64 { return inspect(path)}
 
-fn check(path text) -> int {
+fn check(path text) -> i64 {
 	if path == "--help" {
 		raw.CLIOut(help.CheckPage())
 		return 0
@@ -189,16 +189,16 @@ fn check(path text) -> int {
 	return compileWithPolicy(path, "", false, false, true, mut checkPolicies(path))
 }
 
-fn checkWithScopePolicy(path text, policyPath text) -> int {
+fn checkWithScopePolicy(path text, policyPath text) -> i64 {
 	return compileWithScopePolicy(path, "", false, false, true, mut []frontend.PackagePolicy{}, policyPath)
 }
 
-fn checkScopeReport(args[] text) -> int {
+fn checkScopeReport(args[] text) -> i64 {
 	var input text = ""
 	var policy text = ""
 	var reportRequested bool = false
 	var roots[] text = [] text {}
-	for index := 1; index < len(args); index ++ {
+	for var index = 1; index < len(args); index ++ {
 		let argument text = args[index]
 		if argument == "--scope-report" && ! reportRequested { reportRequested = true
 		} else if argument == "--scope-policy" && policy == "" && index + 1 < len(args) && args[index + 1] != "" {
@@ -222,22 +222,22 @@ fn checkScopeReport(args[] text) -> int {
 	if ! ok { return 2}
 	var program, prepared = frontend.Prepare(raw.PathClean(input), source, false, false, false)
 	if prepared != 0 { return prepared}
-	let checked int = frontend.CheckSemantics(mut program, [] bool {}, true, false)
+	let checked i64 = frontend.CheckSemantics(mut program, [] bool {}, true, false)
 	if checked != 0 { return checked}
-	let contracted int = contracts.Verify(mut program)
+	let contracted i64 = contracts.Verify(mut program)
 	if contracted != 0 { return contracted}
 	if ! frontend.ScopeSelectorsValid(program, roots) { return 2}
-	let status int = frontend.CheckScopes(mut program, mut allowed, policy != "", policy)
+	let status i64 = frontend.CheckScopes(mut program, mut allowed, policy != "", policy)
 	raw.CLIOut(frontend.ScopeReport(mut program, roots, mut allowed, policy != "", policy, program.FailureStage == "scope"))
 	return status
 }
 
-fn scopeReportUsage() -> int {
+fn scopeReportUsage() -> i64 {
 	raw.CLIErr("usage: ev check --scope-report [--scope-root MODULE.FUNCTION] [--scope-policy FILE] INPUT\nTry 'ev check --help'.\n")
 	return 2
 }
 
-fn inspect(path text) -> int {
+fn inspect(path text) -> i64 {
 	if path == "--help" {
 		raw.CLIOut(help.InspectPage())
 		return 0
@@ -249,7 +249,7 @@ fn inspect(path text) -> int {
 	source, ok = driver.Read(input)
 	if ! ok { return 2}
 	var summary text = ""
-	var status int = 0
+	var status i64 = 0
 	summary, status = frontend.Summary(input, source)
 	if status != 0 { return status}
 	raw.CLIOut(summary + "\n")
@@ -257,7 +257,7 @@ fn inspect(path text) -> int {
 }
 
 // inspectArtifact disassembles an ABF v3 artifact (M55-ABF-07).
-fn inspectArtifact(path text) -> int {
+fn inspectArtifact(path text) -> i64 {
 	let bytes, read = raw.ReadBytes(path, 268435456)
 	if ! read {
 		raw.CLIErr("ev inspect: cannot read " + path + "\n")
@@ -272,15 +272,15 @@ fn inspectArtifact(path text) -> int {
 	return 0
 }
 
-fn compile(path text, output text, requireEntry bool, testing bool, allowReuse bool) -> int {
+fn compile(path text, output text, requireEntry bool, testing bool, allowReuse bool) -> i64 {
 	return compileWithPolicy(path, output, requireEntry, testing, allowReuse, mut []frontend.PackagePolicy{})
 }
 
-fn compileWithPolicy(path text, output text, requireEntry bool, testing bool, allowReuse bool, policies mut []frontend.PackagePolicy) -> int {
+fn compileWithPolicy(path text, output text, requireEntry bool, testing bool, allowReuse bool, policies mut []frontend.PackagePolicy) -> i64 {
 	return compileWithInputsAndScopes(path, output, requireEntry, testing, allowReuse, mut policies, nil, raw.Getenv("EV_COMPILER_TRACE"), mut []text {}, false, "")
 }
 
-fn compileWithScopePolicy(path text, output text, requireEntry bool, testing bool, allowReuse bool, policies mut []frontend.PackagePolicy, policyPath text) -> int {
+fn compileWithScopePolicy(path text, output text, requireEntry bool, testing bool, allowReuse bool, policies mut []frontend.PackagePolicy, policyPath text) -> i64 {
 	var allowed[] text = [] text {}
 	var ok bool = false
 	var message text = ""
@@ -292,16 +292,16 @@ fn compileWithScopePolicy(path text, output text, requireEntry bool, testing boo
 	return compileWithInputsAndScopes(path, output, requireEntry, testing, allowReuse, mut policies, nil, raw.Getenv("EV_COMPILER_TRACE"), mut allowed, true, policyPath)
 }
 
-fn compileWithInputs(path text, output text, requireEntry bool, testing bool, allowReuse bool, policies mut []frontend.PackagePolicy, shared map[text] frontend.LexedSource, trace text) -> int {
+fn compileWithInputs(path text, output text, requireEntry bool, testing bool, allowReuse bool, policies mut []frontend.PackagePolicy, shared map[text] frontend.LexedSource, trace text) -> i64 {
 	return compileWithInputsAndScopes(path, output, requireEntry, testing, allowReuse, mut policies, shared, trace, mut []text {}, false, "")
 }
 
-fn compileWithInputsAndScopes(path text, output text, requireEntry bool, testing bool, allowReuse bool, policies mut []frontend.PackagePolicy, shared map[text] frontend.LexedSource, trace text, allowed mut []text, scopeGate bool, policy text) -> int {
+fn compileWithInputsAndScopes(path text, output text, requireEntry bool, testing bool, allowReuse bool, policies mut []frontend.PackagePolicy, shared map[text] frontend.LexedSource, trace text, allowed mut []text, scopeGate bool, policy text) -> i64 {
 	var options frontend.BuildOptions = frontend.BuildOptions{ Managed: false}
 	return compileConfigured(path, output, requireEntry, testing, allowReuse, mut policies, shared, trace, mut allowed, scopeGate, policy, mut options)
 }
 
-fn compileConfigured(path text, output text, requireEntry bool, testing bool, allowReuse bool, policies mut []frontend.PackagePolicy, shared map[text] frontend.LexedSource, trace text, allowed mut []text, scopeGate bool, policy text, options mut frontend.BuildOptions) -> int {
+fn compileConfigured(path text, output text, requireEntry bool, testing bool, allowReuse bool, policies mut []frontend.PackagePolicy, shared map[text] frontend.LexedSource, trace text, allowed mut []text, scopeGate bool, policy text, options mut frontend.BuildOptions) -> i64 {
 	var times profile.Times = profile.Start(trace)
 	let input text = raw.PathClean(path)
 	var source text = ""
@@ -310,7 +310,7 @@ fn compileConfigured(path text, output text, requireEntry bool, testing bool, al
 	if ! ok { return 2}
 	times.Load = profile.Elapsed(mut times)
 	var program frontend.FrontProgram
-	var status int = 0
+	var status i64 = 0
 	if options.RecordsAudit && ! requireEntry && ! testing {
 		program, status = frontend.PrepareRecordAudit(input, source, mut policies)
 	} else if shared != nil {
@@ -331,9 +331,9 @@ fn compileConfigured(path text, output text, requireEntry bool, testing bool, al
 	if program.BuildHints{
 		program.Advice = [] diagnostics.Advisory{}
 		program.SeenAdvice = make(map[text] bool)
-		for unitIndex := 0; unitIndex < len(program.Units); unitIndex ++ {
+		for var unitIndex = 0; unitIndex < len(program.Units); unitIndex ++ {
 			let unitAdvice[] diagnostics.Advisory = program.Units[unitIndex].ImportAdvice
-			for index := 0; index < len(unitAdvice); index ++ { program.Advice = append(program.Advice, unitAdvice[index])}
+			for var index = 0; index < len(unitAdvice); index ++ { program.Advice = append(program.Advice, unitAdvice[index])}
 		}
 	}
 	let emitting bool = requireEntry || testing
@@ -391,18 +391,18 @@ fn readScopePolicy(path text) -> ([] text, bool, text) {
 	encoded, ok = raw.JSONArray(fields[1])
 	if ! ok { return[] text {}, false, "allowedScopes must be an array"}
 	var scopes[] text = [] text {}
-	for index := 0; index < len(encoded); index ++ {
+	for var index = 0; index < len(encoded); index ++ {
 		var scope text = ""
 		scope, ok = raw.JSONString(encoded[index])
 		if ! ok || ! frontend.ValidScope(scope) { return[] text {}, false, "allowedScopes must contain valid scope strings"}
-		for prior := 0; prior < len(scopes); prior ++ { if scopes[prior] == scope { return[] text {}, false, "allowedScopes contains a duplicate scope"}}
+		for var prior = 0; prior < len(scopes); prior ++ { if scopes[prior] == scope { return[] text {}, false, "allowedScopes contains a duplicate scope"}}
 		scopes = append(scopes, scope)
 	}
 	return scopes, true, ""
 }
 
 // emit lowers the checked program to an ABF v3 payload.
-fn emit(program mut frontend.FrontProgram, testing bool) -> (text, int) {
+fn emit(program mut frontend.FrontProgram, testing bool) -> (text, i64) {
 	let root frontend.UnitInfo = program.Units[0]
 	var entry text = "main"
 	if raw.TextContains(root.Source, "// ev:driver") { entry = ""}
@@ -418,8 +418,8 @@ fn emit(program mut frontend.FrontProgram, testing bool) -> (text, int) {
 // orderAdvice lists the advice in unit order.
 fn orderAdvice(program mut frontend.FrontProgram) {
 	var ordered[] diagnostics.Advisory = [] diagnostics.Advisory{}
-	for unitIndex := 0; unitIndex < len(program.Units); unitIndex ++ {
-		for index := 0; index < len(program.Advice); index ++ {
+	for var unitIndex = 0; unitIndex < len(program.Units); unitIndex ++ {
+		for var index = 0; index < len(program.Advice); index ++ {
 			if program.Advice[index].Path == program.Units[unitIndex].Path{ ordered = append(ordered, program.Advice[index])}
 		}
 	}

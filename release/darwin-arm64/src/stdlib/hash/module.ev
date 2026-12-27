@@ -7,7 +7,7 @@ type Digest struct {
 
 type Input256 struct {
 	Buffer[] byte
-	Written int
+	Written i64
 	Failed bool
 }
 
@@ -16,7 +16,7 @@ fn Sum256(value[] byte) -> (Digest, bool) {
 	return Digest{ Bytes: raw.SHA256(value)}, true
 }
 
-fn Start256(limit int) -> (Input256, bool) {
+fn Start256(limit i64) -> (Input256, bool) {
 	if limit < 0 || limit > 1048576 {
 		return Input256{ Buffer: [] byte {}, Written: 0, Failed: true}, false
 	}
@@ -29,7 +29,7 @@ fn Update256(input mut Input256, chunk[] byte) -> bool {
 		input.Failed = true
 		return false
 	}
-	for i := 0; i < len(chunk); i ++ { input.Buffer[input.Written + i] = chunk[i]}
+	for var i = 0; i < len(chunk); i ++ { input.Buffer[input.Written + i] = chunk[i]}
 	input.Written += len(chunk)
 	return true
 }
@@ -39,24 +39,24 @@ fn Finish256(input Input256) -> (Digest, bool) {
 	return Sum256(input.Buffer[: input.Written])
 }
 
-fn SHA256Chunks(chunks[][] byte, limit int) -> (Digest, bool) {
+fn SHA256Chunks(chunks[][] byte, limit i64) -> (Digest, bool) {
 	if limit < 0 || limit > 1048576 { return Digest{ Bytes: [] byte {}}, false}
-	var length int = 0
-	for i := 0; i < len(chunks); i ++ {
+	var length i64 = 0
+	for var i = 0; i < len(chunks); i ++ {
 		if len(chunks[i]) > limit - length { return Digest{ Bytes: [] byte {}}, false}
 		length += len(chunks[i])
 	}
 	var input, started = Start256(length)
 	if ! started { return Digest{ Bytes: [] byte {}}, false}
-	for i := 0; i < len(chunks); i ++ {
+	for var i = 0; i < len(chunks); i ++ {
 		if ! Update256(mut input, chunks[i]) { return Digest{ Bytes: [] byte {}}, false}
 	}
 	return Finish256(input)
 }
 
-fn SHA256File(path text, limit int) -> (Digest, fs.ReadStatus) {
+fn SHA256File(path text, limit i64) -> (Digest, fs.ReadStatus) {
 	var digest[] byte = [] byte {}
-	var status int = 0
+	var status i64 = 0
 	digest, status = raw.FileSHA256(path, limit)
 	if status == 0 { return Digest{ Bytes: digest}, fs.ReadStatus.Ok}
 	let empty Digest = Digest{ Bytes: [] byte {}}

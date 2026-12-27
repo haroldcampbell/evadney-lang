@@ -21,9 +21,9 @@ type Status enum {
 }
 
 type Limits struct {
-	InputBytes int
-	OutputBytes int
-	Depth int
+	InputBytes i64
+	OutputBytes i64
+	Depth i64
 }
 
 type Value struct {
@@ -36,15 +36,15 @@ type Value struct {
 
 type Parser struct {
 	Source text
-	Offset int
-	Depth int
+	Offset i64
+	Depth i64
 	Status Status
 }
 
 type Writer struct {
 	Bytes[] byte
-	Ceiling int
-	Depth int
+	Ceiling i64
+	Depth i64
 	Status Status
 }
 
@@ -73,13 +73,13 @@ fn Field(value Value, name text) -> (Value, Status) {
 	if value.Kind != Kind.Object || len(value.Names) != len(value.Values) {
 		return Value{ Kind: Kind.Invalid}, Status.WrongType
 	}
-	for index := 0; index < len(value.Names); index ++ {
+	for var index = 0; index < len(value.Names); index ++ {
 		if value.Names[index] == name { return value.Values[index], Status.Ok}
 	}
 	return Value{ Kind: Kind.Invalid}, Status.Missing
 }
 
-fn Item(value Value, index int) -> (Value, Status) {
+fn Item(value Value, index i64) -> (Value, Status) {
 	if value.Kind != Kind.Array{ return Value{ Kind: Kind.Invalid}, Status.WrongType}
 	if index < 0 || index >= len(value.Values) { return Value{ Kind: Kind.Invalid}, Status.Missing}
 	return value.Values[index], Status.Ok
@@ -99,7 +99,7 @@ fn skipSpace(parser mut Parser) {
 	}
 }
 
-fn readValue(parser mut Parser, depth int) -> Value{
+fn readValue(parser mut Parser, depth i64) -> Value{
 	skipSpace(mut parser)
 	if parser.Offset == len(parser.Source) {
 		parser.Status = Status.Syntax
@@ -111,7 +111,7 @@ fn readValue(parser mut Parser, depth int) -> Value{
 	if next == 'n' && matchWord(mut parser, "null") { return Value{ Kind: Kind.Null}}
 	if next == 't' && matchWord(mut parser, "true") { return Value{ Kind: Kind.Boolean, Truth: true}}
 	if next == 'f' && matchWord(mut parser, "false") { return Value{ Kind: Kind.Boolean, Truth: false}}
-	let end int = numberEnd(parser.Source, parser.Offset)
+	let end i64 = numberEnd(parser.Source, parser.Offset)
 	if end < 0 {
 		parser.Status = Status.Syntax
 		return Value{}
@@ -122,13 +122,13 @@ fn readValue(parser mut Parser, depth int) -> Value{
 }
 
 fn matchWord(parser mut Parser, word text) -> bool {
-	let end int = parser.Offset + len(word)
+	let end i64 = parser.Offset + len(word)
 	if end > len(parser.Source) || parser.Source[parser.Offset: end] != word { return false}
 	parser.Offset = end
 	return true
 }
 
-fn readContainer(parser mut Parser, depth int, object bool) -> Value{
+fn readContainer(parser mut Parser, depth i64, object bool) -> Value{
 	if depth > parser.Depth{
 		parser.Status = Status.Limit
 		return Value{}
@@ -162,7 +162,7 @@ fn readContainer(parser mut Parser, depth int, object bool) -> Value{
 }
 
 fn readString(parser mut Parser) -> text {
-	let start int = parser.Offset
+	let start i64 = parser.Offset
 	if take(mut parser, '"') {
 		for parser.Offset < len(parser.Source) {
 			let next byte = parser.Source[parser.Offset]
@@ -185,10 +185,10 @@ fn readEscape(parser mut Parser) -> bool {
 	let next byte = parser.Source[parser.Offset]
 	parser.Offset ++
 	if next == 'u' {
-		let code int = readHexCode(mut parser)
+		let code i64 = readHexCode(mut parser)
 		if code >= 55296 && code <= 56319 {
 			if ! take(mut parser, '\\') || ! take(mut parser, 'u') { return false}
-			let low int = readHexCode(mut parser)
+			let low i64 = readHexCode(mut parser)
 			return low >= 56320 && low <= 57343
 		}
 		return code >= 0 && (code < 56320 || code > 57343)
@@ -197,48 +197,48 @@ fn readEscape(parser mut Parser) -> bool {
 	next == 'n' || next == 'r' || next == 't'
 }
 
-fn readHexCode(parser mut Parser) -> int {
+fn readHexCode(parser mut Parser) -> i64 {
 	if len(parser.Source) - parser.Offset < 4 { return-1}
-	var code int = 0
-	for count := 0; count < 4; count ++ {
+	var code i64 = 0
+	for var count i64 = 0; count < 4; count ++ {
 		let digit byte = parser.Source[parser.Offset]
 		parser.Offset ++
 		if digit >= '0' && digit <= '9' {
-			code = code * 16 + int(digit - '0')
+			code = code * 16 + i64(digit - '0')
 		} else if digit >= 'a' && digit <= 'f' {
-			code = code * 16 + 10 + int(digit - 'a')
+			code = code * 16 + 10 + i64(digit - 'a')
 		} else if digit >= 'A' && digit <= 'F' {
-			code = code * 16 + 10 + int(digit - 'A')
+			code = code * 16 + 10 + i64(digit - 'A')
 		} else { return-1}
 	}
 	return code
 }
 
-fn digitEnd(source text, start int) -> int {
-	var index int = start
+fn digitEnd(source text, start i64) -> i64 {
+	var index i64 = start
 	for index < len(source) && source[index] >= '0' && source[index] <= '9' { index ++}
 	return index
 }
 
-fn numberEnd(source text, start int) -> int {
-	var index int = start
+fn numberEnd(source text, start i64) -> i64 {
+	var index i64 = start
 	if index < len(source) && source[index] == '-' { index ++}
 	if index == len(source) { return-1}
 	if source[index] == '0' { index ++} else {
-		let end int = digitEnd(source, index)
+		let end i64 = digitEnd(source, index)
 		if end == index { return-1}
 		index = end
 	}
 	if index < len(source) && source[index] == '.' {
 		index ++
-		let end int = digitEnd(source, index)
+		let end i64 = digitEnd(source, index)
 		if end == index { return-1}
 		index = end
 	}
 	if index < len(source) && (source[index] == 'e' || source[index] == 'E') {
 		index ++
 		if index < len(source) && (source[index] == '+' || source[index] == '-') { index ++}
-		let end int = digitEnd(source, index)
+		let end i64 = digitEnd(source, index)
 		if end == index { return-1}
 		index = end
 	}
@@ -263,7 +263,7 @@ fn writeByte(writer mut Writer, value byte) -> bool {
 fn writeText(writer mut Writer, value text) -> bool {
 	if writer.Status != Status.Ok{ return false}
 	if len(value) > writer.Ceiling - len(writer.Bytes) { writer.Status = Status.Limit; return false}
-	for index := 0; index < len(value); index ++ { writer.Bytes = append(writer.Bytes, value[index])}
+	for var index = 0; index < len(value); index ++ { writer.Bytes = append(writer.Bytes, value[index])}
 	return true
 }
 
@@ -272,12 +272,12 @@ fn writeString(writer mut Writer, value text) -> bool {
 	if ! text.ValidUTF8(value) { writer.Status = Status.Encoding; return false}
 	let hex text = "0123456789abcdef"
 	writeByte(mut writer, '"')
-	for index := 0; index < len(value) && writer.Status == Status.Ok; index ++ {
+	for var index = 0; index < len(value) && writer.Status == Status.Ok; index ++ {
 		let next byte = value[index]
 		if next < 32 {
 			writeText(mut writer, "\\u00")
-			writeByte(mut writer, hex[int(next) / 16])
-			writeByte(mut writer, hex[int(next) % 16])
+			writeByte(mut writer, hex[i64(next) / 16])
+			writeByte(mut writer, hex[i64(next) % 16])
 		} else {
 			if next == '"' || next == '\\' { writeByte(mut writer, '\\')}
 			writeByte(mut writer, next)
@@ -286,7 +286,7 @@ fn writeString(writer mut Writer, value text) -> bool {
 	return writeByte(mut writer, '"')
 }
 
-fn writeValue(writer mut Writer, value Value, depth int) -> bool {
+fn writeValue(writer mut Writer, value Value, depth i64) -> bool {
 	if writer.Status != Status.Ok{ return false}
 	if value.Kind == Kind.Null{ writeText(mut writer, "null")} else if value.Kind == Kind.Boolean{
 		if value.Truth{ writeText(mut writer, "true")} else { writeText(mut writer, "false")}
@@ -301,13 +301,13 @@ fn writeValue(writer mut Writer, value Value, depth int) -> bool {
 	return writer.Status == Status.Ok
 }
 
-fn writeContainer(writer mut Writer, value Value, depth int) -> bool {
+fn writeContainer(writer mut Writer, value Value, depth i64) -> bool {
 	if depth > writer.Depth{ writer.Status = Status.Limit; return false}
 	let object bool = value.Kind == Kind.Object
 	if object && len(value.Names) != len(value.Values) { writer.Status = Status.WrongType; return false}
 	if object { writeByte(mut writer, '{')} else { writeByte(mut writer, '[')}
 	var seen map[text] bool = make(map[text] bool)
-	for index := 0; index < len(value.Values) && writer.Status == Status.Ok; index ++ {
+	for var index = 0; index < len(value.Values) && writer.Status == Status.Ok; index ++ {
 		if index > 0 { writeByte(mut writer, ',')}
 		if object && writer.Status == Status.Ok{
 			let name text = value.Names[index]

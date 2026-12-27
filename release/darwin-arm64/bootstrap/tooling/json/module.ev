@@ -9,7 +9,7 @@ fn Array(source text) -> ([] text, bool) {
 }
 
 fn Field(fields[] text, name text) -> (text, bool) {
-	for index := 0; index + 1 < len(fields); index += 2 {
+	for var index = 0; index + 1 < len(fields); index += 2 {
 		if fields[index] == name { return fields[index + 1], true}
 	}
 	return "", false
@@ -19,7 +19,7 @@ fn String(source text) -> (text, bool) {
 	return raw.JSONString(source)
 }
 
-fn Int(source text) -> (int, bool) {
+fn Int(source text) -> (i64, bool) {
 	return raw.JSONInt(source)
 }
 
@@ -41,11 +41,11 @@ fn Canonical(source text) -> (text, bool) {
 // PrettyCompact formats JSON already emitted by an Evadney encoder.
 fn PrettyCompact(source text, colored bool) -> text {
 	var output[] byte = [] byte {}
-	var depth int = 0
-	for index := 0; index < len(source); index ++ {
+	var depth i64 = 0
+	for var index = 0; index < len(source); index ++ {
 		let value byte = source[index]
 		if value == '"' {
-			let end int = quotedEnd(source, index)
+			let end i64 = quotedEnd(source, index)
 			if colored {
 				var color byte = '2'
 				if end < len(source) && source[end] == ':' { color = '6'}
@@ -88,8 +88,8 @@ fn PrettyCompact(source text, colored bool) -> text {
 	return text(output)
 }
 
-fn quotedEnd(source text, start int) -> int {
-	var index int = start + 1
+fn quotedEnd(source text, start i64) -> i64 {
+	var index i64 = start + 1
 	for index < len(source) {
 		if source[index] == '"' { return index + 1}
 		if source[index] == '\\' { index ++}
@@ -114,10 +114,10 @@ fn colorEnd(output mut []byte) -> [] byte {
 	return append(output, 27, '[', '0', 'm')
 }
 
-fn indent(output mut []byte, depth int) -> [] byte {
+fn indent(output mut []byte, depth i64) -> [] byte {
 	var result[] byte = output
 	result = append(result, '\n')
-	for index := 0; index < depth; index ++ {
+	for var index = 0; index < depth; index ++ {
 		result = append(result, ' ', ' ')
 	}
 	return result
@@ -129,7 +129,7 @@ fn StringArray(source text) -> ([] text, bool) {
 	encoded, ok = Array(source)
 	if ! ok { return[] text {}, false}
 	var values[] text = [] text {}
-	for index := 0; index < len(encoded); index ++ {
+	for var index = 0; index < len(encoded); index ++ {
 		var value text = ""
 		value, ok = String(encoded[index])
 		if ! ok { return[] text {}, false}
@@ -140,7 +140,7 @@ fn StringArray(source text) -> ([] text, bool) {
 
 fn RenderStringArray(values[] text) -> text {
 	var result text = "["
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		if index > 0 { result += ","}
 		result += Quote(values[index])
 	}

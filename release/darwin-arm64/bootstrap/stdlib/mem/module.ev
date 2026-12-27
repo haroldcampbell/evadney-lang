@@ -1,6 +1,6 @@
 module stdlib.mem
 
-fn Allocate(size int) -> ([] byte, bool) {
+fn Allocate(size i64) -> ([] byte, bool) {
 	if size < 0 || size > 1048576 {
 		return[] byte {}, false
 	}

@@ -72,6 +72,9 @@ raw.CapabilityCheck
 raw.CapabilityGranted
 raw.CapabilityToken
 raw.CheckI64Constant
+raw.CheckedAdd
+raw.CheckedMul
+raw.CheckedSub
 raw.Decimal
 raw.EmbeddedStandardSource
 raw.Exists
@@ -140,6 +143,8 @@ raw.SQLiteConnectionOpen
 raw.SQLiteResourceCounts
 raw.SQLiteStatementExec
 raw.SQLiteStatementQueryText
+raw.SaturatingAdd
+raw.SaturatingSub
 raw.SortText
 raw.TempDir
 raw.TempFile
@@ -164,6 +169,9 @@ raw.VerifyRun
 raw.WatchBegin
 raw.WatchEnd
 raw.WatchWait
+raw.WrappingAdd
+raw.WrappingMul
+raw.WrappingSub
 raw.WriteExclusive
 `, "\n" + name + "\n")
 }
@@ -171,7 +179,7 @@ raw.WriteExclusive
 // SliceEffect reports how a known raw host call uses one direct slice
 // argument. The M67 audit consumes this table instead of guessing through an
 // opaque host boundary. Empty means the effect is not reviewed.
-fn SliceEffect(name text, position int) -> text {
+fn SliceEffect(name text, position i64) -> text {
 	let effects map[text] text = map[text] text {
 		"raw.AppendBytes\x001": "read",
 		"raw.ArtifactInvoke\x002": "read",

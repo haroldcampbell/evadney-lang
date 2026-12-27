@@ -84,10 +84,10 @@ fn Observe(selection Selection, handler fn(Event), body fn()) -> Report{
 	if ! validSelection(selection) { return Report{ Status: Status.InvalidSelection}}
 	// The runner receives a private snapshot of the selected names.
 	let names[] text = make([] text, len(selection.Scopes))
-	for index := 0; index < len(selection.Scopes); index ++ {
+	for var index = 0; index < len(selection.Scopes); index ++ {
 		names[index] = enums.Value(selection.Scopes[index])
 	}
-	let token int = raw.TraceBegin(names, selection.Capacity, handler)
+	let token i64 = raw.TraceBegin(names, selection.Capacity, handler)
 	if token == 0 { return Report{ Status: Status.TooManyObservers}}
 	var report Report = Report{}
 	try {
@@ -99,12 +99,12 @@ fn Observe(selection Selection, handler fn(Event), body fn()) -> Report{
 }
 
 fn validSelection(selection Selection) -> bool {
-	let count int = len(selection.Scopes)
+	let count i64 = len(selection.Scopes)
 	if count == 0 || count > 16 { return false}
 	if selection.Capacity < 0 || selection.Capacity > 65536 { return false}
-	for index := 0; index < count; index ++ {
+	for var index = 0; index < count; index ++ {
 		if enums.Value(selection.Scopes[index]) == "" { return false}
-		for other := index + 1; other < count; other ++ {
+		for var other = index + 1; other < count; other ++ {
 			if selection.Scopes[index] == selection.Scopes[other]{ return false}
 		}
 	}

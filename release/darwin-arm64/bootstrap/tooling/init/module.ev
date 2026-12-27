@@ -4,12 +4,12 @@ use stdlib.text
 use tooling.common
 use tooling.package
 
-fn Command(args[] text) -> int {
+fn Command(args[] text) -> i64 {
 	var packageName text = ""
 	var release text = "0.1.0"
 	var root text = ""
 	var library bool = false
-	var index int = 0
+	var index i64 = 0
 	for index < len(args) {
 		if args[index] == "--lib" && ! library {
 			library = true
@@ -84,15 +84,15 @@ fn rollback(manifest text, source text, root text, sourceDirectory text, madeRoo
 	if madeRoot { raw.Remove(root)}
 }
 
-fn usage() -> int {
+fn usage() -> i64 {
 	cli.Err("usage: ev init [--lib] --package PACKAGE [--release RELEASE] ROOT\n")
 	return 2
 }
 
 fn validRelease(value text) -> bool {
-	var dots int = 0
-	var digits int = 0
-	for index := 0; index < len(value); index ++ {
+	var dots i64 = 0
+	var digits i64 = 0
+	for var index = 0; index < len(value); index ++ {
 		if value[index] == '.' {
 			if digits == 0 { return false}
 			dots ++
@@ -109,7 +109,7 @@ fn folderName(root text) -> text {
 	let clean text = package.CanonicalRoot(root)
 	let folder text = clean[text.LastIndexByte(clean, '/') + 1:]
 	var name text = ""
-	for index := 0; index < len(folder); index ++ {
+	for var index = 0; index < len(folder); index ++ {
 		let current byte = folder[index]
 		if text.IsASCIIUpper(current) { name += text([] byte { current + 32})
 		} else if text.IsASCIILower(current) || text.IsASCIIDigit(current) { name += folder[index: index + 1]

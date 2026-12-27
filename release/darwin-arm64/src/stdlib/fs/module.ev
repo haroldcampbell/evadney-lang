@@ -11,7 +11,7 @@ type ReadStatus enum {
 	SizeLimit
 }
 
-fn ReadBytes(path text, limit int) -> ([] byte, ReadStatus) {
+fn ReadBytes(path text, limit i64) -> ([] byte, ReadStatus) {
 	let data, outcome = raw.ReadBoundedFile(path, limit)
 	if outcome == 0 { return data, ReadStatus.Ok}
 	if outcome == 1 { return[] byte {}, ReadStatus.InvalidLimit}
@@ -22,7 +22,7 @@ fn ReadBytes(path text, limit int) -> ([] byte, ReadStatus) {
 	return[] byte {}, ReadStatus.IOFailure
 }
 
-fn ReadText(path text, limit int) -> (text, ReadStatus) {
+fn ReadText(path text, limit i64) -> (text, ReadStatus) {
 	let data, status = ReadBytes(path, limit)
 	if status != ReadStatus.Ok{ return "", status}
 	let value text = text(data)
@@ -30,14 +30,14 @@ fn ReadText(path text, limit int) -> (text, ReadStatus) {
 	return value, ReadStatus.Ok
 }
 
-fn Open(path text, write bool) -> (int, bool) {
+fn Open(path text, write bool) -> (i64, bool) {
 	if path == "" {
 		return 0, false
 	}
 	return raw.FSOpen(path, write)
 }
 
-fn Close(handle int) -> bool {
+fn Close(handle i64) -> bool {
 	if handle <= 0 {
 		return false
 	}
@@ -66,12 +66,12 @@ type Kind enum {
 
 type FileInfo struct {
 	Kind Kind
-	Size int
-	Mode int
+	Size i64
+	Mode i64
 	Executable bool
 }
 
-fn filesystemStatus(code int) -> Status{
+fn filesystemStatus(code i64) -> Status{
 	if code == 0 { return Status.Ok}
 	if code == 1 { return Status.Invalid}
 	if code == 2 { return Status.Missing}
@@ -90,7 +90,7 @@ fn Metadata(path text) -> (FileInfo, Status) {
 	if ! validPath(path) { return FileInfo{}, Status.Invalid}
 	let mode, size, executable, failure = raw.FileMetadata(path)
 	if failure != 0 { return FileInfo{}, filesystemStatus(failure)}
-	let fileType int = mode & 61440
+	let fileType i64 = mode & 61440
 	var kind Kind = Kind.Other
 	if fileType == 32768 { kind = Kind.Regular
 	} else if fileType == 16384 { kind = Kind.Directory
@@ -101,20 +101,20 @@ fn Metadata(path text) -> (FileInfo, Status) {
 fn ResolvePath(path text) -> (text, Status) {
 	if ! validPath(path) { return "", Status.Invalid}
 	var resolved text = ""
-	var outcome int = 0
+	var outcome i64 = 0
 	resolved, outcome = raw.PhysicalPath(path)
 	return resolved, filesystemStatus(outcome)
 }
 
-fn SetMode(path text, mode int) -> Status{
+fn SetMode(path text, mode i64) -> Status{
 	if ! validPath(path) || mode < 0 || mode > 511 { return Status.Invalid}
 	return filesystemStatus(raw.FileModeSet(path, mode))
 }
 
-fn ListTree(root text, maxEntries int) -> ([] text, Status) {
+fn ListTree(root text, maxEntries i64) -> ([] text, Status) {
 	if ! validPath(root) { return[] text {}, Status.Invalid}
 	var files[] text = [] text {}
-	var outcome int = 0
+	var outcome i64 = 0
 	files, outcome = raw.ListTreeBounded(root, maxEntries)
 	return files, filesystemStatus(outcome)
 }
@@ -163,15 +163,15 @@ fn Publish(path text, value[] byte, replaceOwned bool) -> Status{
 	return filesystemStatus(raw.PublishFile(path, value, replaceOwned))
 }
 
-fn Append(path text, value[] byte) -> (int, Status) {
+fn Append(path text, value[] byte) -> (i64, Status) {
 	if ! validPath(path) { return 0, Status.Invalid}
-	var written int = 0
-	var outcome int = 0
+	var written i64 = 0
+	var outcome i64 = 0
 	written, outcome = raw.AppendBytes(path, value)
 	return written, filesystemStatus(outcome)
 }
 
-fn Copy(source text, destination text, limit int) -> Status{
+fn Copy(source text, destination text, limit i64) -> Status{
 	if ! validPath(source) || ! validPath(destination) { return Status.Invalid}
 	let value, status = ReadBytes(source, limit)
 	if status == ReadStatus.Missing{ return Status.Missing}

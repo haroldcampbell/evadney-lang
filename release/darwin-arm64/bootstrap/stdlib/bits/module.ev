@@ -47,7 +47,7 @@ fn LittleEndianI64(value i64) -> [8] byte {
 fn FromBigEndianI32(data[4] byte) -> i32 {
 	var value i32 = i32(data[0])
 	if data[0] >= 128 { value -= 256}
-	for index := 1; index < 4; index ++ {
+	for var index i64 = 1; index < 4; index ++ {
 		value = value << 8 | i32(data[index])
 	}
 	return value
@@ -56,7 +56,7 @@ fn FromBigEndianI32(data[4] byte) -> i32 {
 fn FromLittleEndianI32(data[4] byte) -> i32 {
 	var value i32 = i32(data[3])
 	if data[3] >= 128 { value -= 256}
-	for index := 2; index >= 0; index -- {
+	for var index i64 = 2; index >= 0; index -- {
 		value = value << 8 | i32(data[index])
 	}
 	return value
@@ -65,7 +65,7 @@ fn FromLittleEndianI32(data[4] byte) -> i32 {
 fn FromBigEndianI64(data[8] byte) -> i64 {
 	var value i64 = i64(data[0])
 	if data[0] >= 128 { value -= 256}
-	for index := 1; index < 8; index ++ {
+	for var index i64 = 1; index < 8; index ++ {
 		value = value << 8 | i64(data[index])
 	}
 	return value
@@ -74,7 +74,7 @@ fn FromBigEndianI64(data[8] byte) -> i64 {
 fn FromLittleEndianI64(data[8] byte) -> i64 {
 	var value i64 = i64(data[7])
 	if data[7] >= 128 { value -= 256}
-	for index := 6; index >= 0; index -- {
+	for var index i64 = 6; index >= 0; index -- {
 		value = value << 8 | i64(data[index])
 	}
 	return value
@@ -92,49 +92,49 @@ fn FromUnsignedI32(value i64) -> (i32, bool) {
 	return i32(value - 4294967296), true
 }
 
-fn OnesI32(value i32) -> int {
+fn OnesI32(value i32) -> i64 {
 	var remaining i32 = value
-	var count int = 0
-	for bit := 0; bit < 32; bit ++ {
+	var count i64 = 0
+	for var bit i64 = 0; bit < 32; bit ++ {
 		if remaining & 1 != 0 { count ++}
 		remaining = remaining >> 1
 	}
 	return count
 }
 
-fn OnesI64(value i64) -> int {
+fn OnesI64(value i64) -> i64 {
 	var remaining i64 = value
-	var count int = 0
-	for bit := 0; bit < 64; bit ++ {
+	var count i64 = 0
+	for var bit i64 = 0; bit < 64; bit ++ {
 		if remaining & 1 != 0 { count ++}
 		remaining = remaining >> 1
 	}
 	return count
 }
 
-fn LeadingZerosI32(value i32) -> int {
-	for bit := 31; bit >= 0; bit -- {
+fn LeadingZerosI32(value i32) -> i64 {
+	for var bit = 31; bit >= 0; bit -- {
 		if value >> bit & 1 != 0 { return 31 - bit}
 	}
 	return 32
 }
 
-fn LeadingZerosI64(value i64) -> int {
-	for bit := 63; bit >= 0; bit -- {
+fn LeadingZerosI64(value i64) -> i64 {
+	for var bit = 63; bit >= 0; bit -- {
 		if value >> bit & 1 != 0 { return 63 - bit}
 	}
 	return 64
 }
 
-fn TrailingZerosI32(value i32) -> int {
-	for bit := 0; bit < 32; bit ++ {
+fn TrailingZerosI32(value i32) -> i64 {
+	for var bit = 0; bit < 32; bit ++ {
 		if value >> bit & 1 != 0 { return bit}
 	}
 	return 32
 }
 
-fn TrailingZerosI64(value i64) -> int {
-	for bit := 0; bit < 64; bit ++ {
+fn TrailingZerosI64(value i64) -> i64 {
+	for var bit = 0; bit < 64; bit ++ {
 		if value >> bit & 1 != 0 { return bit}
 	}
 	return 64

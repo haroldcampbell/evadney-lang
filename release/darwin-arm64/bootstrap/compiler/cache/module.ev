@@ -38,19 +38,19 @@ fn Prepare(directory text, program frontend.FrontProgram, context Context) -> Pl
 	plan.Directory = directory
 	plan.Supported = true
 	var baseInterfaces[] text = [] text {}
-	for index := 0; index < len(program.Units); index ++ {
+	for var index = 0; index < len(program.Units); index ++ {
 		baseInterfaces = append(baseInterfaces, interfaceHash(program, index))
 	}
 	plan.Interfaces = resolvedInterfaces(program, baseInterfaces)
 	let configuration text = contextEncoding(program, context, compiler)
 	var material text = "EVADNEY-PROGRAM-1"
-	for index := 0; index < len(program.Units); index ++ {
+	for var index = 0; index < len(program.Units); index ++ {
 		let unit frontend.UnitInfo = program.Units[index]
 		var keyInput text = configuration + frame(logicalPath(program, unit.Path)) + frame(unit.Module) +
 		frame(digest(unit.Source)) + frame(plan.Interfaces[index])
-		for edge := 0; edge < len(unit.Imports); edge ++ {
+		for var edge = 0; edge < len(unit.Imports); edge ++ {
 			let imported frontend.ImportInfo = unit.Imports[edge]
-			let child int = program.UnitByPath[imported.Path] - 1
+			let child i64 = program.UnitByPath[imported.Path] - 1
 			keyInput += frame(imported.Name) + frame(imported.Alias) + frame(logicalPath(program, imported.Path)) +
 			frame(imported.PackageModule)
 			if child >= 0 { keyInput += frame(plan.Interfaces[child])}
@@ -65,13 +65,13 @@ fn Prepare(directory text, program frontend.FrontProgram, context Context) -> Pl
 		let payload, valid, reason = load(directory, plan.Program)
 		let found bool = valid && len(payload) > 4 && payload[: 4] == "ABF3"
 		if found { plan.Payload = payload}
-		for index := 0; index < len(program.Units); index ++ {
+		for var index = 0; index < len(program.Units); index ++ {
 			plan.Reuse = append(plan.Reuse, found)
 			plan.Reasons = append(plan.Reasons, reason)
 		}
 		return plan
 	}
-	for index := 0; index < len(program.Units); index ++ {
+	for var index = 0; index < len(program.Units); index ++ {
 		let payload, valid, reason = load(directory, plan.Keys[index])
 		plan.Reuse = append(plan.Reuse, valid && payload == "")
 		plan.Reasons = append(plan.Reasons, reason)
@@ -107,7 +107,7 @@ fn Save(plan Plan, payload text) {
 	if plan.Supported{
 		if plan.Program != "" { store(plan.Directory, plan.Program, payload)
 		} else {
-			for index := 0; index < len(plan.Keys); index ++ {
+			for var index = 0; index < len(plan.Keys); index ++ {
 				if ! plan.Reuse[index]{ store(plan.Directory, plan.Keys[index], "")}
 			}
 		}
@@ -126,14 +126,14 @@ fn contextEncoding(program frontend.FrontProgram, context Context, compiler text
 	frame(boolText(context.Testing)) + frame(boolText(context.Managed)) + frame(boolText(context.Hints)) +
 	frame(boolText(context.ScopeGate)) + frame(stdlibIdentity(program)) +
 	frame("diagnostics-rendered-after-analysis")
-	for index := 0; index < len(context.ScopeInputs); index ++ { encoded += frame(context.ScopeInputs[index])}
-	for index := 0; index < len(program.PackagePolicies); index ++ {
+	for var index = 0; index < len(context.ScopeInputs); index ++ { encoded += frame(context.ScopeInputs[index])}
+	for var index = 0; index < len(program.PackagePolicies); index ++ {
 		let policy frontend.PackagePolicy = program.PackagePolicies[index]
 		encoded += frame("package") + frame(logicalRoot(program, policy.SourceRoot)) + frame(policy.Package) +
 		frame(policy.Release) + frame(policy.API)
-		for fileIndex := 0; fileIndex < len(policy.Files); fileIndex ++ { encoded += frame(policy.Files[fileIndex])}
-		for exportIndex := 0; exportIndex < len(policy.Exports); exportIndex ++ { encoded += frame(policy.Exports[exportIndex])}
-		for edgeIndex := 0; edgeIndex < len(policy.Edges); edgeIndex ++ {
+		for var fileIndex = 0; fileIndex < len(policy.Files); fileIndex ++ { encoded += frame(policy.Files[fileIndex])}
+		for var exportIndex = 0; exportIndex < len(policy.Exports); exportIndex ++ { encoded += frame(policy.Exports[exportIndex])}
+		for var edgeIndex = 0; edgeIndex < len(policy.Edges); edgeIndex ++ {
 			let edge frontend.PackageEdge = policy.Edges[edgeIndex]
 			encoded += frame(edge.Alias) + frame(logicalRoot(program, edge.TargetRoot)) + frame(edge.TargetPackage)
 		}
@@ -144,7 +144,7 @@ fn contextEncoding(program frontend.FrontProgram, context Context, compiler text
 fn logicalRoot(program frontend.FrontProgram, path text) -> text {
 	let configured text = raw.Getenv("EV_STDLIB")
 	if configured != "" && raw.PathClean(path) == raw.PathClean(configured) { return "stdlib"}
-	for index := 0; index < len(program.PackagePolicies); index ++ {
+	for var index = 0; index < len(program.PackagePolicies); index ++ {
 		let policy frontend.PackagePolicy = program.PackagePolicies[index]
 		if raw.PathClean(policy.SourceRoot) == raw.PathClean(path) { return policy.Package + "@" + policy.Release}
 	}
@@ -161,7 +161,7 @@ fn logicalPath(program frontend.FrontProgram, path text) -> text {
 			return "stdlib/" + standardRelative
 		}
 	}
-	for index := 0; index < len(program.PackagePolicies); index ++ {
+	for var index = 0; index < len(program.PackagePolicies); index ++ {
 		let policy frontend.PackagePolicy = program.PackagePolicies[index]
 		let relative, related = raw.PathRelative(policy.SourceRoot, path)
 		if related { return policy.Package + "@" + policy.Release + "/" + relative}
@@ -173,7 +173,7 @@ fn logicalPath(program frontend.FrontProgram, path text) -> text {
 
 fn stdlibIdentity(program frontend.FrontProgram) -> text {
 	var material text = "EVADNEY-STDLIB-CLOSURE-1"
-	for index := 0; index < len(program.Units); index ++ {
+	for var index = 0; index < len(program.Units); index ++ {
 		let unit frontend.UnitInfo = program.Units[index]
 		let logical text = logicalPath(program, unit.Path)
 		if len(logical) >= 7 && logical[: 7] == "stdlib/" {
@@ -189,51 +189,51 @@ fn sameNamespace(program frontend.FrontProgram, left frontend.UnitInfo, right fr
 	return logicalPath(program, left.Path) != "" && logicalPath(program, right.Path) != ""
 }
 
-fn interfaceHash(program frontend.FrontProgram, unitIndex int) -> text {
+fn interfaceHash(program frontend.FrontProgram, unitIndex i64) -> text {
 	let unit frontend.UnitInfo = program.Units[unitIndex]
 	var declarations text = frame("EVADNEY-INTERFACE-2") + frame(unit.Module)
-	for index := 0; index < len(program.Units); index ++ {
+	for var index = 0; index < len(program.Units); index ++ {
 		let contributor frontend.UnitInfo = program.Units[index]
 		if ! sameNamespace(program, unit, contributor) { continue}
 		declarations += frame(logicalPath(program, contributor.Path))
-		for functionIndex := 0; functionIndex < len(contributor.Functions); functionIndex ++ {
+		for var functionIndex = 0; functionIndex < len(contributor.Functions); functionIndex ++ {
 			declarations += functionInterface(contributor.Functions[functionIndex])
 		}
-		for recordIndex := 0; recordIndex < len(contributor.Records); recordIndex ++ {
+		for var recordIndex = 0; recordIndex < len(contributor.Records); recordIndex ++ {
 			let record frontend.RecordInfo = contributor.Records[recordIndex]
 			declarations += frame("record") + frame(record.Name) + frame(boolText(record.Public))
-			for fieldIndex := 0; fieldIndex < len(record.Fields); fieldIndex ++ {
+			for var fieldIndex = 0; fieldIndex < len(record.Fields); fieldIndex ++ {
 				let field frontend.FieldInfo = record.Fields[fieldIndex]
 				declarations += frame(field.Name) + frame(field.Type)
 			}
-			for variantIndex := 0; variantIndex < len(record.Variants); variantIndex ++ { declarations += frame("variant") + frame(record.Variants[variantIndex].Name)}
-			for parameterIndex := 0; parameterIndex < len(record.Parameters); parameterIndex ++ {
+			for var variantIndex = 0; variantIndex < len(record.Variants); variantIndex ++ { declarations += frame("variant") + frame(record.Variants[variantIndex].Name)}
+			for var parameterIndex = 0; parameterIndex < len(record.Parameters); parameterIndex ++ {
 				let parameter frontend.TypeParameterInfo = record.Parameters[parameterIndex]
 				declarations += frame("parameter") + frame(parameter.Name) + frame(parameter.Constraint)
 			}
 		}
-		for enumIndex := 0; enumIndex < len(contributor.Enums); enumIndex ++ {
+		for var enumIndex = 0; enumIndex < len(contributor.Enums); enumIndex ++ {
 			let declared frontend.EnumInfo = contributor.Enums[enumIndex]
 			declarations += frame("enum") + frame(declared.Name) + frame(declared.Backing) + frame(boolText(declared.Public))
 			if declared.BaseName != "" { declarations += frame("extends") + frame(declared.BaseName)}
-			for variantIndex := 0; variantIndex < len(declared.Variants); variantIndex ++ {
+			for var variantIndex = 0; variantIndex < len(declared.Variants); variantIndex ++ {
 				let variant frontend.VariantInfo = declared.Variants[variantIndex]
 				declarations += frame(variant.Name) + frame(variant.Value)
 			}
 		}
-		for aliasIndex := 0; aliasIndex < len(contributor.Aliases); aliasIndex ++ {
+		for var aliasIndex = 0; aliasIndex < len(contributor.Aliases); aliasIndex ++ {
 			let alias frontend.AliasInfo = contributor.Aliases[aliasIndex]
 			declarations += frame("alias") + frame(alias.Name) + frame(alias.Target) + frame(boolText(alias.Public))
-			for parameterIndex := 0; parameterIndex < len(alias.Parameters); parameterIndex ++ {
+			for var parameterIndex = 0; parameterIndex < len(alias.Parameters); parameterIndex ++ {
 				let parameter frontend.TypeParameterInfo = alias.Parameters[parameterIndex]
 				declarations += frame(parameter.Name) + frame(parameter.Constraint)
 			}
 		}
-		for constraintIndex := 0; constraintIndex < len(contributor.Constraints); constraintIndex ++ {
+		for var constraintIndex = 0; constraintIndex < len(contributor.Constraints); constraintIndex ++ {
 			let constraint frontend.ConstraintInfo = contributor.Constraints[constraintIndex]
 			declarations += frame("constraint") + frame(constraint.Name) + frame(boolText(constraint.Public))
-			for armIndex := 0; armIndex < len(constraint.Arms); armIndex ++ { declarations += frame(constraint.Arms[armIndex])}
-			for memberIndex := 0; memberIndex < len(constraint.Members); memberIndex ++ { declarations += frame(constraint.Members[memberIndex])}
+			for var armIndex = 0; armIndex < len(constraint.Arms); armIndex ++ { declarations += frame(constraint.Arms[armIndex])}
+			for var memberIndex = 0; memberIndex < len(constraint.Members); memberIndex ++ { declarations += frame(constraint.Members[memberIndex])}
 		}
 	}
 	return digest(declarations)
@@ -241,20 +241,20 @@ fn interfaceHash(program frontend.FrontProgram, unitIndex int) -> text {
 
 fn resolvedInterfaces(program frontend.FrontProgram, base[] text) -> [] text {
 	var resolved[] text = [] text {}
-	for unitIndex := 0; unitIndex < len(program.Units); unitIndex ++ {
+	for var unitIndex = 0; unitIndex < len(program.Units); unitIndex ++ {
 		resolved = append(resolved, resolvedInterface(program, base, unitIndex, len(program.Units)))
 	}
 	return resolved
 }
 
-fn resolvedInterface(program frontend.FrontProgram, base[] text, unitIndex int, depth int) -> text {
+fn resolvedInterface(program frontend.FrontProgram, base[] text, unitIndex i64, depth i64) -> text {
 	let unit frontend.UnitInfo = program.Units[unitIndex]
 	var material text = frame(base[unitIndex])
 	var transitive bool = false
 	if depth > 0 {
-		for edge := 0; edge < len(unit.Imports); edge ++ {
+		for var edge = 0; edge < len(unit.Imports); edge ++ {
 			let imported frontend.ImportInfo = unit.Imports[edge]
-			let child int = program.UnitByPath[imported.Path] - 1
+			let child i64 = program.UnitByPath[imported.Path] - 1
 			if child >= 0 {
 				material += frame(resolvedInterface(program, base, child, depth - 1))
 				transitive = true
@@ -270,22 +270,22 @@ fn functionInterface(function frontend.FunctionInfo) -> text {
 	frame(boolText(function.Public)) + frame(boolText(function.Macro)) + frame(boolText(function.Protected)) +
 	frame(function.Complexity) + frame(function.CostClass) + frame(function.CostSize) +
 	frame(raw.Decimal(function.CostDepth)) + frame(raw.Decimal(function.DeadlineMillis)) + frame(function.DeadlineHandler)
-	for index := 0; index < len(function.TypeParameters); index ++ {
+	for var index = 0; index < len(function.TypeParameters); index ++ {
 		let parameter frontend.TypeParameterInfo = function.TypeParameters[index]
 		result += frame(parameter.Name) + frame(parameter.Constraint)
 	}
-	for index := 0; index < len(function.RequiredScopes); index ++ {
+	for var index = 0; index < len(function.RequiredScopes); index ++ {
 		result += frame("requires") + frame(function.RequiredScopes[index]) + frame(function.RequiredParameters[index])
 	}
-	for index := 0; index < len(function.PermittedScopes); index ++ { result += frame("allows") + frame(function.PermittedScopes[index])}
-	for index := 0; index < len(function.RejectedScopes); index ++ { result += frame("rejects") + frame(function.RejectedScopes[index])}
+	for var index = 0; index < len(function.PermittedScopes); index ++ { result += frame("allows") + frame(function.PermittedScopes[index])}
+	for var index = 0; index < len(function.RejectedScopes); index ++ { result += frame("rejects") + frame(function.RejectedScopes[index])}
 	if function.Macro || len(function.TypeParameters) != 0 {
 		result += frame(function.Source[function.BodyStart: function.BodyEnd])
 	}
 	return result
 }
 
-fn entryLimit() -> int { return 16777216}
+fn entryLimit() -> i64 { return 16777216}
 
 // An entry is its key and its payload's digest, a line each, then the
 // payload.
@@ -294,7 +294,7 @@ fn entryHeader(key text, payload text) -> text {
 }
 
 fn decodeEntry(entry text, key text) -> (text, bool) {
-	let size int = len(entryHeader(key, ""))
+	let size i64 = len(entryHeader(key, ""))
 	if len(entry) < size { return "", false}
 	let payload text = entry[size:]
 	if entry[: size] != entryHeader(key, payload) { return "", false}
@@ -311,8 +311,8 @@ fn quarantine(path text, key text, source text) -> bool {
 fn evict(directory text) {
 	let files, listed = raw.ListTree(directory)
 	if listed && len(files) > 256 {
-		let remove int = len(files) - 256
-		for index := 0; index < remove; index ++ { raw.Remove(raw.PathJoin(directory, files[index]))}
+		let remove i64 = len(files) - 256
+		for var index = 0; index < remove; index ++ { raw.Remove(raw.PathJoin(directory, files[index]))}
 	}
 }
 

@@ -1,37 +1,37 @@
 module stdlib.collections
 
-fn Grow(values[] byte, length int) -> ([] byte, bool) {
+fn Grow(values[] byte, length i64) -> ([] byte, bool) {
 	if length < len(values) || length > 1048576 {
 		return[] byte {}, false
 	}
 	let result[] byte = make([] byte, length)
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		result[index] = values[index]
 	}
 	return result, true
 }
 
-fn Resize(values[] byte, length int) -> ([] byte, bool) {
+fn Resize(values[] byte, length i64) -> ([] byte, bool) {
 	if length < 0 || length > 1048576 {
 		return[] byte {}, false
 	}
 	let result[] byte = make([] byte, length)
-	var copied int = len(values)
+	var copied i64 = len(values)
 	if copied > length { copied = length}
-	for index := 0; index < copied; index ++ {
+	for var index = 0; index < copied; index ++ {
 		result[index] = values[index]
 	}
 	return result, true
 }
 
-fn Get(values[] byte, index int) -> (byte, bool) {
+fn Get(values[] byte, index i64) -> (byte, bool) {
 	if index < 0 || index >= len(values) {
 		return 0, false
 	}
 	return values[index], true
 }
 
-fn Set(values mut []byte, index int, value byte) -> bool {
+fn Set(values mut []byte, index i64, value byte) -> bool {
 	if index < 0 || index >= len(values) {
 		return false
 	}
@@ -41,7 +41,7 @@ fn Set(values mut []byte, index int, value byte) -> bool {
 
 fn Map(values[] i32, transform fn(i32) -> i32) -> [] i32 {
 	let result[] i32 = make([] i32, len(values))
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		result[index] = transform(values[index])
 	}
 	return result
@@ -49,7 +49,7 @@ fn Map(values[] i32, transform fn(i32) -> i32) -> [] i32 {
 
 fn MapText(values[] i32, transform fn(i32) -> text) -> [] text {
 	let result[] text = make([] text, len(values))
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		result[index] = transform(values[index])
 	}
 	return result
@@ -57,7 +57,7 @@ fn MapText(values[] i32, transform fn(i32) -> text) -> [] text {
 
 fn Filter(values[] i32, select fn(i32) -> bool) -> [] i32 {
 	var result[] i32 = [] i32 {}
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		let value i32 = values[index]
 		if select(value) { result = append(result, value)}
 	}
@@ -66,7 +66,7 @@ fn Filter(values[] i32, select fn(i32) -> bool) -> [] i32 {
 
 fn Reduce(values[] i32, initial i32, add fn(i32, i32) -> i32) -> i32 {
 	var result i32 = initial
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		result = add(result, values[index])
 	}
 	return result
@@ -74,20 +74,20 @@ fn Reduce(values[] i32, initial i32, add fn(i32, i32) -> i32) -> i32 {
 
 fn ReduceText(values[] i32, initial text, add fn(text, i32) -> text) -> text {
 	var result text = initial
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		result = add(result, values[index])
 	}
 	return result
 }
 
 fn ForEach(values[] i32, visit fn(i32)) {
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		visit(values[index])
 	}
 }
 
 fn Find(values[] i32, select fn(i32) -> bool) -> (i32, bool) {
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		let value i32 = values[index]
 		if select(value) { return value, true}
 	}
@@ -100,7 +100,7 @@ fn Some(values[] i32, select fn(i32) -> bool) -> bool {
 }
 
 fn Every(values[] i32, select fn(i32) -> bool) -> bool {
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		if ! select(values[index]) { return false}
 	}
 	return true
@@ -108,9 +108,9 @@ fn Every(values[] i32, select fn(i32) -> bool) -> bool {
 
 fn FlatMap(values[] i32, transform fn(i32) -> [] i32) -> [] i32 {
 	var result[] i32 = [] i32 {}
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		let elements[] i32 = transform(values[index])
-		for offset := 0; offset < len(elements); offset ++ {
+		for var offset = 0; offset < len(elements); offset ++ {
 			result = append(result, elements[offset])
 		}
 	}
@@ -120,16 +120,16 @@ fn FlatMap(values[] i32, transform fn(i32) -> [] i32) -> [] i32 {
 fn Sort(values[] i32, compare fn(i32, i32) -> i32) -> [] i32 {
 	var result[] i32 = make([] i32, len(values))
 	var buffer[] i32 = make([] i32, len(values))
-	for index := 0; index < len(values); index ++ { result[index] = values[index]}
-	for width := 1; width < len(values); width *= 2 {
-		for start := 0; start < len(values); start += width * 2 {
-			var middle int = start + width
-			var end int = start + width * 2
+	for var index = 0; index < len(values); index ++ { result[index] = values[index]}
+	for var width = 1; width < len(values); width *= 2 {
+		for var start = 0; start < len(values); start += width * 2 {
+			var middle i64 = start + width
+			var end i64 = start + width * 2
 			if middle > len(values) { middle = len(values)}
 			if end > len(values) { end = len(values)}
-			var left int = start
-			var right int = middle
-			for out := start; out < end; out ++ {
+			var left i64 = start
+			var right i64 = middle
+			for var out = start; out < end; out ++ {
 				if right == end || (left < middle && compare(result[left], result[right]) <= 0) {
 					buffer[out] = result[left]
 					left ++
@@ -150,9 +150,9 @@ type Group struct {
 }
 
 fn GroupBy(values[] i32, key fn(i32) -> i32) -> [] Group{
-	let positions map[i32] int = make(map[i32] int)
+	let positions map[i32] i64 = make(map[i32] i64)
 	var groups[] Group = [] Group{}
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		let value i32 = values[index]
 		let label i32 = key(value)
 		let position, found = positions[label]
@@ -166,35 +166,35 @@ fn GroupBy(values[] i32, key fn(i32) -> i32) -> [] Group{
 	return groups
 }
 
-fn validRange(values[] byte, start int, count int) -> bool {
+fn validRange(values[] byte, start i64, count i64) -> bool {
 	return start >= 0 && start <= len(values) && count >= 0 &&
 	count <= len(values) - start && count <= 1048576
 }
 
-fn CopyBytes(destination mut []byte, destinationStart int, source[] byte, sourceStart int, count int) -> bool {
+fn CopyBytes(destination mut []byte, destinationStart i64, source[] byte, sourceStart i64, count i64) -> bool {
 	if ! validRange(destination, destinationStart, count) || ! validRange(source, sourceStart, count) { return false}
 	let staged[] byte = make([] byte, count)
-	for i := 0; i < count; i ++ { staged[i] = source[sourceStart + i]}
-	for i := 0; i < count; i ++ { destination[destinationStart + i] = staged[i]}
+	for var i = 0; i < count; i ++ { staged[i] = source[sourceStart + i]}
+	for var i = 0; i < count; i ++ { destination[destinationStart + i] = staged[i]}
 	return true
 }
 
-fn FillBytes(values mut []byte, start int, count int, value byte) -> bool {
+fn FillBytes(values mut []byte, start i64, count i64, value byte) -> bool {
 	if ! validRange(values, start, count) { return false}
-	for i := 0; i < count; i ++ { values[start + i] = value}
+	for var i = 0; i < count; i ++ { values[start + i] = value}
 	return true
 }
 
-fn IndexByte(values[] byte, value byte, start int) -> (int, bool) {
+fn IndexByte(values[] byte, value byte, start i64) -> (i64, bool) {
 	if start < 0 || start > len(values) || len(values) - start > 1048576 { return-1, false}
-	for i := start; i < len(values); i ++ {
+	for var i = start; i < len(values); i ++ {
 		if values[i] == value { return i, true}
 	}
 	return-1, true
 }
 
 fn ContainsText(values[] text, wanted text) -> bool {
-	for i := 0; i < len(values); i ++ {
+	for var i = 0; i < len(values); i ++ {
 		if values[i] == wanted { return true}
 	}
 	return false

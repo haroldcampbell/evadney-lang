@@ -13,7 +13,7 @@ fn Canonical(source text) -> (text, bool) {
 }
 
 fn Object(source text) -> ([] text, bool) {
-	let start int = skipSpace(source, 0)
+	let start i64 = skipSpace(source, 0)
 	if start == len(source) || source[start] != '{' { return[] text {}, false}
 	let fields, end = parseObject(source, start)
 	return fields, end >= 0 && skipSpace(source, end) == len(source)
@@ -22,7 +22,7 @@ fn Object(source text) -> ([] text, bool) {
 // An empty encoded value removes a field. Every JSON value has a token.
 fn Put(fields[] text, key text, value text) -> [] text {
 	var updated[] text = [] text {}
-	for index := 0; index + 1 < len(fields); index += 2 {
+	for var index = 0; index + 1 < len(fields); index += 2 {
 		if fields[index] != key {
 			updated = append(updated, fields[index], fields[index + 1])
 		}
@@ -34,27 +34,27 @@ fn Put(fields[] text, key text, value text) -> [] text {
 fn Render(fields[] text) -> text {
 	let values map[text] text = make(map[text] text)
 	var keys[] text = [] text {}
-	for index := 0; index + 1 < len(fields); index += 2 {
+	for var index = 0; index + 1 < len(fields); index += 2 {
 		let key text = fields[index]
 		keys = append(keys, key)
 		values[key] = fields[index + 1]
 	}
 	keys = raw.SortText(keys)
 	var members[] text = [] text {}
-	for index := 0; index < len(keys); index ++ {
+	for var index = 0; index < len(keys); index ++ {
 		let key text = keys[index]
 		members = append(members, json.Quote(key) + ":" + values[key])
 	}
 	return "{" + common.Join(members, ",") + "}"
 }
 
-fn parseObject(source text, start int) -> ([] text, int) {
+fn parseObject(source text, start i64) -> ([] text, i64) {
 	var fields[] text = [] text {}
 	let seen map[text] bool = make(map[text] bool)
-	var cursor int = skipSpace(source, start + 1)
+	var cursor i64 = skipSpace(source, start + 1)
 	for cursor < len(source) && source[cursor] != '}' {
 		if source[cursor] != '"' { return fields,-1}
-		let keyEnd int = stringEnd(source, cursor)
+		let keyEnd i64 = stringEnd(source, cursor)
 		let key, ok = json.String(source[cursor: keyEnd])
 		if ! ok || seen[key]{ return fields,-1}
 		seen[key] = true
@@ -72,7 +72,7 @@ fn parseObject(source text, start int) -> ([] text, int) {
 	return fields, cursor + 1
 }
 
-fn parseValue(source text, start int) -> (text, int) {
+fn parseValue(source text, start i64) -> (text, i64) {
 	if start >= len(source) { return "",-1}
 	if source[start] == '{' {
 		let fields, end = parseObject(source, start)
@@ -81,20 +81,20 @@ fn parseValue(source text, start int) -> (text, int) {
 	}
 	if source[start] == '[' { return parseArray(source, start)}
 	if source[start] == '"' {
-		let end int = stringEnd(source, start)
+		let end i64 = stringEnd(source, start)
 		let value, ok = json.String(source[start: end])
 		if ! ok { return "",-1}
 		return json.Quote(value), end
 	}
-	var end int = start
+	var end i64 = start
 	for end < len(source) && ! text.IsASCIISpace(source[end]) && source[end] != '}' && source[end] != ']' && source[end] != ',' { end ++}
 	if end == start { return "",-1}
 	return source[start: end], end
 }
 
-fn parseArray(source text, start int) -> (text, int) {
+fn parseArray(source text, start i64) -> (text, i64) {
 	var items[] text = [] text {}
-	var cursor int = skipSpace(source, start + 1)
+	var cursor i64 = skipSpace(source, start + 1)
 	for cursor < len(source) && source[cursor] != ']' {
 		let value, end = parseValue(source, cursor)
 		if end < 0 { return "",-1}
@@ -108,14 +108,14 @@ fn parseArray(source text, start int) -> (text, int) {
 	return "[" + common.Join(items, ",") + "]", cursor + 1
 }
 
-fn skipSpace(source text, start int) -> int {
-	var cursor int = start
+fn skipSpace(source text, start i64) -> i64 {
+	var cursor i64 = start
 	for cursor < len(source) && text.IsASCIISpace(source[cursor]) { cursor ++}
 	return cursor
 }
 
-fn stringEnd(source text, start int) -> int {
-	var cursor int = start + 1
+fn stringEnd(source text, start i64) -> i64 {
+	var cursor i64 = start + 1
 	for cursor < len(source) {
 		if source[cursor] == '"' { return cursor + 1}
 		if source[cursor] == '\\' { cursor ++}

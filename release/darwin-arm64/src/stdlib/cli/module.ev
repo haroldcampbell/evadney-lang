@@ -4,7 +4,7 @@ fn Args() -> [] text {
 	return raw.CLIArgs()
 }
 
-fn In(limit int) -> ([] byte, bool) {
+fn In(limit i64) -> ([] byte, bool) {
 	if limit < 0 || limit > 1048576 {
 		return[] byte {}, false
 	}

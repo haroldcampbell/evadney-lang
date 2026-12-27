@@ -66,13 +66,13 @@ fn q(value text) -> text { return raw.JSONQuote(value)}
 
 fn list(values[] text) -> text {
 	var quoted[] text = [] text {}
-	for index := 0; index < len(values); index ++ { quoted = append(quoted, q(values[index]))}
+	for var index = 0; index < len(values); index ++ { quoted = append(quoted, q(values[index]))}
 	return "[" + join(quoted, ",") + "]"
 }
 
 fn join(values[] text, separator text) -> text {
 	var result text = ""
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		if index > 0 { result += separator}
 		result += values[index]
 	}
@@ -80,7 +80,7 @@ fn join(values[] text, separator text) -> text {
 }
 
 fn processStage(id text, kind text, needs[] text, inputs[] text, outputs[] text, builder text,
-executable text, arguments[] text, exit int, timeout int, floor int, extra text) -> text {
+executable text, arguments[] text, exit i64, timeout i64, floor i64, extra text) -> text {
 	return "{\"id\":" + q(id) + ",\"kind\":" + q(kind) + ",\"needs\":" + list(needs) + ",\"inputs\":" + list(inputs) +
 	",\"outputs\":" + list(outputs) + ",\"builder\":" + q(builder) + ",\"timeoutMs\":" + raw.Decimal(timeout) +
 	",\"memoryFloorPercent\":" + raw.Decimal(floor) + ",\"action\":{\"type\":\"process\",\"executable\":" + q(executable) +
@@ -88,9 +88,9 @@ executable text, arguments[] text, exit int, timeout int, floor int, extra text)
 }
 
 fn knownKeys(value json.Value, permitted[] text, path text) -> text {
-	for index := 0; index < len(value.Names); index ++ {
+	for var index = 0; index < len(value.Names); index ++ {
 		var known bool = false
-		for allowed := 0; allowed < len(permitted); allowed ++ {
+		for var allowed = 0; allowed < len(permitted); allowed ++ {
 			if value.Names[index] == permitted[allowed]{ known = true}
 		}
 		if ! known { return "unknown qualification recipe key " + path + value.Names[index]}
@@ -107,7 +107,7 @@ fn relative(value text) -> bool { return localrunner.RelativeFile(value)}
 // seed's own artifact format. Generation 1 is then built by compiler-g0
 // and linked by linker-g0, so the seed runner only ever runs seed-format
 // artifacts and a change of artifact format needs no bridge (Idea 59).
-fn stageZero(runner json.Value, compilerSource text, timeout int) -> [] text {
+fn stageZero(runner json.Value, compilerSource text, timeout i64) -> [] text {
 	let seedRunner text = "artifact:seed-runner"
 	return[] text {
 		processStage("linker-g0", "native", [] text { "preflight"}, [] text { "seed-runner", "seed-compiler", "native-active-sources"},
@@ -119,7 +119,7 @@ fn stageZero(runner json.Value, compilerSource text, timeout int) -> [] text {
 	}
 }
 
-fn generation(g int, runner json.Value, compilerSource text, toolchainSource text, timeout int) -> [] text {
+fn generation(g i64, runner json.Value, compilerSource text, toolchainSource text, timeout i64) -> [] text {
 	let suffix text = "-g" + raw.Decimal(g)
 	// Generation 1 runs on the seed runner with stage 0's compiler and
 	// linker; later generations run on the previous generation.
@@ -174,7 +174,7 @@ fn generation(g int, runner json.Value, compilerSource text, toolchainSource tex
 }
 
 fn installedJob(id text, suite json.Value, legacy bool, isolated[] text, repeats text) -> text {
-	var timeout int = number(suite, "timeoutMs")
+	var timeout i64 = number(suite, "timeoutMs")
 	if timeout < 1 { timeout = 1800000}
 	var legacyText text = "false"
 	if legacy { legacyText = "true"}
@@ -184,7 +184,7 @@ fn installedJob(id text, suite json.Value, legacy bool, isolated[] text, repeats
 
 fn graphTest(id text, suite json.Value) -> (text, text) {
 	let inputs, inputsOK = strings(suite, "inputs")
-	let expected int = number(suite, "tests")
+	let expected i64 = number(suite, "tests")
 	let target text = name(suite, "target")
 	if ! inputsOK || len(inputs) == 0 || ! relative(target) || expected < 1 {
 		return "", "invalid graph test suite tests.suites." + id
@@ -208,7 +208,7 @@ fn Expand(recipe json.Value) -> (text, text) {
 		return "", "qualification recipe target, environment, sources or seed is invalid"
 	}
 	let bootstrap json.Value = field(recipe, "bootstrap")
-	let fixedPoint int = number(bootstrap, "fixedPoint")
+	let fixedPoint i64 = number(bootstrap, "fixedPoint")
 	let products json.Value = field(bootstrap, "products")
 	let runner json.Value = field(products, "runner")
 	let compilerSource text = name(field(products, "compiler"), "source")
@@ -232,20 +232,20 @@ fn Expand(recipe json.Value) -> (text, text) {
 	let isolatedValue json.Value = field(tests, "isolated")
 	var isolated[] text = [] text {}
 	var repeats[] text = [] text {}
-	for index := 0; index < len(isolatedValue.Names); index ++ {
+	for var index = 0; index < len(isolatedValue.Names); index ++ {
 		if ! relative(isolatedValue.Names[index]) || number(isolatedValue, isolatedValue.Names[index]) < 1 { return "", "invalid tests.isolated entry " + isolatedValue.Names[index]}
 		isolated = append(isolated, isolatedValue.Names[index])
 		repeats = append(repeats, raw.Decimal(number(isolatedValue, isolatedValue.Names[index])))
 	}
-	let timeout int = 300000
+	let timeout i64 = 300000
 	var stages[] text = [] text { "{\"id\":\"preflight\",\"kind\":\"preflight\",\"needs\":[],\"inputs\":[\"working-source\",\"changed-inputs\"]," +
 		"\"outputs\":[\"source-inventory\",\"focused-test-plan\"],\"builder\":\"qualified-toolchain\",\"timeoutMs\":900000,\"memoryFloorPercent\":25}"}
 	let zero[] text = stageZero(runner, compilerSource, timeout)
-	for index := 0; index < len(zero); index ++ { stages = append(stages, zero[index])}
-	for g := 1; g <= fixedPoint + 1; g ++ {
+	for var index = 0; index < len(zero); index ++ { stages = append(stages, zero[index])}
+	for var g = 1; g <= fixedPoint + 1; g ++ {
 		let built[] text = generation(g, runner, compilerSource, toolchainSource, timeout)
 		if len(built) == 0 { return "", "bootstrap.products.runner.selfTest must declare args and exit"}
-		for index := 0; index < len(built); index ++ { stages = append(stages, built[index])}
+		for var index = 0; index < len(built); index ++ { stages = append(stages, built[index])}
 	}
 	// The release passes only when generation fixedPoint equals generation
 	// fixedPoint + 1 byte for byte, compared in process.
@@ -255,7 +255,7 @@ fn Expand(recipe json.Value) -> (text, text) {
 	var pairs[] text = [] text { list([] text { "ev" + a, "ev" + b})}
 	var needs[] text = [] text { "runner" + a + "-self-test", "runner" + b + "-self-test"}
 	var inputs[] text = [] text { "ev" + a, "ev" + b}
-	for index := 0; index < len(compared); index ++ {
+	for var index = 0; index < len(compared); index ++ {
 		let product text = compared[index]
 		pairs = append(pairs, list([] text { product + a + ".evb", product + b + ".evb"}))
 		inputs = append(inputs, product + a + ".evb", product + b + ".evb")
@@ -276,7 +276,7 @@ fn Expand(recipe json.Value) -> (text, text) {
 	var installed[] text = [] text {}
 	let required[] text = [] text { "regressions", "runner", "native-abi", "examples"}
 	let ids[] text = [] text { "regression-suite", "runner-regressions", "native-abi-source", "maintained-examples"}
-	for index := 0; index < len(required); index ++ {
+	for var index = 0; index < len(required); index ++ {
 		let suite json.Value = field(suites, required[index])
 		if suite.Kind != json.Kind.Object || ! relative(name(suite, "target")) || name(suite, "fixtures") == "" {
 			return "", "tests.suites must declare " + required[index]
@@ -290,7 +290,7 @@ fn Expand(recipe json.Value) -> (text, text) {
 		installed = append(installed, installedJob(ids[index], suite, field(suite, "legacyCompiler").Truth, isolatedHere, repeatsHere))
 	}
 	let graphSuites[] text = [] text { "products", "reference"}
-	for index := 0; index < len(graphSuites); index ++ {
+	for var index = 0; index < len(graphSuites); index ++ {
 		let suite json.Value = field(suites, graphSuites[index])
 		if suite.Kind == json.Kind.Invalid{ continue}
 		let stage, problem = graphTest(graphSuites[index], suite)
@@ -301,7 +301,7 @@ fn Expand(recipe json.Value) -> (text, text) {
 	stages = append(stages, "{\"id\":\"release-verification\",\"kind\":\"release\",\"needs\":[\"package\"],\"inputs\":[\"distribution\",\"source-inventory\"]," +
 	"\"outputs\":[\"release-evidence\",\"equivalence-report\"],\"builder\":\"installed-verifier\",\"timeoutMs\":1800000,\"memoryFloorPercent\":25}")
 	var stockDirectory text = seed
-	for index := 0; index < len(seed); index ++ {
+	for var index = 0; index < len(seed); index ++ {
 		if seed[index] == '/' { stockDirectory = seed[index + 1:]}
 	}
 	let build text = "\"build\":{\"target\":" + q(target) + ",\"fixedPoint\":" + raw.Decimal(fixedPoint) + ",\"slots\":4,\"environment\":" + list(environment) +
@@ -333,7 +333,7 @@ type Stage struct {
 	FixtureInputs[] FixtureInput
 	Executable text
 	Arguments[] text
-	AcceptedExit int
+	AcceptedExit i64
 	AssemblerRunner text
 	AssemblerCompiler text
 	ExecutableOutputs[] text
@@ -359,8 +359,8 @@ type Graph struct {
 	TargetNames[] text
 	Target text
 	Environment[] text
-	Slots int
-	FixedPoint int
+	Slots i64
+	FixedPoint i64
 	Manifest text
 	SeedDirectory text
 	SeedPolicy text
@@ -382,7 +382,7 @@ fn name(value json.Value, key text) -> text {
 	return selected.Scalar
 }
 
-fn number(value json.Value, key text) -> int {
+fn number(value json.Value, key text) -> i64 {
 	let selected json.Value = field(value, key)
 	if selected.Kind != json.Kind.Number{ return-1}
 	let decoded, valid = raw.JSONInt(selected.Scalar)
@@ -394,7 +394,7 @@ fn strings(value json.Value, key text) -> ([] text, bool) {
 	let selected json.Value = field(value, key)
 	var result[] text = [] text {}
 	if selected.Kind != json.Kind.Array{ return result, false}
-	for index := 0; index < len(selected.Values); index ++ {
+	for var index = 0; index < len(selected.Values); index ++ {
 		let entry json.Value = selected.Values[index]
 		if entry.Kind != json.Kind.String{ return result, false}
 		result = append(result, entry.Scalar)
@@ -407,14 +407,14 @@ fn fixtureInputs(value json.Value) -> ([] FixtureInput, text) {
 	var result[] FixtureInput = [] FixtureInput{}
 	if configured.Kind == json.Kind.Invalid{ return result, ""}
 	if configured.Kind != json.Kind.Object{ return result, "invalid qualification fixture inputs"}
-	for index := 0; index < len(configured.Names); index ++ {
+	for var index = 0; index < len(configured.Names); index ++ {
 		let root text = configured.Names[index]
 		let paths, valid = strings(configured, root)
 		if ! localrunner.ValidName(root) || ! valid || len(paths) == 0 || len(paths) > 32 {
 			return result, "invalid qualification fixture root " + root
 		}
 		let seen map[text] bool = make(map[text] bool)
-		for pathIndex := 0; pathIndex < len(paths); pathIndex ++ {
+		for var pathIndex = 0; pathIndex < len(paths); pathIndex ++ {
 			let path text = paths[pathIndex]
 			if path == "." || ! localrunner.RelativeFile(path) || seen[path]{
 				return result, "invalid qualification fixture path for " + root
@@ -430,7 +430,7 @@ fn BuildGraph(loaded Loaded) -> (Graph, text) {
 	let definition json.Value = field(loaded.Value, "build")
 	let stages json.Value = field(definition, "stages")
 	let target text = name(definition, "target")
-	let slots int = number(definition, "slots")
+	let slots i64 = number(definition, "slots")
 	let environment, validEnvironment = strings(definition, "environment")
 	if target != "darwin/arm64" || ! validEnvironment || stages.Kind != json.Kind.Array{
 		return Graph{}, "qualification recipe build target, environment, or stages are invalid"
@@ -452,7 +452,7 @@ fn BuildGraph(loaded Loaded) -> (Graph, text) {
 	let groups json.Value = field(definition, "sourceGroups")
 	let sourceGroups map[text] text = make(map[text] text)
 	if groups.Kind != json.Kind.Object{ return Graph{}, "invalid qualification source groups"}
-	for index := 0; index < len(groups.Names); index ++ {
+	for var index = 0; index < len(groups.Names); index ++ {
 		let value json.Value = groups.Values[index]
 		if ! localrunner.ValidName(groups.Names[index]) || value.Kind != json.Kind.String || value.Scalar == "" {
 			return Graph{}, "invalid qualification source group " + groups.Names[index]
@@ -461,7 +461,7 @@ fn BuildGraph(loaded Loaded) -> (Graph, text) {
 	}
 	let authored map[text] Stage = make(map[text] Stage)
 	var jobs[] localrunner.Job = [] localrunner.Job{}
-	for index := 0; index < len(stages.Values); index ++ {
+	for var index = 0; index < len(stages.Values); index ++ {
 		let source json.Value = stages.Values[index]
 		let id text = name(source, "id")
 		let kind text = name(source, "kind")
@@ -477,7 +477,7 @@ fn BuildGraph(loaded Loaded) -> (Graph, text) {
 		let actionType text = name(action, "type")
 		let executable text = name(action, "executable")
 		let arguments, checked = strings(action, "args")
-		let exit int = number(action, "acceptedExit")
+		let exit i64 = number(action, "acceptedExit")
 		if kind == "native" || kind == "compiler" || kind == "toolchain" || kind == "package" || kind == "test" {
 			if ! checked || executable == "" || exit < 0 || exit > 255 ||
 			(kind == "package" && actionType != "assemble") || (kind == "test" && actionType != "test") ||
@@ -501,14 +501,14 @@ fn BuildGraph(loaded Loaded) -> (Graph, text) {
 		if field(source, "environment").Kind != json.Kind.Invalid && ! environmentOK {
 			return Graph{}, "invalid environment for " + id
 		}
-		for entry := 0; entry < len(environment); entry ++ {
+		for var entry = 0; entry < len(environment); entry ++ {
 			if ! raw.TextContains(environment[entry], "=") || environment[entry][0] == '=' {
 				return Graph{}, "invalid environment for " + id
 			}
 		}
 		let comparisons json.Value = field(source, "equalArtifacts")
 		var equalArtifacts[] ArtifactPair = [] ArtifactPair{}
-		for pairIndex := 0; pairIndex < len(comparisons.Values); pairIndex ++ {
+		for var pairIndex = 0; pairIndex < len(comparisons.Values); pairIndex ++ {
 			let pair json.Value = comparisons.Values[pairIndex]
 			if pair.Kind != json.Kind.Array || len(pair.Values) != 2 || pair.Values[0].Kind != json.Kind.String ||
 			pair.Values[1].Kind != json.Kind.String || ! localrunner.RelativeFile(pair.Values[0].Scalar) || ! localrunner.RelativeFile(pair.Values[1].Scalar) {
@@ -518,7 +518,7 @@ fn BuildGraph(loaded Loaded) -> (Graph, text) {
 		}
 		let job localrunner.Job = localrunner.Job{ ID: id, Needs: needs, Inputs: inputs, Outputs: outputs,
 			Action: localrunner.Action{ Kind: localrunner.ActionKind.InstalledAdapter, Binding: kind, Arguments: [] text {}},
-			AcceptedExit: [] int {}, TimeoutMS: number(source, "timeoutMs"), MemoryFloorPercent: number(source, "memoryFloorPercent")}
+			AcceptedExit: [] i64 {}, TimeoutMS: number(source, "timeoutMs"), MemoryFloorPercent: number(source, "memoryFloorPercent")}
 		jobs = append(jobs, job)
 		authored[id] = Stage{ Job: job, Kind: kind, Builder: builder, FixtureInputs: fixtures,
 			Executable: executable, Arguments: arguments, AcceptedExit: exit,
@@ -528,18 +528,18 @@ fn BuildGraph(loaded Loaded) -> (Graph, text) {
 	let plan, invalid = localrunner.PlanJobs(mut jobs, slots)
 	if invalid != "" { return Graph{}, invalid}
 	var ordered[] Stage = [] Stage{}
-	for index := 0; index < len(plan.Jobs); index ++ { ordered = append(ordered, authored[plan.Jobs[index].ID])}
+	for var index = 0; index < len(plan.Jobs); index ++ { ordered = append(ordered, authored[plan.Jobs[index].ID])}
 	let targetDefinitions json.Value = field(loaded.Value, "targets")
 	let targets map[text][] text = make(map[text][] text)
 	if targetDefinitions.Kind != json.Kind.Object{ return Graph{}, "qualification recipe targets are required"}
-	for index := 0; index < len(targetDefinitions.Names); index ++ {
+	for var index = 0; index < len(targetDefinitions.Names); index ++ {
 		let label text = targetDefinitions.Names[index]
 		let roots, valid = strings(targetDefinitions, label)
 		if ! localrunner.ValidName(label) || ! valid || len(roots) == 0 {
 			return Graph{}, "invalid qualification target " + label
 		}
 		let seen map[text] bool = make(map[text] bool)
-		for rootIndex := 0; rootIndex < len(roots); rootIndex ++ {
+		for var rootIndex = 0; rootIndex < len(roots); rootIndex ++ {
 			let id text = roots[rootIndex]
 			if seen[id] || authored[id].Job.ID == "" { return Graph{}, "invalid stage " + id + " in target " + label}
 			seen[id] = true
@@ -557,7 +557,7 @@ fn BuildGraph(loaded Loaded) -> (Graph, text) {
 type Suite struct {
 	Label text
 	Filter text
-	Repeat int
+	Repeat i64
 	Fixtures text
 	Targets[] text
 	Arguments[] text
@@ -571,9 +571,9 @@ type Focus struct {
 	Schedule text
 	Seed text
 	EvidencePrefix text
-	TimeoutMS int
+	TimeoutMS i64
 	FallbackTarget text
-	Repeat int
+	Repeat i64
 	Conservative bool
 }
 
@@ -595,7 +595,7 @@ fn PreflightInputs(loaded Loaded) -> (PreflightInput, text) {
 		return PreflightInput{}, "invalid required preflight checks or input declarations"
 	}
 	let seen map[text] bool = make(map[text] bool)
-	for index := 0; index < len(groups); index ++ {
+	for var index = 0; index < len(groups); index ++ {
 		let group text = groups[index]
 		if ! localrunner.RelativeFile(group) || seen[group]{ return PreflightInput{}, "invalid preflight input group " + group}
 		seen[group] = true
@@ -607,14 +607,14 @@ type InstalledJob struct {
 	ID text
 	Fixtures text
 	Target text
-	TimeoutMS int
+	TimeoutMS i64
 	LegacyCompiler bool
 	// Isolated names test files, relative to Target, that never run at
 	// the same time as each other.
 	Isolated[] text
 	// IsolatedRepeat gives the change tier's repeat count for each
 	// isolated file, in the same order.
-	IsolatedRepeat[] int
+	IsolatedRepeat[] i64
 }
 
 type Verification struct {
@@ -680,12 +680,12 @@ fn VerificationSettings(loaded Loaded) -> (Verification, text) {
 	if configured.Kind != json.Kind.Array{ return Verification{}, "invalid installed regression jobs"}
 	let jobs map[text] InstalledJob = make(map[text] InstalledJob)
 	let seen map[text] bool = make(map[text] bool)
-	for index := 0; index < len(configured.Values); index ++ {
+	for var index = 0; index < len(configured.Values); index ++ {
 		let job json.Value = configured.Values[index]
 		let id text = name(job, "id")
 		let fixtures text = name(job, "fixtures")
 		let target text = name(job, "target")
-		let timeout int = number(job, "timeoutMs")
+		let timeout i64 = number(job, "timeoutMs")
 		let legacy json.Value = field(job, "legacyCompiler")
 		if ! localrunner.ValidName(id) || seen[id] || fixtures != "." && ! localrunner.RelativeFile(fixtures) ||
 		! localrunner.RelativeFile(target) || timeout < 1 || timeout > localrunner.MaximumTimeoutMS() || legacy.Kind != json.Kind.Boolean{
@@ -695,15 +695,15 @@ fn VerificationSettings(loaded Loaded) -> (Verification, text) {
 		if field(job, "isolated").Kind != json.Kind.Invalid{
 			let listed, listedValid = strings(job, "isolated")
 			if ! listedValid { return Verification{}, "invalid isolated test files for installed job " + id}
-			for entry := 0; entry < len(listed); entry ++ {
+			for var entry = 0; entry < len(listed); entry ++ {
 				if ! localrunner.RelativeFile(listed[entry]) { return Verification{}, "invalid isolated test file " + listed[entry]}
 			}
 			isolated = listed
 		}
-		var repeats[] int = [] int {}
+		var repeats[] i64 = [] i64 {}
 		let counts json.Value = field(job, "isolatedRepeat")
-		for entry := 0; entry < len(isolated); entry ++ {
-			var repeat int = 1
+		for var entry = 0; entry < len(isolated); entry ++ {
+			var repeat i64 = 1
 			if entry < len(counts.Values) {
 				let parsed, parsedOK = raw.JSONInt(counts.Values[entry].Scalar)
 				if parsedOK && parsed > 0 { repeat = parsed}
@@ -716,7 +716,7 @@ fn VerificationSettings(loaded Loaded) -> (Verification, text) {
 	}
 	var ordered[] InstalledJob = [] InstalledJob{}
 	let requiredJobs[] text = [] text { "regression-suite", "runner-regressions", "native-abi-source", "maintained-examples"}
-	for index := 0; index < len(requiredJobs); index ++ {
+	for var index = 0; index < len(requiredJobs); index ++ {
 		let id text = requiredJobs[index]
 		if ! seen[id]{ return Verification{}, "qualification recipe omits required installed job " + id}
 		ordered = append(ordered, jobs[id])
@@ -731,7 +731,7 @@ fn focusSuite(definition json.Value, suites json.Value, label text) -> (Suite, t
 	var suite json.Value = field(suites, label)
 	let alternative text = name(suite, "use")
 	if alternative != "" { filter = alternative; suite = field(suites, alternative)}
-	let repeat int = number(suite, "repeat")
+	let repeat i64 = number(suite, "repeat")
 	let targets, validTargets = strings(suite, "targets")
 	var fixtures text = name(suite, "fixtures")
 	if fixtures == "" { fixtures = name(definition, "fixtures")}
@@ -745,7 +745,7 @@ fn focusSuite(definition json.Value, suites json.Value, label text) -> (Suite, t
 }
 
 fn matches(path text, patterns[] text) -> bool {
-	for index := 0; index < len(patterns); index ++ {
+	for var index = 0; index < len(patterns); index ++ {
 		if patterns[index] != "" && text.Contains(path, patterns[index]) { return true}
 	}
 	return false
@@ -759,7 +759,7 @@ fn Focused(loaded Loaded, changed[] text) -> (Focus, text) {
 	let omitted, omittedOK = strings(definition, "omitted")
 	let evidence text = name(definition, "evidencePattern")
 	let fallback text = name(definition, "fallbackTarget")
-	let timeout int = number(definition, "testTimeoutMs")
+	let timeout i64 = number(definition, "testTimeoutMs")
 	let defaultSuite text = name(definition, "defaultSuite")
 	let seed text = name(definition, "seed")
 	let schedule text = name(definition, "schedule")
@@ -777,10 +777,10 @@ fn Focused(loaded Loaded, changed[] text) -> (Focus, text) {
 		labels = append(labels, defaultSuite)
 		reasons = append(reasons, name(definition, "emptyReason"))
 	}
-	for index := 0; index < len(changed); index ++ {
+	for var index = 0; index < len(changed); index ++ {
 		let path text = changed[index]
 		var matched bool = false
-		for rule := 0; rule < len(rules.Values); rule ++ {
+		for var rule = 0; rule < len(rules.Values); rule ++ {
 			let row json.Value = rules.Values[rule]
 			let patterns, validPatterns = strings(row, "contains")
 			let labelsForRule, validLabels = strings(row, "select")
@@ -789,7 +789,7 @@ fn Focused(loaded Loaded, changed[] text) -> (Focus, text) {
 				return Focus{}, "invalid preflight ownership rule " + raw.Decimal(rule)
 			}
 			if ! matches(path, patterns) { continue}
-			for item := 0; item < len(labelsForRule); item ++ {
+			for var item = 0; item < len(labelsForRule); item ++ {
 				let label text = labelsForRule[item]
 				if ! selected[label]{ labels = append(labels, label); selected[label] = true}
 			}
@@ -804,8 +804,8 @@ fn Focused(loaded Loaded, changed[] text) -> (Focus, text) {
 		}
 	}
 	var resolved[] Suite = [] Suite{}
-	var repeat int = 1
-	for index := 0; index < len(labels); index ++ {
+	var repeat i64 = 1
+	for var index = 0; index < len(labels); index ++ {
 		let suite, invalid = focusSuite(definition, suites, labels[index])
 		if invalid != "" { return Focus{}, invalid}
 		resolved = append(resolved, suite)

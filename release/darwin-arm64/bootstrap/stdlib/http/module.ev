@@ -15,32 +15,32 @@ type Status enum<i32> {
 
 type Config struct {
 	Address text
-	MaxRequestBytes int
-	MaxResponseBytes int
-	MaxConcurrent int
-	HandlerTimeoutMS int
-	ShutdownTimeoutMS int
+	MaxRequestBytes i64
+	MaxResponseBytes i64
+	MaxConcurrent i64
+	HandlerTimeoutMS i64
+	ShutdownTimeoutMS i64
 }
 
 type Request struct {
 	Body[] byte
-	Handle int
+	Handle i64
 }
 
 type Response struct {
-	Status int
+	Status i64
 	Body[] byte
 }
 
 type TransportRequest struct {
 	Method text
 	Body[] byte
-	Handle int
-	ReadStatus int
+	Handle i64
+	ReadStatus i64
 }
 
 type TransportResponse struct {
-	Status int
+	Status i64
 	Body[] byte
 }
 
@@ -52,7 +52,7 @@ fn MetricsJSON() -> text {
 	return raw.ProcessMetricsJSON()
 }
 
-fn Wait(request Request, milliseconds int) -> bool {
+fn Wait(request Request, milliseconds i64) -> bool {
 	if milliseconds < 0 { return false}
 	return raw.TransportWait(request.Handle, milliseconds)
 }
@@ -64,7 +64,7 @@ fn Serve(capability authority.Capability, config Config, handler fn(Request) -> 
 	config.HandlerTimeoutMS <= 0 || config.ShutdownTimeoutMS <= 0 {
 		return Status.InvalidConfig
 	}
-	let transport int = raw.HTTPTransport(config, fn(input TransportRequest) -> TransportResponse{
+	let transport i64 = raw.HTTPTransport(config, fn(input TransportRequest) -> TransportResponse{
 		if input.Method != "POST" {
 			return TransportResponse{ Status: 405, Body: [] byte(`{"error":"method"}`)}
 		}
@@ -105,10 +105,10 @@ type ClientRequest struct {
 	Method text
 	Headers[] ClientHeader
 	Body[] byte
-	ConnectMS int
-	TimeoutMS int
-	MaxRedirects int
-	MaxResponseBytes int
+	ConnectMS i64
+	TimeoutMS i64
+	MaxRedirects i64
+	MaxResponseBytes i64
 }
 
 type ClientResult struct {
@@ -134,9 +134,9 @@ fn clientText(value text) -> bool {
 fn validClientRequest(request ClientRequest) -> bool {
 	if ! clientText(request.URL) || len(request.URL) > 4096 || ! supportedMethod(request.Method) { return false}
 	if ! text.HasPrefix(request.URL, "https://") && ! text.HasPrefix(request.URL, "http://") { return false}
-	let scheme int = text.Index(request.URL, "://")
+	let scheme i64 = text.Index(request.URL, "://")
 	let address text = request.URL[scheme + 3:]
-	var end int = 0
+	var end i64 = 0
 	for end < len(address) && address[end] != '/' && address[end] != '?' && address[end] != '#' { end ++}
 	let host text = address[: end]
 	if host == "" || text.Index(host, "@") >= 0 { return false}
@@ -147,7 +147,7 @@ fn validClientRequest(request ClientRequest) -> bool {
 	if request.Method == "GET" && len(request.Body) != 0 { return false}
 	if len(request.Body) > 1048576 || request.MaxResponseBytes < 0 ||
 	request.MaxResponseBytes > 1048573 || len(request.Headers) > 32 { return false}
-	for i := 0; i < len(request.Headers); i ++ {
+	for var i = 0; i < len(request.Headers); i ++ {
 		let header ClientHeader = request.Headers[i]
 		if header.Name != "Accept" && header.Name != "Content-Type" { return false}
 		if len(header.Value) > 1024 || ! clientText(header.Value) { return false}
@@ -155,8 +155,8 @@ fn validClientRequest(request ClientRequest) -> bool {
 	return true
 }
 
-fn seconds(ms int) -> text {
-	let remainder int = ms % 1000
+fn seconds(ms i64) -> text {
+	let remainder i64 = ms % 1000
 	var fraction text = text.FormatInt(remainder)
 	if remainder < 10 { fraction = "00" + fraction
 	} else if remainder < 100 { fraction = "0" + fraction}
@@ -171,7 +171,7 @@ fn clientArguments(request ClientRequest) -> [] text {
 		"--request", request.Method, "--connect-timeout", seconds(request.ConnectMS),
 		"--max-time", seconds(request.TimeoutMS), "--location", "--max-redirs", text.FormatInt(request.MaxRedirects),
 		"--max-filesize", text.FormatInt(request.MaxResponseBytes), "--write-out", "%{http_code}"}
-	for i := 0; i < len(request.Headers); i ++ {
+	for var i = 0; i < len(request.Headers); i ++ {
 		let header ClientHeader = request.Headers[i]
 		items = append(items, "--header")
 		items = append(items, header.Name + ": " + header.Value)
@@ -201,7 +201,7 @@ fn Fetch(capability authority.Capability, request ClientRequest) -> ClientResult
 	if result.ExitCode == 47 { return clientFailure(ClientOutcome.RedirectLimit)}
 	if result.ExitCode == 63 { return clientFailure(ClientOutcome.ResponseLimit)}
 	if result.ExitCode != 0 || len(result.Stdout) < 3 { return clientFailure(ClientOutcome.TransportFailure)}
-	let end int = len(result.Stdout) - 3
+	let end i64 = len(result.Stdout) - 3
 	let status, parsed = text.ParseI32(text(result.Stdout[end:]))
 	if parsed != text.ParseI32Status.Ok || status < 100 || status > 599 {
 		return clientFailure(ClientOutcome.TransportFailure)

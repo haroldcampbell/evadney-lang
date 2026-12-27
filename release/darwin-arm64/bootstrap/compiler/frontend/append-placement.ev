@@ -26,7 +26,7 @@ fn checkAppendNode(context mut SemanticContext, node BodyNode, holder text) -> b
 	}
 	// Each result of a return may be an append whose destination is a name.
 	if node.Kind == "return" {
-		for index := 0; index < len(node.Operands); index ++ {
+		for var index = 0; index < len(node.Operands); index ++ {
 			let value BodyNode = node.Operands[index]
 			if appendCall(value) && len(value.Operands) > 1 && unwrapAppendPlace(value.Operands[1]).Kind == "name" {
 				checkAppendArguments(mut context, value)
@@ -44,7 +44,7 @@ fn checkAppendNode(context mut SemanticContext, node BodyNode, holder text) -> b
 	var childHolder text = "value"
 	// A statement is an expression node directly inside a block.
 	if node.Kind == "block" || node.Kind == "expression" && holder == "statement" { childHolder = "statement"}
-	for index := 0; index < len(node.Operands); index ++ {
+	for var index = 0; index < len(node.Operands); index ++ {
 		var holds text = childHolder
 		if node.Kind == "call" && index > 0 { holds = "argument"}
 		checkAppendNode(mut context, node.Operands[index], holds)
@@ -54,7 +54,7 @@ fn checkAppendNode(context mut SemanticContext, node BodyNode, holder text) -> b
 
 // checkAppendArguments checks the elements of an accepted append call.
 fn checkAppendArguments(context mut SemanticContext, call BodyNode) -> bool {
-	for index := 1; index < len(call.Operands); index ++ { checkAppendNode(mut context, call.Operands[index], "argument")}
+	for var index = 1; index < len(call.Operands); index ++ { checkAppendNode(mut context, call.Operands[index], "argument")}
 	return true
 }
 
@@ -102,8 +102,8 @@ fn sameKey(left BodyNode, right BodyNode) -> bool {
 }
 
 fn appendSource(context SemanticContext, node BodyNode) -> text {
-	var start int = node.Token.Start
-	var end int = node.End
+	var start i64 = node.Token.Start
+	var end i64 = node.End
 	if node.Checked != nil && node.Checked.End > node.Checked.Start{ start = node.Checked.Start; end = node.Checked.End}
 	if start < 0 || end > len(context.Function.Source) || start >= end { return "values"}
 	return context.Function.Source[start: end]
@@ -116,13 +116,13 @@ fn appendLiteral(context SemanticContext, call BodyNode) -> text {
 	var elementType text = "T"
 	if destination.Checked != nil && hasPrefix(destination.Checked.Type, "[]") { elementType = sourceName(context.Unit, destination.Checked.Type)}
 	var literal text = elementType + "{" + appendSource(context, destination) + "..."
-	for index := 2; index < len(call.Operands); index ++ { literal += ", " + appendSource(context, call.Operands[index])}
+	for var index = 2; index < len(call.Operands); index ++ { literal += ", " + appendSource(context, call.Operands[index])}
 	return literal + "}"
 }
 
 fn appendArguments(context SemanticContext, call BodyNode) -> text {
 	var result text = appendSource(context, call.Operands[1])
-	for index := 2; index < len(call.Operands); index ++ { result += ", " + appendSource(context, call.Operands[index])}
+	for var index = 2; index < len(call.Operands); index ++ { result += ", " + appendSource(context, call.Operands[index])}
 	return result
 }
 

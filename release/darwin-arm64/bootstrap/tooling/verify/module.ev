@@ -10,10 +10,10 @@ use tooling.qualificationrecipe
 
 type Evidence struct {
 	Root text
-	MemoryFloor int
+	MemoryFloor i64
 	Recipe qualificationrecipe.Verification
 	// Lanes caps active release jobs when memory admits overlap.
-	Lanes int
+	Lanes i64
 	// Durations names a file of per-test-file timings kept between
 	// releases, or is empty.
 	Durations text
@@ -31,7 +31,7 @@ type ReleaseInput struct {
 
 fn ParseReleaseInput(args[] text) -> (ReleaseInput, bool) {
 	var input ReleaseInput = ReleaseInput{ Archive: "", ArchiveSHA256: "", CandidateSHA256: "", HandoffOnly: false}
-	for index := 0; index < len(args); index ++ {
+	for var index = 0; index < len(args); index ++ {
 		let flag text = args[index]
 		if flag == "--handoff-only" && ! input.HandoffOnly{
 			input.HandoffOnly = true
@@ -66,9 +66,9 @@ type ReleaseJob struct {
 	Executable text
 	Arguments[] text
 	Environment[] text
-	TimeoutMS int
+	TimeoutMS i64
 	Predecessors[] text
-	ExpectedExit[] int
+	ExpectedExit[] i64
 	ExpectedDiagnostic text
 	AbsentOutput text
 	Compare[] ReleaseComparison
@@ -82,10 +82,10 @@ type ReleaseComparison struct {
 type ReleaseWork struct {
 	Job ReleaseJob
 	Handle process.AsyncPrimitive
-	StartedMS int
+	StartedMS i64
 }
 
-fn Command(args[] text) -> int {
+fn Command(args[] text) -> i64 {
 	if len(args) > 0 && args[0] == "modules" { return ModuleAudit(args[1:])}
 	if len(args) < 3 || args[0] != "release" || args[1] != "--evidence" || args[2] == "" {
 		return common.Operational("usage", "ev verify release --evidence DIR")
@@ -145,7 +145,7 @@ fn Command(args[] text) -> int {
 	return 0
 }
 
-fn ModuleAudit(args[] text) -> int {
+fn ModuleAudit(args[] text) -> i64 {
 	var root text = "."
 	if len(args) == 2 && args[0] == "--root" && args[1] != "" { root = raw.PathClean(args[1])
 	} else if len(args) != 0 {
@@ -157,13 +157,13 @@ fn ModuleAudit(args[] text) -> int {
 	manifest, read = raw.ReadText(manifestPath, 1048576)
 	if ! read { return common.Operational("module audit", "unavailable active-source inventory " + manifestPath)}
 	var findings[] text = [] text {}
-	var checked int = 0
-	var start int = 0
-	for index := 0; index <= len(manifest); index ++ {
+	var checked i64 = 0
+	var start i64 = 0
+	for var index = 0; index <= len(manifest); index ++ {
 		if index < len(manifest) && manifest[index] != '\n' { continue}
 		let row text = manifest[start: index]
 		start = index + 1
-		let separator int = text.Index(row, " -> ")
+		let separator i64 = text.Index(row, " -> ")
 		if separator <= 0 { continue}
 		let relative text = row[: separator]
 		if ! text.HasPrefix(relative, "bootstrap/") || ! common.IsSource(relative) { continue}
@@ -176,11 +176,11 @@ fn ModuleAudit(args[] text) -> int {
 		}
 		checked ++
 		let member text = relative[len("bootstrap/"):]
-		let slash int = text.LastIndexByte(member, '/')
+		let slash i64 = text.LastIndexByte(member, '/')
 		var expected text = "main"
 		if slash >= 0 {
 			let directory text = member[: slash]
-			for offset := 0; offset < len(directory); offset ++ {
+			for var offset = 0; offset < len(directory); offset ++ {
 				if directory[offset] == '/' { expected += "."} else {
 					if expected == "main" { expected = ""}
 					expected += directory[offset: offset + 1]
@@ -198,26 +198,26 @@ fn ModuleAudit(args[] text) -> int {
 		}
 	}
 	if len(findings) > 0 {
-		for index := 0; index < len(findings); index ++ { cli.Err("module-audit: " + findings[index] + "\n")}
+		for var index = 0; index < len(findings); index ++ { cli.Err("module-audit: " + findings[index] + "\n")}
 		return 1
 	}
 	cli.Out("filesystem-module audit: " + raw.Decimal(checked) + " active Evadney sources conform\n")
 	return 0
 }
 
-fn memoryFloor(value text) -> (int, bool) {
+fn memoryFloor(value text) -> (i64, bool) {
 	if value == "" {
 		return 25, true
 	}
 	if len(value) > 3 {
 		return 0, false
 	}
-	var result int = 0
-	for i := 0; i < len(value); i ++ {
+	var result i64 = 0
+	for var i = 0; i < len(value); i ++ {
 		if ! text.IsASCIIDigit(value[i]) {
 			return 0, false
 		}
-		result = result * 10 + int(value[i] - '0')
+		result = result * 10 + i64(value[i] - '0')
 	}
 	return result, result >= 1 && result <= 100
 }
@@ -261,7 +261,7 @@ fn qualify(root text, scratch text, evidence mut Evidence, input ReleaseInput) -
 		"EV_RUNNER", "EV_BUILDER", "EV_EXPECTED_RUNNER_SHA256", "EV_REBUILD_TRACE", "EV_NATIVE_REBUILD_TRACE"}
 	let relativeEvidence, relativeOK = raw.PathRelative(root, evidence.Root)
 	var copy[] text = [] text { "-cf", sources}
-	for index := 0; index < len(exclusions); index ++ {
+	for var index = 0; index < len(exclusions); index ++ {
 		let name text = exclusions[index]
 		if name == "" || name == "." || name == ".." || text.Contains(name, "/") { return failure("invalid verifier source exclusion")}
 		copy = append(copy, "--exclude=./" + name)
@@ -349,7 +349,7 @@ fn qualify(root text, scratch text, evidence mut Evidence, input ReleaseInput) -
 	}
 	let remaining[] text = raw.ListFiles(clean + "/scripts", ".sh")
 	var legacy[] text = [] text {}
-	for i := 0; i < len(remaining); i ++ {
+	for var i = 0; i < len(remaining); i ++ {
 		let path text = remaining[i]
 		let leaf text = path[text.LastIndexByte(path, '/') + 1:]
 		if text.HasPrefix(leaf, "verify-") || leaf == "test.sh" {
@@ -361,7 +361,7 @@ fn qualify(root text, scratch text, evidence mut Evidence, input ReleaseInput) -
 		legacy = append(legacy, "child/" + oldExampleVerifier[len(clean) + 1:])
 	}
 	let shippedVerifiers[] text = [] text { "scripts/verify-m62-native.sh", "scripts/verify-m62-selfhost.sh"}
-	for i := 0; i < len(shippedVerifiers); i ++ {
+	for var i = 0; i < len(shippedVerifiers); i ++ {
 		let path text = shippedVerifiers[i]
 		if raw.Exists(release + "/" + path) {
 			legacy = append(legacy, "archive/" + path)
@@ -393,20 +393,20 @@ fn CandidateIdentity(root text, installed bool) -> (text, bool) {
 	let dirs[] text = [] text { "bootstrap", "scripts", "toolchain", "src/stdlib"}
 	let installedDirs[] text = [] text { "share/ev/bootstrap", "share/ev/scripts", "share/ev/toolchain", "lib/ev/src/stdlib"}
 	var rows text = "m47-candidate-v2\n"
-	for index := 0; index < len(files); index ++ {
+	for var index = 0; index < len(files); index ++ {
 		var relative text = files[index]
 		if installed { relative = installedFiles[index]}
 		let hash, read = digest(raw.PathJoin(root, relative))
 		if ! read { return "", false}
 		rows += files[index] + "\t" + hash + "\n"
 	}
-	for index := 0; index < len(dirs); index ++ {
+	for var index = 0; index < len(dirs); index ++ {
 		var relative text = dirs[index]
 		if installed { relative = installedDirs[index]}
 		let directory text = raw.PathJoin(root, relative)
 		let paths, listed = fs.ListTree(directory, 4096)
 		if listed != fs.Status.Ok{ return "", false}
-		for file := 0; file < len(paths); file ++ {
+		for var file = 0; file < len(paths); file ++ {
 			let hash, read = digest(raw.PathJoin(directory, paths[file]))
 			if ! read { return "", false}
 			rows += dirs[index] + "/" + paths[file] + "\t" + hash + "\n"
@@ -423,7 +423,7 @@ fn verifyCleanSource(clean text, evidence Evidence, name text) -> bool {
 	if ! listed {
 		return failure("could not enumerate the clean source")
 	}
-	for i := 0; i < len(paths); i ++ {
+	for var i = 0; i < len(paths); i ++ {
 		let path text = paths[i]
 		let leaf text = path[text.LastIndexByte(path, '/') + 1:]
 		if text.HasSuffix(leaf, ".go") || text.HasSuffix(leaf, ".go.txt") || leaf == "go.mod" || leaf == "go.sum" {
@@ -440,10 +440,10 @@ fn verifySourceClosure(clean text, release text, prefix text, evidence Evidence)
 	}
 	let rows[] text = splitFields(manifest, '\n')
 	var hashes text = ""
-	for i := 0; i < len(rows); i ++ {
+	for var i = 0; i < len(rows); i ++ {
 		let row text = rows[i]
 		if row != "" && row[0] != '#' {
-			let delimiter int = text.Index(row, " -> ")
+			let delimiter i64 = text.Index(row, " -> ")
 			if delimiter <= 0 {
 				return failure("invalid active-source record: " + row)
 			}
@@ -477,7 +477,7 @@ fn InstalledJobs(ev text, clean text, prefix text, evidence Evidence, env mut []
 	runnerEnv = append(runnerEnv, "EV_M17_EQUIVALENCE_REPORT=" + evidence.Root + "/legacy-equivalence.tsv")
 	let jobs[] qualificationrecipe.InstalledJob = evidence.Recipe.InstalledJobs
 	var configured[] ReleaseJob = [] ReleaseJob{}
-	for index := 0; index < len(jobs); index ++ {
+	for var index = 0; index < len(jobs); index ++ {
 		let job qualificationrecipe.InstalledJob = jobs[index]
 		var environment[] text = env
 		if job.LegacyCompiler{ environment = runnerEnv}
@@ -491,15 +491,15 @@ fn FileShards(job ReleaseJob) -> [] ReleaseJob{
 	return FileShardsInLanes(job, 2)
 }
 
-fn FileShardsInLanes(job ReleaseJob, count int) -> [] ReleaseJob{
+fn FileShardsInLanes(job ReleaseJob, count i64) -> [] ReleaseJob{
 	return fileShardsAt(job, count, count / 2)
 }
 
-fn fileShardsAt(job ReleaseJob, count int, firstLane int) -> [] ReleaseJob{
+fn fileShardsAt(job ReleaseJob, count i64, firstLane i64) -> [] ReleaseJob{
 	var shards[] ReleaseJob = [] ReleaseJob{}
-	let secondLane int = firstLane + 1
+	let secondLane i64 = firstLane + 1
 	let total text = raw.Decimal(count)
-	for index := 1; index <= count; index ++ {
+	for var index = 1; index <= count; index ++ {
 		let suffix text = raw.Decimal(index)
 		let arguments[] text = [] text { job.Arguments..., "--file-shard", suffix + "/" + total}
 		var dependencies[] text = copyEnvironment(job.Predecessors)
@@ -512,19 +512,19 @@ fn fileShardsAt(job ReleaseJob, count int, firstLane int) -> [] ReleaseJob{
 
 // releaseLanes reads EV_VERIFY_LANES: empty or "auto" sizes lanes to the
 // host, and a number from 1 through 64 fixes them.
-fn releaseLanes(setting text, root text) -> (int, bool) {
+fn releaseLanes(setting text, root text) -> (i64, bool) {
 	if setting != "" && setting != "auto" {
 		let lanes, valid = unsignedWord(setting, 10)
 		return lanes, valid && lanes >= 1 && lanes <= localrunner.MaximumSlots()
 	}
-	let cores int = localrunner.HostCores(raw.CapabilityToken("process.exec"), root)
+	let cores i64 = localrunner.HostCores(raw.CapabilityToken("process.exec"), root)
 	if cores == 0 { return 2, true}
 	return localrunner.AutoLanes(cores), true
 }
 
 fn withSetting(environment[] text, name text, value text) -> [] text {
 	var updated[] text = [] text {}
-	for index := 0; index < len(environment); index ++ {
+	for var index = 0; index < len(environment); index ++ {
 		if ! text.HasPrefix(environment[index], name + "=") { updated = append(updated, environment[index])}
 	}
 	return append(updated, name + "=" + value)
@@ -539,16 +539,16 @@ type FileJobs struct {
 	Schedule[] ReleaseJob
 }
 
-fn readDurations(path text) -> (map[text] int, map[text] bool) {
-	let durations map[text] int = make(map[text] int)
+fn readDurations(path text) -> (map[text] i64, map[text] bool) {
+	let durations map[text] i64 = make(map[text] i64)
 	let recorded map[text] bool = make(map[text] bool)
 	if path == "" { return durations, recorded}
 	let content, read = raw.ReadText(path, 1048576)
 	if ! read { return durations, recorded}
 	let lines, split = text.Split(content, "\n", 4096)
 	if split != text.EditStatus.Ok{ return durations, recorded}
-	for index := 0; index < len(lines); index ++ {
-		let tab int = text.Index(lines[index], "\t")
+	for var index = 0; index < len(lines); index ++ {
+		let tab i64 = text.Index(lines[index], "\t")
 		if tab <= 0 { continue}
 		let elapsed, valid = unsignedWord(lines[index][: tab], 10)
 		if ! valid { continue}
@@ -558,7 +558,7 @@ fn readDurations(path text) -> (map[text] int, map[text] bool) {
 	return durations, recorded
 }
 
-fn twoDigits(value int) -> text {
+fn twoDigits(value i64) -> text {
 	if value < 10 { return "0" + raw.Decimal(value)}
 	return raw.Decimal(value)
 }
@@ -571,7 +571,7 @@ fn RegressionFileJobs(job ReleaseJob, scratch text, isolated[] text, durationsPa
 	let found[] text = raw.SortText(common.SourceFiles(target, "_test"))
 	if len(found) == 0 || len(found) > 99 { return result, failure("regression target must hold between 1 and 99 test files")}
 	let byFile map[text] ReleaseJob = make(map[text] ReleaseJob)
-	for index := 0; index < len(found); index ++ {
+	for var index = 0; index < len(found); index ++ {
 		let relative text = raw.PathRelative(target, found[index])
 		let name text = job.Name + "-" + twoDigits(index + 1)
 		let lane text = scratch + "/lanes/" + name
@@ -586,14 +586,14 @@ fn RegressionFileJobs(job ReleaseJob, scratch text, isolated[] text, durationsPa
 		byFile[relative] = fileJob
 	}
 	let isolatedSet map[text] bool = make(map[text] bool)
-	for index := 0; index < len(isolated); index ++ {
+	for var index = 0; index < len(isolated); index ++ {
 		if byFile[isolated[index]].Name == "" { return result, failure("isolated test file " + isolated[index] + " is not in " + target)}
 		isolatedSet[isolated[index]] = true
 	}
 	let durations, recorded = readDurations(durationsPath)
 	let ordered[] text = localrunner.OrderByDuration(result.Files, durations, recorded)
 	var previousIsolated text = ""
-	for index := 0; index < len(ordered); index ++ {
+	for var index = 0; index < len(ordered); index ++ {
 		var fileJob ReleaseJob = byFile[ordered[index]]
 		if isolatedSet[ordered[index]]{
 			if previousIsolated != "" { fileJob.Predecessors = append(fileJob.Predecessors, previousIsolated)}
@@ -611,9 +611,9 @@ fn RecordDurations(evidence Evidence, jobs FileJobs) -> bool {
 	if evidence.Durations == "" { return true}
 	var lines text = ""
 	let marker text = "elapsedMs="
-	for index := 0; index < len(jobs.ByPath); index ++ {
+	for var index = 0; index < len(jobs.ByPath); index ++ {
 		let status, read = raw.ReadText(evidence.Root + "/" + jobs.ByPath[index].Name + ".status", 4096)
-		let at int = text.Index(status, marker)
+		let at i64 = text.Index(status, marker)
 		if ! read || at < 0 { continue}
 		let elapsed, valid = unsignedWord(text.Trim(status[at + len(marker):]), 10)
 		if valid { lines += raw.Decimal(elapsed) + "\t" + jobs.Files[index] + "\n"}
@@ -628,10 +628,10 @@ fn RecordDurations(evidence Evidence, jobs FileJobs) -> bool {
 fn MergeRegressionEvidence(evidence Evidence, job ReleaseJob, shards[] ReleaseJob) -> bool {
 	var stdout text = ""
 	var stderr text = ""
-	var tests int = 0
-	var elapsed int = 0
+	var tests i64 = 0
+	var elapsed i64 = 0
 	let timer text = "elapsedMs="
-	for index := 0; index < len(shards); index ++ {
+	for var index = 0; index < len(shards); index ++ {
 		let base text = evidence.Root + "/" + shards[index].Name
 		let out, outRead = raw.ReadText(base + ".stdout", 1048576)
 		let err, errRead = raw.ReadText(base + ".stderr", 1048576)
@@ -639,10 +639,10 @@ fn MergeRegressionEvidence(evidence Evidence, job ReleaseJob, shards[] ReleaseJo
 		if ! outRead || ! errRead || ! statusRead || ! text.HasSuffix(out, "\n") {
 			return failure("could not read regression shard evidence")
 		}
-		let summaryAt int = text.LastIndexByte(out[: len(out) - 1], '\n') + 1
+		let summaryAt i64 = text.LastIndexByte(out[: len(out) - 1], '\n') + 1
 		let summary text = out[summaryAt:]
 		let fields[] text = whitespaceFields(summary)
-		let timerAt int = text.Index(status, timer)
+		let timerAt i64 = text.Index(status, timer)
 		if len(fields) != 4 || timerAt < 0 { return failure("incomplete regression shard summary")}
 		let count, counted = unsignedWord(fields[0], 10)
 		let duration, timed = unsignedWord(text.Trim(status[timerAt + len(timer):]), 10)
@@ -709,7 +709,7 @@ fn forbiddenToolEnvironment(ev text, clean text, scratch text, evidence Evidence
 	}
 	let tools[] text = [] text { "go", "gofmt", "cgo", "python", "python3", "clang", "cc", "gcc", "ld", "xcrun",
 		"swift", "swiftc", "zig", "rustc", "cargo", "codesign", "install_name_tool", "curl", "wget", "nc", "git", "ssh"}
-	for i := 0; i < len(tools); i ++ {
+	for var i = 0; i < len(tools); i ++ {
 		if ! job(evidence, "sentinel-link-" + tools[i], "/bin/ln", [] text { "-s", sentinel, path + "/" + tools[i]}, env, 5000, 0) {
 			return env, false
 		}
@@ -731,7 +731,7 @@ fn forbiddenToolEnvironment(ev text, clean text, scratch text, evidence Evidence
 	restricted = append(restricted, "HOME=" + scratch + "/subject-home")
 	restricted = append(restricted, "TMPDIR=" + scratch + "/subject-tmp")
 	let invalid[] text = [] text { "EV_GO", "GOROOT", "GOPATH", "GOCACHE", "GOMODCACHE", "PYTHONHOME", "PYTHONPATH", "SDKROOT", "DEVELOPER_DIR"}
-	for i := 0; i < len(invalid); i ++ {
+	for var i = 0; i < len(invalid); i ++ {
 		restricted = append(restricted, invalid[i] + "=" + scratch + "/unavailable/" + invalid[i])
 	}
 	return restricted, true
@@ -739,7 +739,7 @@ fn forbiddenToolEnvironment(ev text, clean text, scratch text, evidence Evidence
 
 fn copyEnvironment(environment[] text) -> [] text {
 	var copy[] text = make([] text, len(environment))
-	for i := 0; i < len(environment); i ++ {
+	for var i = 0; i < len(environment); i ++ {
 		copy[i] = environment[i]
 	}
 	return copy
@@ -754,13 +754,13 @@ fn compilerTokenLimitJob(probe NativeProbe) -> (ReleaseJob, bool) {
 	let source text = probe.Work + "/token-limit.ev"
 	let destination text = probe.Work + "/token-limit.evb"
 	var tokens text = ";"
-	for exponent := 0; exponent < 18; exponent ++ { tokens += tokens}
+	for var exponent i64 = 0; exponent < 18; exponent ++ { tokens += tokens}
 	let input text = "module main\nfn main() -> i32 { " + tokens + "; return 0 }\n"
 	if ! raw.AtomicWrite(source, [] byte(input)) { return ReleaseJob{}, failure("could not stage token limit source")}
 	let environment[] text = [] text { probe.SubjectEnv..., "EV_DIAGNOSTIC_STAGE=1"}
 	return ReleaseJob{ Name: "compiler-token-limit", Executable: probe.Runner,
 		Arguments: [] text { "build", "-o", destination, source}, Environment: environment, TimeoutMS: 300000,
-		ExpectedExit: [] int { 1}, ExpectedDiagnostic: "EV105: lexer: token limit exceeds 262144", AbsentOutput: destination}, true
+		ExpectedExit: [] i64 { 1}, ExpectedDiagnostic: "EV105: lexer: token limit exceeds 262144", AbsentOutput: destination}, true
 }
 
 fn verifyLoopback(probe NativeProbe) -> bool {
@@ -779,7 +779,7 @@ fn verifyLoopback(probe NativeProbe) -> bool {
 	evidenceContains(probe.Report, "loopback-http.stdout", "\"peakRSSBytes\":")
 }
 
-fn emitProbe(probe NativeProbe, label text, input text, target text, listing text, expected int) -> bool {
+fn emitProbe(probe NativeProbe, label text, input text, target text, listing text, expected i64) -> bool {
 	let environment[] text = [] text { probe.SubjectEnv..., "EV_NATIVE_LISTING=" + listing}
 	return jobExpected(probe.Report, "emit-" + label, probe.Runner,
 	[] text { "run", probe.Backend, "--", "build", "-o", target, input}, environment, 30000, 0, expected)
@@ -826,7 +826,7 @@ fn verifyNative(probe NativeProbe) -> bool {
 		probeInput(probe, "nativeBackend")}
 	let labels[] text = [] text { "tag", "arithmetic", "integers", "calls", "control", "memory", "native-backend"}
 	var sourceInventory text = ""
-	for i := 0; i < len(sources); i ++ {
+	for var i = 0; i < len(sources); i ++ {
 		let label text = labels[i]
 		let hash, read = digest(sources[i])
 		if ! read {
@@ -861,7 +861,7 @@ fn verifyNative(probe NativeProbe) -> bool {
 	[] text { "--verify", "--strict", stem + "native-a/tag"}, probe.HostEnv, 30000, 0) {
 		return false
 	}
-	for i := 0; i < len(shape); i ++ {
+	for var i = 0; i < len(shape); i ++ {
 		if ! evidenceContains(probe.Report, "native-layout.stdout", shape[i]) {
 			return false
 		}
@@ -908,20 +908,20 @@ fn listingMatches(listing text, machine text) -> bool {
 		return false
 	}
 	var listed[] text = [] text {}
-	for i := 2; i < len(rows); i ++ {
+	for var i = 2; i < len(rows); i ++ {
 		let fields[] text = splitFields(rows[i], '\t')
 		if len(fields) < 3 || fields[0] != raw.Decimal((i - 2) * 4) || fields[2] == "" {
 			return false
 		}
 		listed = append(listed, fields[1])
 	}
-	var index int = 0
-	for i := 2; i < len(words); i ++ {
+	var index i64 = 0
+	for var i = 2; i < len(words); i ++ {
 		let fields[] text = whitespaceFields(words[i])
 		if len(fields) < 2 {
 			return false
 		}
-		for j := 1; j < len(fields); j ++ {
+		for var j = 1; j < len(fields); j ++ {
 			if index >= len(listed) || lowercaseHex(fields[j]) != listed[index]{
 				return false
 			}
@@ -936,7 +936,7 @@ fn listingMatches(listing text, machine text) -> bool {
 fn containsTagAddition(listing text) -> bool {
 	let rows[] text = splitFields(listing, '\n')
 	var doubled text = ""
-	for i := 2; i < len(rows); i ++ {
+	for var i = 2; i < len(rows); i ++ {
 		let columns[] text = splitFields(rows[i], '\t')
 		if len(columns) >= 4 {
 			let operands text = columns[3]
@@ -944,10 +944,10 @@ fn containsTagAddition(listing text) -> bool {
 				return true
 			}
 			doubled = ""
-			let comma int = text.Index(operands, ", ")
+			let comma i64 = text.Index(operands, ", ")
 			if columns[2] == "add" && comma > 0 {
 				let sources text = operands[comma + 2:]
-				let second int = text.Index(sources, ", ")
+				let second i64 = text.Index(sources, ", ")
 				if second > 0 && sources[: second] == sources[second + 2:]{ doubled = operands[: comma]}
 			}
 		}
@@ -961,20 +961,20 @@ fn verifyNativeBranches(evidence Evidence) -> bool {
 	var backward bool = false
 	var linked bool = false
 	var conditional bool = false
-	for i := 0; i < len(names); i ++ {
+	for var i = 0; i < len(names); i ++ {
 		let input, read = raw.ReadText(evidence.Root + "/" + names[i] + ".tsv", 1048576)
 		if ! read {
 			return failure("could not read branch listing " + names[i])
 		}
 		let lines[] text = splitFields(input, '\n')
 		let labels map[text] bool = make(map[text] bool)
-		for j := 2; j < len(lines); j ++ {
+		for var j = 2; j < len(lines); j ++ {
 			let fields[] text = splitFields(lines[j], '\t')
 			if len(fields) >= 5 && fields[4] != "" {
 				labels[fields[0]] = true
 			}
 		}
-		for j := 2; j < len(lines); j ++ {
+		for var j = 2; j < len(lines); j ++ {
 			let fields[] text = splitFields(lines[j], '\t')
 			if len(fields) >= 4 {
 				let mnemonic text = fields[2]
@@ -989,14 +989,14 @@ fn verifyNativeBranches(evidence Evidence) -> bool {
 					if ! pcOK || ! targetOK || ! wordOK {
 						return failure("invalid native branch operands")
 					}
-					var span int = 67108864
-					var word int = instruction
+					var span i64 = 67108864
+					var word i64 = instruction
 					if cond {
 						span = 524288
 						word /= 32
 						conditional = true
 					}
-					var displacement int = word % span
+					var displacement i64 = word % span
 					if displacement >= span / 2 {
 						displacement -= span
 					}
@@ -1044,7 +1044,7 @@ fn verifyNativeRejections(probe NativeProbe) -> bool {
 		return false
 	}
 	let paths[] text = [] text { "unsupported.evb", "unresolved-source.evb", "unresolved", "unresolved.tsv", "invalid-register"}
-	for i := 0; i < len(paths); i ++ {
+	for var i = 0; i < len(paths); i ++ {
 		if raw.Exists(stem + paths[i]) {
 			return failure("rejected native build published " + paths[i])
 		}
@@ -1064,13 +1064,13 @@ fn verifyNativeRejections(probe NativeProbe) -> bool {
 	return true
 }
 
-fn appendU16(bytes mut []byte, value int) -> [] byte { return append(bytes, byte(value & 255), byte((value >> 8) & 255))}
+fn appendU16(bytes mut []byte, value i64) -> [] byte { return append(bytes, byte(value & 255), byte((value >> 8) & 255))}
 
-fn appendU32(bytes mut []byte, value int) -> [] byte { return appendU16(mut appendU16(mut bytes, value & 65535), (value >> 16) & 65535)}
+fn appendU32(bytes mut []byte, value i64) -> [] byte { return appendU16(mut appendU16(mut bytes, value & 65535), (value >> 16) & 65535)}
 
 fn appendBytes(bytes mut []byte, more[] byte) -> [] byte {
 	var result[] byte = bytes
-	for index := 0; index < len(more); index ++ { result = append(result, more[index])}
+	for var index = 0; index < len(more); index ++ { result = append(result, more[index])}
 	return result
 }
 
@@ -1088,11 +1088,11 @@ fn unresolvedArtifact() -> [] byte {
 	code = appendU16(mut appendU16(mut appendU16(mut appendU16(mut code, 19), 0), 1), 0)
 	let names[] byte = appendU32(mut []byte {}, 0)
 	let refs[] byte = appendU32(mut []byte {}, 0)
-	let sizes[] int = [] int { len(texts), 0, 0, len(functions), len(code), 0, 0, 0, len(names), len(refs), 0}
-	let counts[] int = [] int { 1, 0, 0, 1, 2, 0, 0, 0, 1, 1, 0}
-	var payload[] byte = appendU32(mut appendU32(mut appendU32(mut appendU32(mut []byte("ABF3"), 7), 1), 0), 11)
-	var offset int = 20 + 11 * 16
-	for index := 0; index < 11; index ++ {
+	let sizes[] i64 = [] i64 { len(texts), 0, 0, len(functions), len(code), 0, 0, 0, len(names), len(refs), 0}
+	let counts[] i64 = [] i64 { 1, 0, 0, 1, 2, 0, 0, 0, 1, 1, 0}
+	var payload[] byte = appendU32(mut appendU32(mut appendU32(mut appendU32(mut []byte("ABF3"), 8), 1), 0), 11)
+	var offset i64 = 20 + 11 * 16
+	for var index = 0; index < 11; index ++ {
 		payload = appendU32(mut appendU32(mut appendU32(mut appendU32(mut payload, index + 1), offset), sizes[index]), counts[index])
 		offset += sizes[index]
 	}
@@ -1125,8 +1125,8 @@ fn sameFile(left text, right text) -> bool {
 
 fn splitFields(input text, separator byte) -> [] text {
 	var results[] text = [] text {}
-	var start int = 0
-	for i := 0; i < len(input); i ++ {
+	var start i64 = 0
+	for var i = 0; i < len(input); i ++ {
 		if input[i] == separator {
 			results = append(results, input[start: i])
 			start = i + 1
@@ -1137,8 +1137,8 @@ fn splitFields(input text, separator byte) -> [] text {
 
 fn whitespaceFields(input text) -> [] text {
 	var results[] text = [] text {}
-	var start int = 0
-	for i := 0; i < len(input); i ++ {
+	var start i64 = 0
+	for var i = 0; i < len(input); i ++ {
 		if text.IsASCIISpace(input[i]) {
 			if i > start {
 				results = append(results, input[start: i])
@@ -1154,7 +1154,7 @@ fn whitespaceFields(input text) -> [] text {
 
 fn lowercaseHex(input text) -> text {
 	var bytes[] byte = [] byte(input)
-	for i := 0; i < len(bytes); i ++ {
+	for var i = 0; i < len(bytes); i ++ {
 		if bytes[i] >= 'A' && bytes[i] <= 'F' {
 			bytes[i] += 32
 		}
@@ -1162,17 +1162,17 @@ fn lowercaseHex(input text) -> text {
 	return text(bytes)
 }
 
-fn unsignedWord(input text, base int) -> (int, bool) {
+fn unsignedWord(input text, base i64) -> (i64, bool) {
 	if input == "" || len(input) > 10 {
 		return 0, false
 	}
-	var value int = 0
-	for i := 0; i < len(input); i ++ {
-		var digit int = base
+	var value i64 = 0
+	for var i = 0; i < len(input); i ++ {
+		var digit i64 = base
 		if text.IsASCIIDigit(input[i]) {
-			digit = int(input[i] - '0')
+			digit = i64(input[i] - '0')
 		} else if input[i] >= 'a' && input[i] <= 'f' {
-			digit = int(input[i] - 'a') + 10
+			digit = i64(input[i] - 'a') + 10
 		}
 		if digit >= base {
 			return 0, false
@@ -1182,9 +1182,9 @@ fn unsignedWord(input text, base int) -> (int, bool) {
 	return value, true
 }
 
-fn releaseRequest(root text, executable text, arguments mut []text, env[] text, timeout int) -> process.Request{
+fn releaseRequest(root text, executable text, arguments mut []text, env[] text, timeout i64) -> process.Request{
 	var explicit[] text = [] text {}
-	for index := 0; index < len(env); index ++ {
+	for var index = 0; index < len(env); index ++ {
 		if text.Index(env[index], "=") > 0 { explicit = append(explicit, env[index])}
 	}
 	return process.Request{ Executable: executable, Directory: root, Args: arguments, Environment: explicit,
@@ -1192,7 +1192,7 @@ fn releaseRequest(root text, executable text, arguments mut []text, env[] text, 
 		StdoutBytes: 1048576, StderrBytes: 1048576}
 }
 
-fn releaseMemoryAvailable(token text, root text, floor int) -> bool {
+fn releaseMemoryAvailable(token text, root text, floor i64) -> bool {
 	let request process.Request = releaseRequest(root, "/usr/bin/memory_pressure", mut []text { "-Q"}, [] text { "LC_ALL=C"}, 4000)
 	let running process.AsyncPrimitive = process.Start(token, request)
 	if running.State != 0 { return false}
@@ -1200,10 +1200,10 @@ fn releaseMemoryAvailable(token text, root text, floor int) -> bool {
 	if sample.Outcome != 3 || sample.Status != 0 { return false}
 	let free text = text(sample.Stdout)
 	let marker text = "free percentage: "
-	let index int = text.Index(free, marker)
+	let index i64 = text.Index(free, marker)
 	if index < 0 { return false}
 	let tail text = free[index + len(marker):]
-	let end int = text.Index(tail, "%")
+	let end i64 = text.Index(tail, "%")
 	if end < 1 || end > 3 { return false}
 	let percentage, valid = unsignedWord(tail[: end], 10)
 	// M54-TST-01: admit another job while free memory stays at or above the
@@ -1212,10 +1212,10 @@ fn releaseMemoryAvailable(token text, root text, floor int) -> bool {
 }
 
 fn releaseJobPassed(evidence Evidence, work ReleaseWork, terminal process.AsyncPrimitive) -> bool {
-	var outcome int = terminal.Outcome
+	var outcome i64 = terminal.Outcome
 	if terminal.Outcome == 3 { outcome = 0}
 	let job ReleaseJob = work.Job
-	var expectedExit int = 0
+	var expectedExit i64 = 0
 	if len(job.ExpectedExit) != 0 { expectedExit = job.ExpectedExit[0]}
 	let logged bool = saveJob(evidence, job.Name, text(terminal.Stdout), text(terminal.Stderr), terminal.Status,
 	outcome, job.TimeoutMS, evidence.MemoryFloor, terminal.ElapsedMS)
@@ -1227,7 +1227,7 @@ fn releaseJobPassed(evidence Evidence, work ReleaseWork, terminal process.AsyncP
 	if len(job.Compare) > 0 {
 		var proof text = ""
 		var equal bool = true
-		for index := 0; index < len(job.Compare); index ++ {
+		for var index = 0; index < len(job.Compare); index ++ {
 			let comparison ReleaseComparison = job.Compare[index]
 			let expected, expectedRead = digest(comparison.Expected)
 			let actual, actualRead = digest(comparison.Actual)
@@ -1250,16 +1250,16 @@ fn reuseReleaseJob(evidence Evidence, job ReleaseJob) -> bool {
 	let name text = job.Name
 	if evidence.Resume == "" || ! raw.Exists(evidence.Resume + "/" + name + ".passed") { return false}
 	let parts[] text = [] text { ".stdout", ".stderr", ".status", ".process", ".passed"}
-	for index := 0; index < len(parts); index ++ {
+	for var index = 0; index < len(parts); index ++ {
 		let from text = evidence.Resume + "/" + name + parts[index]
 		if raw.Exists(from) && ! copyFile(from, evidence.Root + "/" + name + parts[index]) { return false}
 	}
 	// A job may also write a report that its environment points into the
 	// evidence directory, such as EV_M17_EQUIVALENCE_REPORT.
 	let inside text = "=" + evidence.Root + "/"
-	for index := 0; index < len(job.Environment); index ++ {
+	for var index = 0; index < len(job.Environment); index ++ {
 		let setting text = job.Environment[index]
-		let at int = text.Index(setting, inside)
+		let at i64 = text.Index(setting, inside)
 		if at < 0 { continue}
 		let file text = setting[at + len(inside):]
 		let from text = evidence.Resume + "/" + file
@@ -1281,13 +1281,13 @@ fn RunReleaseJobs(root text, evidence Evidence, jobs mut []ReleaseJob, parallel 
 
 fn startReleaseWork(token text, root text, job ReleaseJob) -> ReleaseWork{
 	let request process.Request = releaseRequest(root, job.Executable, mut job.Arguments, job.Environment, job.TimeoutMS)
-	let started int = raw.MonotonicMillis()
+	let started i64 = raw.MonotonicMillis()
 	return ReleaseWork{ Job: job, Handle: process.Start(token, request), StartedMS: started}
 }
 
 // The scheduler callbacks share one cached sample per run.
 type MemorySample struct {
-	CheckedMS int
+	CheckedMS i64
 	Available bool
 }
 
@@ -1302,9 +1302,9 @@ type RecipeRelease struct {
 	Memory[] MemorySample
 }
 
-fn admitRecipeRelease(run RecipeRelease, job localrunner.Job, active int) -> bool {
+fn admitRecipeRelease(run RecipeRelease, job localrunner.Job, active i64) -> bool {
 	if active == 0 || job.ID == run.Prelude{ return true}
-	let now int = raw.MonotonicMillis()
+	let now i64 = raw.MonotonicMillis()
 	if run.Memory[0].CheckedMS == 0 || now - run.Memory[0].CheckedMS >= 1000 {
 		run.Memory[0].Available = releaseMemoryAvailable(run.Token, run.Root, run.Evidence.MemoryFloor)
 		run.Memory[0].CheckedMS = now
@@ -1314,7 +1314,7 @@ fn admitRecipeRelease(run RecipeRelease, job localrunner.Job, active int) -> boo
 
 fn startRecipeRelease(run RecipeRelease, job localrunner.Job) -> localrunner.Launch{
 	if job.ID == run.Prelude{
-		let began int = raw.MonotonicMillis()
+		let began i64 = raw.MonotonicMillis()
 		let prepared bool = run.Prepare()
 		var status text = "fail"
 		if prepared { status = "pass"}
@@ -1349,7 +1349,7 @@ fn runRecipeRelease(root text, evidence Evidence, token text, jobs mut []Release
 	var nodes[] localrunner.Job = [] localrunner.Job{}
 	var beganEarly bool = false
 	if early != "" && parallel && releaseMemoryAvailable(token, root, evidence.MemoryFloor) {
-		for index := 0; index < len(jobs); index ++ {
+		for var index = 0; index < len(jobs); index ++ {
 			let job ReleaseJob = jobs[index]
 			if job.Name != early || len(job.Predecessors) != 0 { continue}
 			nodes = append(nodes, releasePlanJob(job, run.Prelude, early))
@@ -1360,35 +1360,35 @@ fn runRecipeRelease(root text, evidence Evidence, token text, jobs mut []Release
 	if early != "" {
 		nodes = append(nodes, localrunner.Job{ ID: run.Prelude, Needs: [] text {}, Inputs: [] text {}, Outputs: [] text {},
 			Action: localrunner.Action{ Kind: localrunner.ActionKind.InstalledAdapter, Binding: "release", Arguments: [] text {}},
-			AcceptedExit: [] int {}, TimeoutMS: 1800000, MemoryFloorPercent: 0})
+			AcceptedExit: [] i64 {}, TimeoutMS: 1800000, MemoryFloorPercent: 0})
 	}
-	for index := 0; index < len(jobs); index ++ {
+	for var index = 0; index < len(jobs); index ++ {
 		let job ReleaseJob = jobs[index]
 		run.Jobs[job.Name] = job
 		if beganEarly && job.Name == early { continue}
 		nodes = append(nodes, releasePlanJob(job, run.Prelude, early))
 	}
-	var slots int = 1
+	var slots i64 = 1
 	// Callers that predate lanes leave Lanes unset and keep two slots.
 	if parallel { slots = evidence.Lanes}
 	if parallel && slots < 1 { slots = 2}
 	let plan, invalid = localrunner.PlanJobs(mut nodes, slots)
 	if invalid != "" { return failure(invalid)}
 	let adapter localrunner.Adapter = localrunner.Adapter{
-		Admit: fn(job localrunner.Job, active int) -> bool { return admitRecipeRelease(run, job, active)},
+		Admit: fn(job localrunner.Job, active i64) -> bool { return admitRecipeRelease(run, job, active)},
 		Start: fn(job localrunner.Job) -> localrunner.Launch{ return startRecipeRelease(run, job)},
 		Poll: process.Poll, Cancel: process.Cancel,
 		Finalize: fn(job localrunner.Job, result localrunner.JobResult) -> text { return finishRecipeRelease(run, job, result)},
 		Checkpoint: fn(report localrunner.Report) -> bool { return true},
 	}
 	let report localrunner.Report = localrunner.Run(plan, adapter)
-	for index := 0; index < len(report.Results); index ++ {
+	for var index = 0; index < len(report.Results); index ++ {
 		let item localrunner.JobResult = report.Results[index]
 		if item.State == localrunner.JobState.Skipped &&
 		! record(evidence, item.ID + ".status", "state=skipped\nreason=release job failed\n") { return false}
 	}
 	var events text = ""
-	for index := 0; index < len(report.Events); index ++ {
+	for var index = 0; index < len(report.Events); index ++ {
 		let event localrunner.Event = report.Events[index]
 		var eventName text = "finish"
 		if event.Transition == localrunner.Transition.Started{ eventName = "start"}
@@ -1407,7 +1407,7 @@ fn RunReleaseJobsWithPrelude(root text, evidence Evidence, jobs mut []ReleaseJob
 	var plan text = ""
 	let prelude text = "native-fixture-probes"
 	if early != "" { plan = prelude + "\t\n"}
-	for index := 0; index < len(jobs); index ++ {
+	for var index = 0; index < len(jobs); index ++ {
 		let job ReleaseJob = jobs[index]
 		var dependencies[] text = job.Predecessors
 		if early != "" && job.Name != early { dependencies = [] text { dependencies..., prelude}}
@@ -1435,7 +1435,7 @@ fn verifyCandidateAndNative(probe NativeProbe, prefix text, root text) -> bool {
 		let split, prepared = RegressionFileJobs(regressions, probe.Work, evidence.Recipe.InstalledJobs[0].Isolated, evidence.Durations)
 		if ! prepared { return false}
 		files = split
-		for index := 0; index < len(files.Schedule); index ++ { jobs = append(jobs, files.Schedule[index])}
+		for var index = 0; index < len(files.Schedule); index ++ { jobs = append(jobs, files.Schedule[index])}
 	} else {
 		jobs = append(jobs, regressions)
 	}
@@ -1462,7 +1462,7 @@ fn portableInventory(root text) -> (text, bool) {
 		return "", false
 	}
 	var result text = ""
-	for i := 0; i < len(paths); i ++ {
+	for var i = 0; i < len(paths); i ++ {
 		let path text = paths[i]
 		if path != "ev" && path != "SHA256SUMS" {
 			let hash, read = digest(root + "/" + path)
@@ -1482,12 +1482,12 @@ fn record(evidence Evidence, name text, value text) -> bool {
 	return true
 }
 
-fn job(evidence Evidence, name text, executable text, args[] text, env[] text, timeout int, floor int) -> bool {
+fn job(evidence Evidence, name text, executable text, args[] text, env[] text, timeout i64, floor i64) -> bool {
 	return jobExpected(evidence, name, executable, args, env, timeout, floor, 0)
 }
 
-fn jobExpected(evidence Evidence, name text, executable text, args[] text, env[] text, timeout int, floor int, expected int) -> bool {
-	let started int = raw.MonotonicMillis()
+fn jobExpected(evidence Evidence, name text, executable text, args[] text, env[] text, timeout i64, floor i64, expected i64) -> bool {
+	let started i64 = raw.MonotonicMillis()
 	let stdout, stderr, status, outcome = raw.VerifyRun(executable, args, env, timeout, floor)
 	if ! saveJob(evidence, name, stdout, stderr, status, outcome, timeout, floor, raw.MonotonicMillis() - started) { return false}
 	if outcome != 0 || status != expected {
@@ -1497,8 +1497,8 @@ fn jobExpected(evidence Evidence, name text, executable text, args[] text, env[]
 	return true
 }
 
-fn saveJob(evidence Evidence, name text, stdout text, stderr text, status int, outcome int,
-timeout int, floor int, elapsed int) -> bool {
+fn saveJob(evidence Evidence, name text, stdout text, stderr text, status i64, outcome i64,
+timeout i64, floor i64, elapsed i64) -> bool {
 	let conditions text = "outcome=" + raw.Decimal(outcome) + "\nexit=" + raw.Decimal(status) +
 	"\ntimeoutMs=" + raw.Decimal(timeout) + "\nmemoryFreeFloor=" + raw.Decimal(floor) +
 	"\nelapsedMs=" + raw.Decimal(elapsed) + "\n"

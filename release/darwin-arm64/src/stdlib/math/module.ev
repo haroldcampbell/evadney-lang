@@ -49,11 +49,11 @@ fn Multiply(left i64, right i64) -> (i64, Status) {
 	return left * right, Status.Ok
 }
 
-fn Pow(value i64, exponent int) -> (i64, Status) {
+fn Pow(value i64, exponent i64) -> (i64, Status) {
 	if exponent < 0 { return 0, Status.Domain}
 	var result i64 = 1
 	var factor i64 = value
-	var remaining int = exponent
+	var remaining i64 = exponent
 	for remaining > 0 {
 		if remaining % 2 == 1 {
 			let product, status = Multiply(result, factor)

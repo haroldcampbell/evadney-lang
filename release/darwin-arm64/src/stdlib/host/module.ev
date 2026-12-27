@@ -18,13 +18,13 @@ type Result struct {
 
 type ForeignResult struct {
 	Output text
-	Outcome int
+	Outcome i64
 }
 
 type ResourceStats struct {
-	Opened int
-	Closed int
-	Active int
+	Opened i64
+	Closed i64
+	Active i64
 }
 
 fn Call(capability authority.Capability, operation text, input text) -> Result{

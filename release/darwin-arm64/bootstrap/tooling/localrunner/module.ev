@@ -21,19 +21,19 @@ type Job struct {
 	Inputs[] text
 	Outputs[] text
 	Action Action
-	AcceptedExit[] int
-	TimeoutMS int
-	MemoryFloorPercent int
+	AcceptedExit[] i64
+	TimeoutMS i64
+	MemoryFloorPercent i64
 }
 
 type Plan struct {
 	Jobs[] Job
-	Slots int
+	Slots i64
 }
 
 fn ValidName(value text) -> bool {
 	if len(value) == 0 || len(value) > 64 || value[0] < 'a' || value[0] > 'z' { return false}
-	for index := 1; index < len(value); index ++ {
+	for var index = 1; index < len(value); index ++ {
 		let current byte = value[index]
 		if !(current >= 'a' && current <= 'z') && !(current >= '0' && current <= '9') && current != '-' { return false}
 	}
@@ -44,20 +44,20 @@ fn RelativeFile(value text) -> bool {
 	if value == "" || len(value) > 1024 || raw.IsAbs(value) || text.Contains(value, "\x00") { return false}
 	let components, split = text.Split(value, "/", 1024)
 	if split != text.EditStatus.Ok{ return false}
-	for index := 0; index < len(components); index ++ {
+	for var index = 0; index < len(components); index ++ {
 		let component text = components[index]
 		if component == "" || component == "." || component == ".." { return false}
 	}
 	return true
 }
 
-fn MaximumTimeoutMS() -> int { return 1800000}
+fn MaximumTimeoutMS() -> i64 { return 1800000}
 
 // MaximumSlots bounds any caller's active-job cap. Callers choose their own
 // cap: graph stages keep 2 (M51), installed test lanes use the host size.
-fn MaximumSlots() -> int { return 64}
+fn MaximumSlots() -> i64 { return 64}
 
-fn FreeMemoryPercent(token text, directory text) -> int {
+fn FreeMemoryPercent(token text, directory text) -> i64 {
 	let started process.AsyncPrimitive = process.Start(token, process.Request{
 		Executable: "/usr/bin/memory_pressure", Directory: directory, Args: [] text { "-Q"},
 		Environment: [] text { "LC_ALL=C", "LANG=C", "COPYFILE_DISABLE=1"}, TimeoutMS: 4000,
@@ -67,14 +67,14 @@ fn FreeMemoryPercent(token text, directory text) -> int {
 	if sampled.Outcome != 3 || sampled.Status != 0 { return 0}
 	let report text = text(sampled.Stdout)
 	let marker text = "free percentage: "
-	let markerAt int = text.Index(report, marker)
+	let markerAt i64 = text.Index(report, marker)
 	if markerAt < 0 { return 0}
-	var value int = 0
-	for index := markerAt + len(marker); index < len(report); index ++ {
+	var value i64 = 0
+	for var index = markerAt + len(marker); index < len(report); index ++ {
 		let digit byte = report[index]
 		if digit == '%' { return value}
 		if digit < '0' || digit > '9' { return 0}
-		value = value * 10 + int(digit - '0')
+		value = value * 10 + i64(digit - '0')
 		if value > 100 { return 0}
 	}
 	return 0
@@ -83,15 +83,15 @@ fn FreeMemoryPercent(token text, directory text) -> int {
 // AutoLanes is the test lane count for a host with the given cores:
 // min(cores - 2, 8), and at least 1. Two cores stay free for the scheduler,
 // the build graph and the rest of the machine.
-fn AutoLanes(cores int) -> int {
-	var lanes int = cores - 2
+fn AutoLanes(cores i64) -> i64 {
+	var lanes i64 = cores - 2
 	if lanes > 8 { lanes = 8}
 	if lanes < 1 { lanes = 1}
 	return lanes
 }
 
 // HostCores reports the logical CPU count, or 0 when it cannot be read.
-fn HostCores(token text, directory text) -> int {
+fn HostCores(token text, directory text) -> i64 {
 	let started process.AsyncPrimitive = process.Start(token, process.Request{
 		Executable: "/usr/sbin/sysctl", Directory: directory, Args: [] text { "-n", "hw.ncpu"},
 		Environment: [] text { "LC_ALL=C", "LANG=C"}, TimeoutMS: 4000,
@@ -100,12 +100,12 @@ fn HostCores(token text, directory text) -> int {
 	let sampled process.AsyncPrimitive = process.Wait(started)
 	if sampled.Outcome != 3 || sampled.Status != 0 { return 0}
 	let report text = text.Trim(text(sampled.Stdout))
-	var value int = 0
+	var value i64 = 0
 	if report == "" || len(report) > 4 { return 0}
-	for index := 0; index < len(report); index ++ {
+	for var index = 0; index < len(report); index ++ {
 		let digit byte = report[index]
 		if digit < '0' || digit > '9' { return 0}
-		value = value * 10 + int(digit - '0')
+		value = value * 10 + i64(digit - '0')
 	}
 	return value
 }
@@ -113,11 +113,11 @@ fn HostCores(token text, directory text) -> int {
 // OrderByDuration orders paths by their last recorded duration, longest
 // first. A path without a record sorts before every recorded path, so new
 // files start early. Ties and unrecorded paths keep path order.
-fn OrderByDuration(paths[] text, durations map[text] int, recorded map[text] bool) -> [] text {
+fn OrderByDuration(paths[] text, durations map[text] i64, recorded map[text] bool) -> [] text {
 	var ordered[] text = raw.SortText(paths)
-	for index := 1; index < len(ordered); index ++ {
+	for var index = 1; index < len(ordered); index ++ {
 		let current text = ordered[index]
-		var position int = index
+		var position i64 = index
 		for position > 0 && longerFirst(current, ordered[position - 1], durations, recorded) {
 			ordered[position] = ordered[position - 1]
 			position --
@@ -127,7 +127,7 @@ fn OrderByDuration(paths[] text, durations map[text] int, recorded map[text] boo
 	return ordered
 }
 
-fn longerFirst(left text, right text, durations map[text] int, recorded map[text] bool) -> bool {
+fn longerFirst(left text, right text, durations map[text] i64, recorded map[text] bool) -> bool {
 	if ! recorded[left]{ return recorded[right]}
 	if ! recorded[right]{ return false}
 	return durations[left] > durations[right]
@@ -137,7 +137,7 @@ fn problem(job Job, message text) -> text { return "job " + job.ID + ": " + mess
 
 fn validAction(action Action) -> bool {
 	if ! ValidName(action.Binding) || len(action.Arguments) > 256 { return false}
-	for index := 0; index < len(action.Arguments); index ++ {
+	for var index = 0; index < len(action.Arguments); index ++ {
 		let value text = action.Arguments[index]
 		if len(value) > 8192 || text.Contains(value, "\x00") { return false}
 	}
@@ -150,7 +150,7 @@ fn validAction(action Action) -> bool {
 fn validPaths(paths[] text) -> text {
 	if len(paths) > 128 { return "too many file declarations"}
 	let seen map[text] bool = make(map[text] bool)
-	for index := 0; index < len(paths); index ++ {
+	for var index = 0; index < len(paths); index ++ {
 		let path text = paths[index]
 		if ! RelativeFile(path) { return "invalid relative file path " + path}
 		if seen[path]{ return "duplicate file path " + path}
@@ -159,21 +159,21 @@ fn validPaths(paths[] text) -> text {
 	return ""
 }
 
-fn PlanJobs(jobs mut []Job, slots int) -> (Plan, text) {
+fn PlanJobs(jobs mut []Job, slots i64) -> (Plan, text) {
 	let plan Plan = Plan{ Jobs: [] Job{}, Slots: slots}
 	if slots < 1 || slots > MaximumSlots() { return plan, "job slots must be between 1 and " + raw.Decimal(MaximumSlots())}
 	if len(jobs) == 0 || len(jobs) > 256 { return plan, "plan must contain between 1 and 256 jobs"}
 	let known map[text] bool = make(map[text] bool)
 	let owners map[text] text = make(map[text] text)
 	let descendants map[text] text = make(map[text] text)
-	for index := 0; index < len(jobs); index ++ {
+	for var index = 0; index < len(jobs); index ++ {
 		let job Job = jobs[index]
 		if ! ValidName(job.ID) { return plan, problem(job, "invalid job ID")}
 		if known[job.ID]{ return plan, problem(job, "duplicate job ID")}
 		if ! validAction(job.Action) { return plan, problem(job, "unbound action")}
-		let accepted map[int] bool = make(map[int] bool)
-		for status := 0; status < len(job.AcceptedExit); status ++ {
-			let code int = job.AcceptedExit[status]
+		let accepted map[i64] bool = make(map[i64] bool)
+		for var status = 0; status < len(job.AcceptedExit); status ++ {
+			let code i64 = job.AcceptedExit[status]
 			if code < 0 || code > 255 || accepted[code]{ return plan, problem(job, "invalid accepted exit status")}
 			accepted[code] = true
 		}
@@ -185,7 +185,7 @@ fn PlanJobs(jobs mut []Job, slots int) -> (Plan, text) {
 		let outputsProblem text = validPaths(job.Outputs)
 		if outputsProblem != "" { return plan, problem(job, "outputs: " + outputsProblem)}
 		known[job.ID] = true
-		for output := 0; output < len(job.Outputs); output ++ {
+		for var output = 0; output < len(job.Outputs); output ++ {
 			let path text = job.Outputs[output]
 			if owners[path] != "" { return plan, problem(job, "output conflicts with " + path + " owned by " + owners[path])}
 			if descendants[path] != "" { return plan, problem(job, "output conflicts with " + descendants[path])}
@@ -198,10 +198,10 @@ fn PlanJobs(jobs mut []Job, slots int) -> (Plan, text) {
 			owners[path] = job.ID
 		}
 	}
-	for index := 0; index < len(jobs); index ++ {
+	for var index = 0; index < len(jobs); index ++ {
 		let job Job = jobs[index]
 		let dependencies map[text] bool = make(map[text] bool)
-		for predecessor := 0; predecessor < len(job.Needs); predecessor ++ {
+		for var predecessor = 0; predecessor < len(job.Needs); predecessor ++ {
 			let id text = job.Needs[predecessor]
 			if ! known[id]{ return plan, problem(job, "unknown dependency " + id)}
 			if dependencies[id]{ return plan, problem(job, "repeated dependency " + id)}
@@ -211,18 +211,18 @@ fn PlanJobs(jobs mut []Job, slots int) -> (Plan, text) {
 	let ordered, orderProblem = topological(mut jobs, slots)
 	if orderProblem != "" { return plan, orderProblem}
 	let ancestors map[text] bool = make(map[text] bool)
-	for index := 0; index < len(ordered.Jobs); index ++ {
+	for var index = 0; index < len(ordered.Jobs); index ++ {
 		let job Job = ordered.Jobs[index]
-		for predecessor := 0; predecessor < len(job.Needs); predecessor ++ {
+		for var predecessor = 0; predecessor < len(job.Needs); predecessor ++ {
 			let id text = job.Needs[predecessor]
 			ancestors[job.ID + ":" + id] = true
 			if job.Action.Kind == ActionKind.LocalTool{ continue}
-			for previous := 0; previous < index; previous ++ {
+			for var previous = 0; previous < index; previous ++ {
 				let ancestor text = ordered.Jobs[previous].ID
 				if ancestors[id + ":" + ancestor]{ ancestors[job.ID + ":" + ancestor] = true}
 			}
 		}
-		for input := 0; input < len(job.Inputs); input ++ {
+		for var input = 0; input < len(job.Inputs); input ++ {
 			let path text = job.Inputs[input]
 			let owner text = owners[path]
 			if owner != "" && ! ancestors[job.ID + ":" + owner]{
@@ -234,18 +234,18 @@ fn PlanJobs(jobs mut []Job, slots int) -> (Plan, text) {
 }
 
 fn ready(needs[] text, completed map[text] bool) -> bool {
-	for index := 0; index < len(needs); index ++ {
+	for var index = 0; index < len(needs); index ++ {
 		if ! completed[needs[index]]{ return false}
 	}
 	return true
 }
 
-fn topological(jobs mut []Job, slots int) -> (Plan, text) {
+fn topological(jobs mut []Job, slots i64) -> (Plan, text) {
 	var plan Plan = Plan{ Jobs: [] Job{}, Slots: slots}
 	let ordered map[text] bool = make(map[text] bool)
 	for len(plan.Jobs) < len(jobs) {
-		var next int =-1
-		for index := 0; index < len(jobs); index ++ {
+		var next i64 =-1
+		for var index = 0; index < len(jobs); index ++ {
 			let job Job = jobs[index]
 			if ! ordered[job.ID] && ready(job.Needs, ordered) { next = index; break}
 		}
@@ -274,15 +274,15 @@ type Transition enum {
 type Event struct {
 	ID text
 	Transition Transition
-	AtMS int
+	AtMS i64
 }
 
 type JobResult struct {
 	ID text
 	State JobState
 	Reason text
-	StartedMS int
-	EndedMS int
+	StartedMS i64
+	EndedMS i64
 	Process process.AsyncPrimitive
 }
 
@@ -301,7 +301,7 @@ type Launch struct {
 }
 
 type Adapter struct {
-	Admit fn(Job, int) -> bool
+	Admit fn(Job, i64) -> bool
 	Start fn(Job) -> Launch
 	Poll fn(process.AsyncPrimitive) -> process.AsyncPrimitive
 	Cancel fn(process.AsyncPrimitive) -> process.AsyncPrimitive
@@ -310,13 +310,13 @@ type Adapter struct {
 }
 
 type Running struct {
-	Index int
+	Index i64
 	Process process.AsyncPrimitive
 }
 
-fn acceptedExit(job Job, code int) -> bool {
+fn acceptedExit(job Job, code i64) -> bool {
 	if len(job.AcceptedExit) == 0 { return code == 0}
-	for index := 0; index < len(job.AcceptedExit); index ++ {
+	for var index = 0; index < len(job.AcceptedExit); index ++ {
 		if code == job.AcceptedExit[index]{ return true}
 	}
 	return false
@@ -351,15 +351,15 @@ fn Run(plan Plan, adapter Adapter) -> Report{
 	var report Report = Report{ Results: [] JobResult{}, Events: [] Event{}, FirstFailure: "", Reason: ""}
 	let finished map[text] bool = make(map[text] bool)
 	var active[] Running = [] Running{}
-	var completed int = 0
-	for index := 0; index < len(plan.Jobs); index ++ {
+	var completed i64 = 0
+	for var index = 0; index < len(plan.Jobs); index ++ {
 		report.Results = append(report.Results, JobResult{ ID: plan.Jobs[index].ID, State: JobState.Queued, Reason: "",
 			Process: process.AsyncPrimitive{ State: 1, Outcome: 0, Status: 0, Stdout: [] byte {}, Stderr: [] byte {}, ElapsedMS: 0, PeakRSSBytes: 0}})
 	}
 	for completed < len(plan.Jobs) && report.FirstFailure == "" {
 		var changed bool = false
 		var pending[] Running = [] Running{}
-		for index := 0; index < len(active); index ++ {
+		for var index = 0; index < len(active); index ++ {
 			let work Running = active[index]
 			if report.FirstFailure != "" { pending = append(pending, work); continue}
 			let terminal process.AsyncPrimitive = adapter.Poll(work.Process)
@@ -373,7 +373,7 @@ fn Run(plan Plan, adapter Adapter) -> Report{
 			changed = true
 		}
 		active = pending
-		for index := 0; index < len(plan.Jobs) && len(active) < plan.Slots && report.FirstFailure == ""; index ++ {
+		for var index = 0; index < len(plan.Jobs) && len(active) < plan.Slots && report.FirstFailure == ""; index ++ {
 			let job Job = plan.Jobs[index]
 			var result JobResult = report.Results[index]
 			if result.State != JobState.Queued || ! ready(job.Needs, finished) { continue}
@@ -404,13 +404,13 @@ fn Run(plan Plan, adapter Adapter) -> Report{
 		if len(active) > 0 && report.FirstFailure == "" { raw.TransportWait(0, 20)}
 	}
 	if report.FirstFailure == "" { return report}
-	for index := 0; index < len(active); index ++ {
+	for var index = 0; index < len(active); index ++ {
 		let work Running = active[index]
 		let terminal process.AsyncPrimitive = adapter.Cancel(work.Process)
 		var cancelled JobResult = report.Results[work.Index]
 		report.Results[work.Index] = complete(mut report, adapter, plan.Jobs[work.Index], mut cancelled, Launch{ Process: terminal, Reason: ""}, true)
 	}
-	for index := 0; index < len(report.Results); index ++ {
+	for var index = 0; index < len(report.Results); index ++ {
 		var result JobResult = report.Results[index]
 		if result.State != JobState.Queued{ continue}
 		result.State = JobState.Skipped

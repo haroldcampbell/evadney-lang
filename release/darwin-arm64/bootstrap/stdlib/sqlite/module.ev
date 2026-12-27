@@ -24,37 +24,37 @@ type QueryResult struct {
 type PrimitiveQueryResult struct {
 	Value text
 	Valid bool
-	Outcome int
+	Outcome i64
 }
 
 type ResourceStats struct {
-	DatabasesOpened int
-	DatabasesClosed int
-	StatementsOpened int
-	StatementsClosed int
+	DatabasesOpened i64
+	DatabasesClosed i64
+	StatementsOpened i64
+	StatementsClosed i64
 }
 
-fn Open(capability authority.Capability, path text) -> (int, Status) {
+fn Open(capability authority.Capability, path text) -> (i64, Status) {
 	if ! authority.Check(capability, trace.SystemScope.Database) { return 0, Status.Denied}
 	if path == "" { return 0, Status.Unavailable}
-	var handle int = 0
-	var outcome int = 0
+	var handle i64 = 0
+	var outcome i64 = 0
 	handle, outcome = raw.SQLiteConnectionOpen(path, capability.Token)
 	return handle, status(outcome)
 }
 
-fn Close(handle int) -> Status{
+fn Close(handle i64) -> Status{
 	if handle <= 0 { return Status.InvalidHandle}
 	return status(raw.SQLiteConnectionClose(handle))
 }
 
-fn Exec(handle int, sql text) -> Status{
+fn Exec(handle i64, sql text) -> Status{
 	if handle <= 0 { return Status.InvalidHandle}
 	if sql == "" { return Status.SQL}
 	return status(raw.SQLiteStatementExec(handle, sql))
 }
 
-fn QueryText(handle int, sql text) -> QueryResult{
+fn QueryText(handle i64, sql text) -> QueryResult{
 	if handle <= 0 { return QueryResult{ Status: Status.InvalidHandle}}
 	if sql == "" { return QueryResult{ Status: Status.SQL}}
 	let primitive PrimitiveQueryResult = raw.SQLiteStatementQueryText(handle, sql)
@@ -67,7 +67,7 @@ fn Stats() -> ResourceStats{
 	return raw.SQLiteResourceCounts()
 }
 
-fn status(outcome int) -> Status{
+fn status(outcome i64) -> Status{
 	if outcome == 0 { return Status.OK}
 	if outcome == 1 { return Status.Unavailable}
 	if outcome == 2 { return Status.InvalidHandle}

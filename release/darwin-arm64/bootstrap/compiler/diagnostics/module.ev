@@ -3,13 +3,13 @@ module compiler.diagnostics
 type Detail struct {
 	Kind text
 	ExpectedToken text
-	LegacyEnd int
+	LegacyEnd i64
 	Expected text
 	Actual text
-	Argument int
+	Argument i64
 	RelatedPath text
-	RelatedStart int
-	RelatedEnd int
+	RelatedStart i64
+	RelatedEnd i64
 	RelatedMessage text
 	Hint text
 	ScopeJSON text
@@ -18,8 +18,8 @@ type Detail struct {
 type Advisory struct {
 	Path text
 	Source text
-	Start int
-	End int
+	Start i64
+	End i64
 	// Kind names the advice after "advice.", and Message says what to do.
 	// The interpolation-prefix advice leaves both empty.
 	Kind text
@@ -58,13 +58,13 @@ fn InterpolationPrefix(advice Advisory) {
 	}
 }
 
-fn Report(path text, source text, start int, end int, code text, message text, stage text) -> int {
+fn Report(path text, source text, start i64, end i64, code text, message text, stage text) -> i64 {
 	return ReportDetail(path, source, start, end, code, message, stage, Detail{})
 }
 
-fn ReportDetail(path text, source text, start int, end int, code text, message text, stage text, detail Detail) -> int {
-	var normalizedStart int = start
-	var normalizedEnd int = end
+fn ReportDetail(path text, source text, start i64, end i64, code text, message text, stage text, detail Detail) -> i64 {
+	var normalizedStart i64 = start
+	var normalizedEnd i64 = end
 	if normalizedStart < 0 { normalizedStart = 0}
 	if normalizedStart > len(source) { normalizedStart = len(source)}
 	if normalizedEnd < normalizedStart { normalizedEnd = normalizedStart}
@@ -92,10 +92,10 @@ fn ReportDetail(path text, source text, start int, end int, code text, message t
 	return 1
 }
 
-fn byteLocation(source text, start int) -> (int, int) {
-	var line int = 1
-	var column int = 1
-	var offset int = 0
+fn byteLocation(source text, start i64) -> (i64, i64) {
+	var line i64 = 1
+	var column i64 = 1
+	var offset i64 = 0
 	for offset < start {
 		if source[offset] == '\r' {
 			if offset + 1 < start && source[offset + 1] == '\n' { offset ++}
@@ -112,18 +112,18 @@ fn byteLocation(source text, start int) -> (int, int) {
 	return line, column
 }
 
-fn RecordAdvice(path text, start int, end int, reason text, message text) {
+fn RecordAdvice(path text, start i64, end i64, reason text, message text) {
 	raw.CLIErr("{\"schemaVersion\":1,\"severity\":\"advice\",\"kind\":\"records.audit\",\"stage\":\"checker\",\"message\":" +
 	raw.JSONQuote(message) + ",\"primary\":" + span(path, start, end) + ",\"details\":{\"reason\":" +
 	raw.JSONQuote(reason) + "},\"related\":[],\"hints\":[]}\n")
 }
 
-fn span(path text, start int, end int) -> text {
+fn span(path text, start i64, end i64) -> text {
 	return "{\"path\":" + raw.JSONQuote(path) + ",\"start\":" + raw.Decimal(start) +
 	",\"end\":" + raw.Decimal(end) + "}"
 }
 
-fn renderJSON(path text, start int, end int, code text, message text, stage text, detail Detail) {
+fn renderJSON(path text, start i64, end i64, code text, message text, stage text, detail Detail) {
 	var kind text = "source.error"
 	if len(detail.Kind) > 0 { kind = detail.Kind}
 	var fields text = "{}"
@@ -149,11 +149,11 @@ fn renderJSON(path text, start int, end int, code text, message text, stage text
 	",\"details\":" + fields + ",\"related\":" + related + ",\"hints\":" + hints + "}\n")
 }
 
-fn renderRich(path text, source text, start int, end int, code text, message text, detail Detail) {
-	var line int = 1
-	var lineStart int = 0
-	var column int = 1
-	for at := 0; at < start; at ++ {
+fn renderRich(path text, source text, start i64, end i64, code text, message text, detail Detail) {
+	var line i64 = 1
+	var lineStart i64 = 0
+	var column i64 = 1
+	for var at = 0; at < start; at ++ {
 		let current byte = source[at]
 		if current == '\n' || current == '\r' {
 			if current == '\r' && at + 1 < start && source[at + 1] == '\n' { at ++}
@@ -164,15 +164,15 @@ fn renderRich(path text, source text, start int, end int, code text, message tex
 			column ++
 		}
 	}
-	var lineEnd int = start
+	var lineEnd i64 = start
 	for lineEnd < len(source) && source[lineEnd] != '\r' && source[lineEnd] != '\n' { lineEnd ++}
 	var marks text = ""
 	var padding text = ""
-	for at := lineStart; at < start; at ++ {
+	for var at = lineStart; at < start; at ++ {
 		if source[at] == '\t' { padding += "\t"
 		} else if source[at] < 128 || source[at] >= 192 { padding += " "}
 	}
-	for at := start; at < end && at < lineEnd; at ++ {
+	for var at = start; at < end && at < lineEnd; at ++ {
 		if source[at] < 128 || source[at] >= 192 { marks += "^"}
 	}
 	if marks == "" { marks = "^"}
@@ -187,7 +187,7 @@ fn renderRich(path text, source text, start int, end int, code text, message tex
 
 fn quote(value text) -> text {
 	var result text = "\""
-	for index := 0; index < len(value); index ++ {
+	for var index = 0; index < len(value); index ++ {
 		if value[index] == '\n' {
 			result += "\\n"
 		} else if value[index] == '\r' {

@@ -12,7 +12,7 @@ fn Row(label text, description text) -> Detail{
 fn rows(details[] Detail) -> text {
 	let indent text = "                            "
 	var output text = ""
-	for index := 0; index < len(details); index ++ {
+	for var index = 0; index < len(details); index ++ {
 		let entry Detail = details[index]
 		let label text = "  " + entry.Label
 		var line text = label
@@ -20,8 +20,8 @@ fn rows(details[] Detail) -> text {
 			output += label + "\n"
 			line = indent
 		} else { line += indent[len(label):]}
-		var start int = 0
-		for end := 0; end <= len(entry.Description); end ++ {
+		var start i64 = 0
+		for var end = 0; end <= len(entry.Description); end ++ {
 			if end < len(entry.Description) && entry.Description[end] != ' ' { continue}
 			let word text = entry.Description[start: end]
 			if len(line) > len(indent) && len(line) + len(word) > 79 {

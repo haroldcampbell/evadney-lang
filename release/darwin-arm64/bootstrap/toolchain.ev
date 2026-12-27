@@ -23,9 +23,9 @@ use tooling.help
 
 // Driver artifacts require a module-main build entry even when command is the
 // interactive route. Keep compilation delegated to the reusable compiler API.
-fn build(path text, output text) -> int { return compiler.Build(path, output)}
+fn build(path text, output text) -> i64 { return compiler.Build(path, output)}
 
-fn command(args[] text) -> int {
+fn command(args[] text) -> i64 {
 	if len(args) == 0 {
 		topHelp(false)
 		return 2
@@ -67,18 +67,18 @@ fn command(args[] text) -> int {
 	return 2
 }
 
-fn checkFile(path text, replaced text) -> int { return package.CheckFile(path, replaced, false, compiler.Check, checkPackage)}
+fn checkFile(path text, replaced text) -> i64 { return package.CheckFile(path, replaced, false, compiler.Check, checkPackage)}
 
 // checkHintsOn and checkHintsOff check one file for ev check --hints.
-fn checkHintsOn(path text) -> int { return package.CheckFile(path, "", true, checkWithHints, checkPackage)}
-fn checkHintsOff(path text) -> int { return package.CheckFile(path, "", false, checkWithoutHints, checkPackage)}
-fn checkWithHints(path text) -> int { return compiler.CheckHinted(path, true)}
-fn checkWithoutHints(path text) -> int { return compiler.CheckHinted(path, false)}
+fn checkHintsOn(path text) -> i64 { return package.CheckFile(path, "", true, checkWithHints, checkPackage)}
+fn checkHintsOff(path text) -> i64 { return package.CheckFile(path, "", false, checkWithoutHints, checkPackage)}
+fn checkWithHints(path text) -> i64 { return compiler.CheckHinted(path, true)}
+fn checkWithoutHints(path text) -> i64 { return compiler.CheckHinted(path, false)}
 
 // checkPackage has the shape of a build that writes no artifact.
-fn checkPackage(path text, output text, policies mut []frontend.PackagePolicy, policy text, request frontend.BuildOptions) -> (int, frontend.BuildOptions) {
+fn checkPackage(path text, output text, policies mut []frontend.PackagePolicy, policy text, request frontend.BuildOptions) -> (i64, frontend.BuildOptions) {
 	var options frontend.BuildOptions = request
-	let status int = compiler.CheckWithOptions(path, mut policies, mut options)
+	let status i64 = compiler.CheckWithOptions(path, mut policies, mut options)
 	return status, options
 }
 
@@ -106,7 +106,7 @@ fn helpRequest(args[] text) -> bool {
 	let known[] text = [] text { "init", "build", "check", "run", "test", "fmt", "inspect", "semantic", "cost", "api", "pkg", "verify", "qualify", "pipeline"}
 	if ! collections.ContainsText(known, args[0]) { return false}
 	if args[0] == "run" { return len(args) == 2}
-	for index := 1; index < len(args) - 1; index ++ { if args[index] == "--" { return false}}
+	for var index = 1; index < len(args) - 1; index ++ { if args[index] == "--" { return false}}
 	return true
 }
 
@@ -135,12 +135,12 @@ fn commandHelp(args[] text) {
 	cli.Out(help.Command(args))
 }
 
-fn runCommand(args[] text) -> int {
+fn runCommand(args[] text) -> i64 {
 	if len(args) == 0 || args[0] == "" {
 		cli.Err("usage: ev run [--manifest FILE] ARTIFACT [-- ARGS...]\nTry 'ev run --help'.\n")
 		return 2
 	}
-	var artifact int = 0
+	var artifact i64 = 0
 	var manifest text = ""
 	if args[0] == "--manifest" {
 		if len(args) < 3 || args[1] == "" || args[2] == "" {
@@ -153,7 +153,7 @@ fn runCommand(args[] text) -> int {
 		cli.Err("usage: ev run [--manifest FILE] ARTIFACT [-- ARGS...]\nTry 'ev run --help'.\n")
 		return 2
 	}
-	var start int = artifact + 1
+	var start i64 = artifact + 1
 	if len(args) > start && args[start] == "--" { start ++}
 	if manifest != "" {
 		var source text = ""

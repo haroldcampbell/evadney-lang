@@ -22,10 +22,10 @@ type Result struct {
 type ProcessResult struct {
 	Output text
 	Diagnostic text
-	Outcome int
+	Outcome i64
 }
 
-fn Call(capability authority.Capability, executable text, module text, function text, inputJSON text, timeoutMS int, maxOutput int) -> Result{
+fn Call(capability authority.Capability, executable text, module text, function text, inputJSON text, timeoutMS i64, maxOutput i64) -> Result{
 	if ! authority.Check(capability, trace.SystemScope.Process) { return Result{ Status: Status.Denied}}
 	if ! raw.IsAbs(executable) || module == "" || function == "" || timeoutMS <= 0 || maxOutput < 0 || maxOutput > 1048576 || ! raw.JSONValid([] byte(inputJSON)) {
 		return Result{ Status: Status.Invalid}

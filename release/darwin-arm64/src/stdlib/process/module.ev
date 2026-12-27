@@ -25,18 +25,18 @@ type Request struct {
 	Directory text
 	Args[] text
 	Environment[] text
-	TimeoutMS int
+	TimeoutMS i64
 	Stdout StreamMode
 	Stderr StreamMode
-	StdoutBytes int
-	StderrBytes int
+	StdoutBytes i64
+	StderrBytes i64
 }
 
 type Result struct {
 	Outcome Outcome
 	HasExitCode bool
 	ExitCode i32
-	Signal int
+	Signal i64
 	Stdout[] byte
 	Stderr[] byte
 }
@@ -48,27 +48,27 @@ type AsyncState enum {
 }
 
 type Handle struct {
-	ID int
+	ID i64
 	Owner text
 }
 
 type AsyncPrimitive struct {
-	Handle int
+	Handle i64
 	Owner text
-	State int
-	Outcome int
-	Status int
+	State i64
+	Outcome i64
+	Status i64
 	Stdout[] byte
 	Stderr[] byte
-	ElapsedMS int
-	PeakRSSBytes int
+	ElapsedMS i64
+	PeakRSSBytes i64
 }
 
 type Observation struct {
 	State AsyncState
 	Result Result
-	ElapsedMS int
-	PeakRSSBytes int
+	ElapsedMS i64
+	PeakRSSBytes i64
 }
 
 fn Start(capability authority.Capability, request Request) -> (Handle, Observation) {
@@ -97,19 +97,19 @@ fn startPrimitive(request Request, owner text) -> AsyncPrimitive{
 		Stdout: stdout, Stderr: stderr, ElapsedMS: metrics[0], PeakRSSBytes: metrics[1]}
 }
 
-fn pollPrimitive(handle int, owner text) -> AsyncPrimitive{
+fn pollPrimitive(handle i64, owner text) -> AsyncPrimitive{
 	let nextHandle, token, state, outcome, status, stdout, stderr, metrics = raw.ProcessPoll(handle, owner)
 	return AsyncPrimitive{ Handle: nextHandle, Owner: token, State: state, Outcome: outcome, Status: status,
 		Stdout: stdout, Stderr: stderr, ElapsedMS: metrics[0], PeakRSSBytes: metrics[1]}
 }
 
-fn waitPrimitive(handle int, owner text) -> AsyncPrimitive{
+fn waitPrimitive(handle i64, owner text) -> AsyncPrimitive{
 	let nextHandle, token, state, outcome, status, stdout, stderr, metrics = raw.ProcessWait(handle, owner)
 	return AsyncPrimitive{ Handle: nextHandle, Owner: token, State: state, Outcome: outcome, Status: status,
 		Stdout: stdout, Stderr: stderr, ElapsedMS: metrics[0], PeakRSSBytes: metrics[1]}
 }
 
-fn cancelPrimitive(handle int, owner text) -> AsyncPrimitive{
+fn cancelPrimitive(handle i64, owner text) -> AsyncPrimitive{
 	let nextHandle, token, state, outcome, status, stdout, stderr, metrics = raw.ProcessCancel(handle, owner)
 	return AsyncPrimitive{ Handle: nextHandle, Owner: token, State: state, Outcome: outcome, Status: status,
 		Stdout: stdout, Stderr: stderr, ElapsedMS: metrics[0], PeakRSSBytes: metrics[1]}
@@ -146,7 +146,7 @@ fn RunControlled(capability authority.Capability, request Request, stdin[] byte,
 	return processResult(mut output, mut errors, status, outcome)
 }
 
-fn processResult(stdout mut []byte, stderr mut []byte, status int, outcome int) -> Result{
+fn processResult(stdout mut []byte, stderr mut []byte, status i64, outcome i64) -> Result{
 	var answer Result = Result{ Outcome: Outcome.Invalid, HasExitCode: false, ExitCode: 0, Signal: 0,
 		Stdout: stdout, Stderr: stderr}
 	if outcome == 1 { answer.Outcome = Outcome.Denied}

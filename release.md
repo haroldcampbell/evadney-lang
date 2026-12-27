@@ -6,6 +6,34 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M74 · Pointers that write, and pointers that may be missing
+
+- **New: `*mut T` is a pointer you can write through.** `&mut x` makes one from
+  a `var`, and `*p = value`, `*p += 1` and `p.Field = value` change what it
+  refers to. `*T` stays read-only. A `*mut T` fits where a `*T` is expected.
+  A `*mut T` in a record is writable through a `var`, a `mut` parameter or a
+  `*mut` pointer to the record, and read-only through a plain parameter.
+- **New: `p.Field` reads and writes through a pointer** without `(*p)`.
+- **New: `&Node{...}` and `&mut Node{...}`** create a value and point to it.
+- **New: `?*T` is a pointer that may be `nil`.** Check it before you use it:
+  `if p != nil`, an early `return`, `for p != nil`, `&&` and `||` all count.
+  `p ?? other` uses `other` when `p` is `nil`.
+- **New: `std.ffi` out-parameters.** Write `*i32` in the signature and pass
+  `ffi.Value.I32Out(&mut count)` for a C `int *`. There is one for each type.
+- **Changed: a plain `*T` is never `nil`.** Declare a pointer that may be
+  missing as `?*T`. The error names it: `*Node cannot be nil; use ?*Node for a
+  pointer that may be missing`. A record that holds a `*T` has no zero value,
+  so `var`, `make` and `new` refuse it, and a literal must set the field. For
+  a map of `*T`, use `let value, found = m[key]`; `value` is a `?*T`.
+- **Changed: `new(T)` returns `*mut T`.**
+- **Changed: a line that starts with `*p` or `(*p)` is a new statement.** It
+  used to continue the line above as a product or a call. Write `* p` for a
+  product that starts a line, as `ev fmt` does.
+- `&xs[i]` and `&record.Field` are refused with an explanation. They used to
+  fail the build with an internal message.
+- `ev fmt` writes `*T`, `?*T`, `&mut x` and `*p` without a space inside.
+- The VS Code extension is 0.11.0. It colors `?*` and `??`.
+
 ## M71 · Four fixes found on the way
 
 - **Fixed:** `_` can appear more than once in a scope: `let a, _ = f()` and

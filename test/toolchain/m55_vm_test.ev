@@ -195,7 +195,13 @@ fn TestM55Constructs() { sameOnVM("b_constructs")}
 // A pointer refers to its variable and nil dereference fails (B7). Indexing
 // a pointer failed at run time until M77; now the checker rejects it.
 fn TestM55Pointers() { sameOnVM("b7_pointers")}
-fn TestM55NilPointer() { sameOnVM("b7_nil_pointer")}
+// A pointer without a value was a run-time failure (golden/b7_nil_pointer.txt);
+// since M74 it doesn't build.
+fn TestM55NilPointer() {
+	stageVMCorpus()
+	let result test.CommandResult = fixture_support.Run([] text { "build", "-o", "nil.evb", "vm/b7_nil_pointer.ev"}, 1)
+	fixture_support.RequireText(result.Stderr, "EV102: *i32 cannot be nil; use ?*i32 for a pointer that may be missing")
+}
 fn TestM55PointerIndex() {
 	stageVMCorpus()
 	let result test.CommandResult = fixture_support.Run([] text { "build", "-o", "pointer.evb", "vm/b7_pointer_index.ev"}, 1)

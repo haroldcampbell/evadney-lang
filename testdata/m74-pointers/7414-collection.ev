@@ -1,0 +1,43 @@
+module main
+use std.cli
+
+// Case 7414, run with EV_VM_GC=stress: a pointer keeps its variable, and what
+// that holds, through a collection at every safepoint.
+
+type Item struct {
+	Name text
+	Next ?*mut Item
+}
+
+fn local(index i64) -> *mut Item{
+	var item = Item{ Name: $"item ${index}"}
+	return&mut item
+}
+
+fn churn(rounds i64) -> i64 {
+	var total i64 = 0
+	for var index = 0; index < rounds; index ++ { total += len($"text ${index}")}
+	return total
+}
+
+fn main() -> i32 {
+	let head = local(0)
+	var last = head
+	for var index i64 = 1; index < 50; index ++ {
+		let added = local(index)
+		last.Next = added
+		last = added
+		churn(20)
+		*last = Item{ Name: last.Name + "!"}
+	}
+	var count = 0
+	var bytes i64 = 0
+	var item ?*Item = head
+	for item != nil {
+		count ++
+		bytes += len(item.Name)
+		item = item.Next
+	}
+	cli.Out($"${count} ${bytes} ${head.Name} ${last.Name}\n")
+	return 0
+}

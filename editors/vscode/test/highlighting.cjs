@@ -42,6 +42,9 @@ async function main() {
     "fn forward(values mut []i32) {",
     "  let callback fn(mut []i32) = write",
     "  callback(mut values)",
+    "}",
+    "fn attach(list ?*mut Node, done *mut i64) {",
+    "  let node = list ?? &mut Node{}",
     "}"
   ];
   let state = INITIAL;
@@ -110,6 +113,11 @@ async function main() {
   check("if quote", "len", "support.function.builtin.evadney");
   check("return Twice!", "Twice!", "entity.name.function.macro.evadney");
   check("return Twice!", "|>", "keyword.operator.evadney");
+  check("fn attach", "?*", "keyword.operator.evadney");
+  check("fn attach", "mut", "storage.modifier.evadney");
+  check("let node", "??", "keyword.operator.evadney");
+  check("let node", "&", "keyword.operator.evadney");
+  check("let node", "mut", "storage.modifier.evadney");
   check("let mask", "0xff_ff", "constant.numeric.integer.evadney");
   check("fn total", "...", "keyword.operator.evadney");
   check("fn total", "i32", "support.type.primitive.evadney");

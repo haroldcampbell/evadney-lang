@@ -78,6 +78,7 @@ fn samePlace(left BodyNode, right BodyNode) -> bool {
 	if a.Kind != b.Kind{ return false}
 	if a.Kind == "name" { return a.Token.Value == b.Token.Value && placeBinding(a) == placeBinding(b)}
 	if a.Kind == "select" { return a.Token.Value == b.Token.Value && samePlace(a.Operands[0], b.Operands[0])}
+	if dereference(a) { return dereference(b) && samePlace(a.Operands[0], b.Operands[0])}
 	if a.Kind == "index" && len(a.Operands) == 2 && len(b.Operands) == 2 {
 		return samePlace(a.Operands[0], b.Operands[0]) && sameKey(a.Operands[1], b.Operands[1])
 	}

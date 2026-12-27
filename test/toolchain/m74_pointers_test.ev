@@ -1,0 +1,211 @@
+module m74Pointers
+use std.test
+use std.text
+use fixture_support
+
+fn runOutput(name text) {
+	fixture_support.Stage("m74-pointers", "m74")
+	fixture_support.Run([] text { "build", "-o", name + ".evb", "m74/" + name + ".ev"}, 0)
+	let ran test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "run", name + ".evb"}, Environment: [] text { "EV_VM_GC=stress"}})
+	let wanted text = fixture_support.ReadFixtureText("m74/" + name + ".expected")
+	fixture_support.Require(ran.ExitStatus == 0 && ran.Stdout == wanted, "output of " + name + ":\n" + ran.Stdout + ran.Stderr + "\nexpected:\n" + wanted)
+}
+
+fn source(declarations text, body text) -> text {
+	return "module main\nuse std.cli\n" + declarations + "\ntype Node struct {\nValue i64\nNext ?*Node\n}\ntype Job struct { Progress *mut i64 }\nfn main() -> i32 {\n" + body + "\nreturn 0\n}\n"
+}
+
+fn refused(declarations text, body text, message text) {
+	fixture_support.WriteText("refused.ev", source(declarations, body))
+	let result test.CommandResult = test.RunEv([] text { "build", "-o", "refused.evb", "refused.ev"})
+	fixture_support.Require(result.ExitStatus == 1 && raw.TextContains(result.Stderr, message), declarations + "\n" + body + "\n" + result.Stderr + "\nexpected: " + message)
+}
+
+fn prints(declarations text, body text, wanted text) {
+	fixture_support.WriteText("prints.ev", source(declarations, body))
+	if test.WorkspaceExists("prints.evb") { test.Assert(raw.Remove("prints.evb"))}
+	fixture_support.Run([] text { "build", "-o", "prints.evb", "prints.ev"}, 0)
+	let ran test.CommandResult = test.RunEv([] text { "run", "prints.evb"})
+	fixture_support.Require(ran.Stdout == wanted + "0\n", declarations + "\n" + body + "\n" + ran.Stdout + ran.Stderr)
+}
+
+// Cases 7404, 7406, 7408 to 7410, 7412 and 7413: what builds, and its output.
+fn TestM74Case7404Pointers() { runOutput("7404-pointers")}
+
+// Case 7404: only *mut T becomes *T, and only for a pointer itself.
+fn TestM74Case7404Conversions() {
+	refused("fn f(p *mut i64) { }", "var x i64 = 1\nf(&x)", "x is a read-only pointer (*i64) and cannot become *mut i64; take a writable pointer with &mut")
+	refused("", "var x i64 = 1\nlet a = []*mut i64{&mut x}\nlet b []*i64 = a", "cannot use []*mut i64 as []*i64")
+	refused("", "var x i64 = 1\nlet a any = &mut x\nlet b *mut i64 = a", "an any value cannot become *mut i64, because any does not record write permission")
+	refused("", "let p ?i32 = 3", "only a pointer can be optional; write ?*T")
+}
+
+// Case 7404: the API view tells the pointer types apart.
+fn apiView(parameter text, result text) -> text {
+	fixture_support.WriteText("lib/kit/module.ev", "module kit\ntype Node struct {\n\tValue i64\n\tNext ?*mut Node\n}\nfn Find(node " + parameter + ") -> " + result + " { return node }\n")
+	return fixture_support.Run([] text { "api", "emit", "--view", "1", "lib"}, 0).Stdout
+}
+
+fn TestM74Case7404APIView() {
+	fixture_support.Require(raw.MkdirAll("lib/kit", 493), "lib/kit")
+	fixture_support.WriteText("lib/ev.json", "{\n  \"apiViews\": {\n    \"1\": [\"kit.*\"]\n  },\n  \"dependencies\": {},\n  \"package\": \"example.com/kit\",\n  \"release\": \"0.1.0\",\n  \"schema\": 1\n}\n")
+	let types[] text = [] text { "*Node", "*mut Node", "?*Node", "?*mut Node"}
+	for var index = 0; index < len(types); index ++ {
+		let view text = apiView(types[index], types[index])
+		let mark text = types[index][: text.Index(types[index], "Node")]
+		fixture_support.Require(raw.TextContains(view, "\"params\":[\"" + mark + "example.com/kit") && raw.TextContains(view, "\"results\":[\"" + mark + "example.com/kit"), types[index] + ": " + view)
+	}
+}
+
+// Case 7405: what an address can be taken of.
+fn TestM74Case7405Addresses() {
+	refused("", "let x i64 = 1\nlet p = &mut x", "cannot take the address of a let binding")
+	refused("", "let x i64 = 1\nlet p = &x", "cannot take the address of a let binding")
+	refused("fn f(n mut Node) { let p = &mut n }", "", "cannot take the address of the mut parameter n; it belongs to the caller")
+	refused("fn f(n mut Node) { let p = &n }", "", "cannot take the address of the mut parameter n; it belongs to the caller")
+	refused("fn g() -> i32 { return 1 }", "let p = &g()", "store this value in a variable first")
+	refused("", "let p = &5", "store this value in a variable first")
+}
+
+// Case 7407: a pointer never refers to a part of something.
+fn TestM74Case7407Places() {
+	let message text = "a pointer can refer to a variable or an allocation, not to a slice element or a field"
+	refused("", "var xs = []i32{1}\nlet p = &xs[0]", message)
+	refused("", "var m = map[text]i32{\"a\": 1}\nlet p = &mut m[\"a\"]", message)
+	refused("", "var n = Node{Value: 1}\nlet p = &mut n.Value", message)
+	refused("", "let n = new(Node)\nlet p = &mut n.Value", message)
+	refused("", "let n = new(Node)\nlet p = &mut *n", "use the pointer itself, without & and *")
+}
+
+// Case 7409: a write needs a *mut T and a writable path to it.
+fn TestM74Case7409ReadOnly() {
+	refused("fn f(n *Node) { n.Value = 0 }", "", "n is a read-only pointer (*Node); declare it *mut Node")
+	refused("fn f(p *i64) { *p = 0 }", "", "p is a read-only pointer (*i64); declare it *mut i64")
+	refused("fn f(job Job) { *job.Progress = 0 }", "", "job is read-only, so the pointers it holds are read-only too; declare job mut Job")
+	refused("fn f(job Job) { let p = job.Progress\n*p = 0 }", "", "p is a read-only pointer (*i64)")
+	refused("fn f(jobs []Job) { *jobs[0].Progress = 0 }", "", "jobs is read-only, so the pointers it holds are read-only too")
+	refused("fn f(job *Job) { *job.Progress = 0 }", "", "job is a read-only pointer, so the pointers it reaches are read-only too")
+	refused("fn g(n mut Node) { }\nfn f(p *Node) { g(mut *p) }", "", "p is a read-only pointer (*Node); declare it *mut Node")
+	prints("fn f(job *mut Job) { *job.Progress = 7 }", "var x i64 = 1\nvar job = Job{Progress: &mut x}\nf(&mut job)\ncli.Out($\"${x} \")", "7 ")
+	// A copy of the record keeps its writable pointers: documented.
+	prints("fn f(job Job) { var copy = job\n*copy.Progress = 7 }", "var x i64 = 1\nf(Job{Progress: &mut x})\ncli.Out($\"${x} \")", "7 ")
+}
+
+fn TestM74Case7410Reassignment() { refused("", "var x i64 = 1\nlet p = &mut x\np = &mut x", "cannot assign to a let binding")}
+
+// Case 7411: one call cannot name a variable twice when one use can write it.
+fn TestM74Case7411Exclusivity() {
+	let calls[] text = [] text { "f(mut x, &mut x)", "g(mut x, &x)", "h(&mut x, &mut x)", "g(mut (x), &(x))"}
+	for var index = 0; index < len(calls); index ++ {
+		refused("fn f(a mut Node, b *mut Node) { }\nfn g(a mut Node, b *Node) { }\nfn h(a *mut Node, b *Node) { }", "var x = Node{Value: 1}\n" + calls[index], "x is passed twice in one call, and one of the two can write it")
+	}
+	prints("fn h(a *Node, b *Node) { cli.Out($\"${a == b} \") }", "var x = Node{Value: 1}\nh(&x, &x)", "true ")
+}
+
+// Case 7413: captures. A mut slice parameter could be captured before M74.
+fn TestM74Case7413Captures() {
+	refused("", "var x i64 = 1\nlet p = &mut x\nlet f = fn() { p = p }", "cannot assign to a let binding")
+	refused("", "var x i64 = 1\nvar p = &mut x\nlet f = fn() { *p = 2 }", "closure cannot capture a mutable binding")
+	refused("fn g(n mut Node) { let f = fn() { n.Value = 1 } }", "", "closure cannot capture the mut parameter n")
+	refused("fn g(n mut Node) { let f = fn() -> i64 { return n.Value } }", "", "closure cannot capture the mut parameter n")
+	prints("fn g(xs mut []i32) { let f = fn() { xs[0] = 4 }\nf() }", "var xs = []i32{1}\ng(mut xs)\ncli.Out($\"${xs[0]} \")", "4 ")
+}
+
+fn TestM74Case7414Collection() { runOutput("7414-collection")}
+
+// Cases 7430 to 7434: what builds, and its output.
+fn TestM74Case7430Optional() { runOutput("7430-optional")}
+
+// Case 7431: nil only fits ?*T, and a *T has no zero value.
+fn TestM74Case7431Nil() {
+	let missing text = "*Node cannot be nil; use ?*Node for a pointer that may be missing"
+	refused("", "let p *Node = nil", missing)
+	refused("", "var p *Node", missing)
+	refused("", "let n = &Node{Value: 1}\nif n == nil { }", missing)
+	refused("fn f(p *Node) { }", "f(nil)", missing)
+	refused("fn f() -> *Node { return nil }", "", missing)
+	refused("", "let xs = make([]*Node, 2)", missing)
+	refused("", "let job = Job{}", "set field Progress")
+	refused("type H struct { J Job }", "var h H", "H has no default value; it holds a *mut i64, which cannot be nil")
+	refused("", "var xs [2]*Node", "has no default value; it holds a *Node, which cannot be nil")
+	refused("", "let job = new(Job)", "Job has no default value; it holds a *mut i64, which cannot be nil")
+	refused("", "let m = map[text]*Node{}\nlet p = m[\"a\"]", "use let value, found = m[key]")
+}
+
+// Cases 7432 and 7433: where a check holds, and use without one.
+fn TestM74Case7432Narrowing() {
+	let unchecked text = " may be nil; check "
+	refused("fn f(p ?*Node) -> i64 { return p.Value }", "", "p may be nil; check p != nil first, or use p ?? fallback")
+	refused("fn f(p ?*Node) -> i64 { return (*p).Value }", "", unchecked)
+	refused("fn g(p *Node) { }\nfn f(p ?*Node) { g(p) }", "", unchecked)
+	refused("fn f(p ?*Node) { let q *Node = p }", "", unchecked)
+	refused("fn f(n Node) -> i64 { if n.Next != nil { return n.Next.Value }\nreturn 0 }", "", "n.Next may be nil")
+	refused("fn f(l ?*Node) { var p = l\nif p != nil { p = p.Next\ncli.Out($\"${p.Value}\") } }", "", unchecked)
+	refused("fn f(l ?*Node) { var p = l\nlet q = &mut p\nif p != nil { *q = nil\ncli.Out($\"${p.Value}\") } }", "", unchecked)
+	refused("fn f(p ?*Node) -> i64 { if p != nil || true { return p.Value }\nreturn 0 }", "", unchecked)
+	refused("fn f(p ?*Node) -> i64 { if p == nil && p.Value == 1 { return 1 }\nreturn 0 }", "", unchecked)
+	refused("fn f(p ?*Node, b bool) -> i64 { if p == nil && b { return 0 }\nreturn p.Value }", "", unchecked)
+	refused("fn f(l ?*Node) { var p = l\nfor p == nil { break }\ncli.Out($\"${p.Value}\") }", "", unchecked)
+	refused("fn f(l ?*Node) { var p = l\nif p != nil { for var i = 0; i < 2; i++ { cli.Out($\"${p.Value}\")\np = p.Next } } }", "", unchecked)
+	refused("fn f(l ?*Node) { var p = l\nif p != nil { try { p = nil\nthrow Node{Value: 1} } catch e Node { cli.Out($\"${p.Value}\") } } }", "", unchecked)
+}
+
+// Case 7434: ??.
+fn TestM74Case7434Fallback() {
+	refused("fn f(p *Node) { let q = p ?? p }", "", "p is never nil; remove ??")
+	refused("fn f(p ?*Node) { let q = p ?? nil }", "", "?? needs a *Node after it")
+	refused("fn f(p ?*Node, x i64) { let q = x ?? 1 }", "", "?? needs a pointer that may be nil (?*T) before it, not i64")
+	refused("fn f(p ?*mut Node) { let q = p ?? &Node{Value: 1}\nq.Value = 2 }", "", "q is a read-only pointer (*Node)")
+}
+
+// Case 7436: an optional pointer takes the room of a plain one.
+fn TestM74Case7436Storage() {
+	let marks[] text = [] text { "*", "?*"}
+	var reports[] text = [] text {}
+	for var index = 0; index < len(marks); index ++ {
+		fixture_support.WriteText("size.ev", "module main\ntype Item struct { Value i64 }\ntype Holder struct { Item " + marks[index] + "Item }\nfn main() -> i32 {\nlet item = &Item{Value: 1}\nvar held = []Holder{}\nfor var i = 0; i < 100; i++ { held = append(held, Holder{Item: item}) }\nreturn 0\n}\n")
+		if index > 0 { test.Assert(raw.Remove("size.evb"))}
+		fixture_support.Run([] text { "build", "-o", "size.evb", "size.ev"}, 0)
+		let ran test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "run", "size.evb"}, Environment: [] text { "EV_VM_HEAP=1"}})
+		let at i64 = text.Index(ran.Stderr, "heap: buffers")
+		fixture_support.Require(ran.ExitStatus == 0 && at >= 0, "heap: " + ran.Stderr)
+		reports = append(reports, ran.Stderr[at:])
+	}
+	fixture_support.Require(reports[0] == reports[1], reports[0] + reports[1])
+}
+
+// Case 7450: arguments are checked against *T in the signature. The calls
+// are tested by testdata/m19/verify-darwin.py, which needs a C compiler.
+// Without a policy a well-typed call is Denied (2); a mismatch is 5.
+fn TestM74Case7450OutParameters() {
+	let head text = "use std.authority\nuse std.enums\nuse std.ffi\ntype ForeignScope enum<authority.Scope> { C: \"ffi.c\"}\nfn call(signature text, value ffi.Value) {\nlet grant, _ = authority.Request(ForeignScope.C)\nlet result = ffi.Invoke(grant, ffi.Binding{Library: \"l\", ABI: \"1\", Symbol: \"s\", Signature: signature}, []ffi.Value{value})\ncli.Out($\"${enums.Value(result.Outcome)} \") }"
+	let calls[] text = [] text { "\"(*i32)->i32\", ffi.Value.I32Out(&mut n)", "\"(i32)->i32\", ffi.Value.I32Out(&mut n)", "\"(*i32)->i32\", ffi.Value.I32(1)", "\"(*i64)->i32\", ffi.Value.I32Out(&mut n)", "\"(*u64)->void\", ffi.Value.U64Out(&mut u)", "\"(*text)->void\", ffi.Value.I32Out(&mut n)", "\"()->*i32\", ffi.Value.I32Out(&mut n)"}
+	var body text = "var n i32 = 5\nvar u u64 = 18446744073709551615\n"
+	for var index = 0; index < len(calls); index ++ { body += "call(" + calls[index] + ")\n"}
+	fixture_support.WriteText("foreign.ev", source(head, body + "cli.Out($\"${n} ${u} \")"))
+	fixture_support.Run([] text { "build", "-o", "foreign.evb", "foreign.ev"}, 0)
+	let ran test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "run", "foreign.evb"}, Environment: [] text { "EV_CAPABILITIES=ffi.c", "EV_FFI_POLICY"}})
+	fixture_support.Require(ran.Stdout == "2 5 5 5 2 0 0 5 18446744073709551615 0\n", "7450: " + ran.Stdout + ran.Stderr)
+	refused(head, "let n i32 = 5\ncall(\"(*i32)->i32\", ffi.Value.I32Out(&mut n))", "cannot take the address of a let binding")
+	refused(head, "var n i64 = 5\ncall(\"(*i32)->i32\", ffi.Value.I32Out(&mut n))", "EV102")
+}
+
+// A line that starts with *p or (*p) is a statement of its own.
+fn TestM74Statements() {
+	prints("", "var x i64 = 3\nlet p = &mut x\nlet y = x\n*p = y + 1\n*p ++\n(*p) += 1\nlet z = x\n* y\ncli.Out($\"${x} ${z} \")", "6 18 ")
+}
+
+// The formatter writes *T, ?*T, &x and *p against what follows them, keeps a
+// product apart, and leaves its own output and the fixtures unchanged.
+fn TestM74Formatter() {
+	fixture_support.WriteText("spaced.ev", "module main\ntype Node struct {\n\tNext ? *Node\n\tLast ?* Node\n}\n")
+	fixture_support.RequireText(fixture_support.Run([] text { "fmt", "--stdout", "spaced.ev"}, 0).Stdout, "\tNext ?*Node\n\tLast ?*Node\n")
+	fixture_support.WriteText("tight.ev", "module main\ntype Node struct {\nValue i64\nNext ?*mut  Node\nAll []?*Node\n}\nfn f(a *Node,b * mut Node,c ?*Node)->?*Node {\nlet n=a.Value*b.Value\nlet q=c??a\n*b=Node{Value:n* -a.Value,Next:& mut Node{Value:1,All:q.All},All:a.All}\nreturn q\n}\n")
+	let shown test.CommandResult = fixture_support.Run([] text { "fmt", "--stdout", "tight.ev"}, 0)
+	let lines[] text = [] text { "\tNext ?*mut Node\n", "\tAll[]?*Node\n", "fn f(a *Node, b *mut Node, c ?*Node) -> ?*Node{\n", "\tlet n = a.Value * b.Value\n", "\tlet q = c ?? a\n", "\t*b = Node{", "Next: &mut Node{"}
+	for var index = 0; index < len(lines); index ++ { fixture_support.RequireText(shown.Stdout, lines[index])}
+	fixture_support.WriteText("again.ev", shown.Stdout)
+	fixture_support.Run([] text { "fmt", "--check", "again.ev"}, 0)
+	fixture_support.Stage("m74-pointers", "m74")
+	fixture_support.Run([] text { "fmt", "--check", "m74"}, 0)
+}

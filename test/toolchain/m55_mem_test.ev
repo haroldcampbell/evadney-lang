@@ -12,7 +12,12 @@ use fixture_support
 fn onVM(name text, arguments[] text, environment[] text) -> test.CommandResult{
 	if ! test.WorkspaceExists("mem") { fixture_support.Stage("m55/mem", "mem")}
 	if ! test.WorkspaceExists(name + ".evb") {
-		fixture_support.Run([] text { "build", "-o", name + ".evb", "mem/" + name + ".ev"}, 0)
+		var source text = "mem/" + name + ".ev"
+		if name == "d_collector" {
+			fixture_support.Stage("m74-pointers/adapted/m55/mem", "m74-mem")
+			source = "m74-" + source
+		}
+		fixture_support.Run([] text { "build", "-o", name + ".evb", source}, 0)
 	}
 	var runArguments[] text = [] text { "run", name + ".evb", "--"}
 	for var index = 0; index < len(arguments); index ++ { runArguments = append(runArguments, arguments[index])}

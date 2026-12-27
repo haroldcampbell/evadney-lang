@@ -1,0 +1,52 @@
+module main
+// Adapted from testdata/m55/eq/builtins.ev: new returns *mut T, which is
+// never nil (M74).
+use std.cli
+
+// Built-in forms the tree walker ran and the VM first refused (M55 S06):
+// cap, new, unary +, make with a capacity, a function binding without a
+// value, and interface elements.
+type Point struct {
+	X i32
+}
+
+type Hook struct {
+	Run fn(i64) -> i64
+}
+
+fn line(value text) { cli.Out(value + "\n")}
+
+fn main() -> i32 {
+	let values[] i32 = [] i32 { 1, 2, 3}
+	var none[] i32
+	let fixed = [4] i64 { 1, 2, 3, 4}
+	line($"cap ${cap(values)} ${cap(none)} ${cap(fixed)}")
+	line($"copy ${copy(make([] i64, 3), [] i64 { 7, 8})} make ${len(make([] byte, 3, 8))}")
+
+	let number = new(i64)
+	let word = new(text)
+	let grid = new([2] i64)
+	let point = new(Point)
+	line($"new ${*number} [${*word}] ${len(*grid)}")
+	if number != new(i64) { line("new cells differ")}
+
+	let small i32 = 5
+	let wide i64 =+5000000000
+	if + small == 5 && + wide == 5000000000 { line("unary plus")}
+
+	var callback fn(i64) -> i64
+	let hook = Hook{}
+	if callback == nil && hook.Run == nil { line("nil functions")}
+	callback = fn(value i64) -> i64 { return value + 1}
+	line($"call ${callback(41)}")
+
+	var items[] interface = [] interface { "a", values}
+	items[0] = Point{ X: 3}
+	items = append(items, "z")
+	line(typeName(items[0]) + " " + typeName(items[1]) + " " + typeName(items[2]))
+	let named = make(map[text] interface)
+	named["items"] = items
+	let _, found = named["none"]
+	if ! found && named["none"] == nil { line(typeName(named["items"]))}
+	return 0
+}

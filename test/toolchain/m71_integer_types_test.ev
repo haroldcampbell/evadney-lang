@@ -301,6 +301,5 @@ fn TestM71UnknownTypes() {
 
 fn TestM71OperatorAndPointerMessages() {
 	refusedWith("clear", "", "let a = 7 &^ 3", "&^ is not an operator; write a & ~b to clear bits")
-	refusedWith("pointer", "type R struct { A i32}", "var r = R{A: 1}\nlet q = &r\nlet a = q.A", "q is a pointer; read the field with (*q).A")
-	printsWith("reads", "type R struct { A i32}", "var r = R{A: 1}\nlet q = &r\ncli.Out($\"${(*q).A}\\n\")", "1\n")
+	printsWith("reads", "type R struct { A i32}", "var r = R{A: 1}\nlet q = &r\ncli.Out($\"${(*q).A} ${q.A}\\n\")", "1 1\n")
 }

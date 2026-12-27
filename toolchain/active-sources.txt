@@ -10,6 +10,7 @@ bootstrap/compiler/frontend/append-placement.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/data-types.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/index-types.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/module.ev -> compiler.evb,toolchain.evb
+bootstrap/compiler/frontend/pointers.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/record-grants.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/records-audit.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/slice-permissions.ev -> compiler.evb,toolchain.evb

@@ -1261,7 +1261,8 @@ fn declareNames(e mut Emitter, node frontend.BodyNode, names[] frontend.FrontTok
 				let binding text = raw.Decimal(names[index].Start)
 				e.Owned[binding] = true
 				// A literal's binding is unset only if something assigns it.
-				if init.Kind == "composite" && ! e.Addressed["$assigned:" + binding]{ e.Created[binding] = true}
+				// So can a write through a pointer to it.
+				if init.Kind == "composite" && ! e.Addressed["$assigned:" + binding] && ! e.Addressed[names[index].Value]{ e.Created[binding] = true}
 			}
 			e.Next = after
 		}
@@ -1310,7 +1311,7 @@ fn zero(e mut Emitter, node frontend.BodyNode, declared text, target i64) -> boo
 	}
 	// A fixed array holds N zero elements (M55-EQ-05).
 	if arrayDepth(declared) > 0 { return zeroArray(mut e, node, declared, target)}
-	if kind == "bytes" || kind == "words" || kind == "map" || len(kind) > 0 && kind[0] == '*' || record(e, declared) >= 0 || kind == "any" || isInterface(declared) ||
+	if kind == "bytes" || kind == "words" || kind == "map" || len(kind) > 0 && (kind[0] == '*' || kind[0] == '?') || record(e, declared) >= 0 || kind == "any" || isInterface(declared) ||
 	len(kind) > 2 && kind[: 3] == "fn(" {
 		emitTarget(mut e, 1, target, 0)
 		return true
@@ -1452,7 +1453,7 @@ fn omittedArrays(e mut Emitter, node frontend.BodyNode, fields[] frontend.FieldI
 fn writablePlace(e mut Emitter, node frontend.BodyNode) -> (i64, bool) {
 	if node.Kind == "parentheses" { return writablePlace(mut e, node.Operands[0])}
 	let type text = node.Checked.Type
-	if ! place(node) || node.Kind == "unary" || record(e, type) < 0 && ! isFixedArray(type) { return operand(mut e, node)}
+	if ! place(node) || record(e, type) < 0 && ! isFixedArray(type) { return operand(mut e, node)}
 	if node.Kind == "name" {
 		let value, ok = operand(mut e, node)
 		let register i64 = lookup(e, node.Token.Value)
@@ -1460,6 +1461,19 @@ fn writablePlace(e mut Emitter, node frontend.BodyNode) -> (i64, bool) {
 		let present i64 = emit(mut e, 103, value, 0, 0)
 		if ! createIn(mut e, node, type, value) { return 0, false}
 		if e.Cells[register]{ emit(mut e, 52, register, 0, value)}
+		patch(mut e, present, here(e))
+		return value, true
+	}
+	if node.Kind == "unary" {
+		// The variable a pointer refers to is its cell's one field.
+		let cell, pointed = operand(mut e, node.Operands[0])
+		if ! pointed { return 0, false}
+		let value i64 = temp(mut e)
+		emit(mut e, 89, value, cell, 0)
+		span(mut e, node.Token.Start)
+		let present i64 = emit(mut e, 103, value, 0, 0)
+		if ! createIn(mut e, node, type, value) { return 0, false}
+		emit(mut e, 52, cell, 0, value)
 		patch(mut e, present, here(e))
 		return value, true
 	}
@@ -1864,7 +1878,7 @@ fn referenceType(e Emitter, type text) -> bool {
 	if kind == "text" || kind == "bytes" || kind == "words" || kind == "map" { return true}
 	let compact text = compactType(type)
 	if len(compact) > 3 && compact[: 3] == "fn(" { return true}
-	if len(compact) > 1 && compact[0] == '*' { return true}
+	if len(compact) > 1 && (compact[0] == '*' || compact[0] == '?') { return true}
 	return record(e, type) >= 0
 }
 
@@ -2235,7 +2249,14 @@ fn branch(e mut Emitter, node frontend.BodyNode) -> bool {
 // releasePlace drops the names.
 fn heldPlace(e mut Emitter, node frontend.BodyNode) -> (frontend.BodyNode, bool) {
 	if node.Kind == "parentheses" { return heldPlace(mut e, node.Operands[0])}
-	if node.Kind == "name" || node.Kind == "unary" { return node, true}
+	if node.Kind == "name" { return node, true}
+	if node.Kind == "unary" && node.Token.Value == "*" {
+		let pointer, evaluated = holdValue(mut e, node.Operands[0])
+		var variable frontend.BodyNode = node
+		variable.Operands = [] frontend.BodyNode{ pointer}
+		return variable, evaluated
+	}
+	if node.Kind == "unary" { return node, true}
 	if node.Kind != "select" && node.Kind != "index" { return holdValue(mut e, node)}
 	if len(node.StaticName) > 0 || len(node.Operands) == 0 { return node, true}
 	var place frontend.BodyNode = node
@@ -2394,6 +2415,13 @@ fn store(e mut Emitter, target frontend.BodyNode, value i64) -> bool {
 		let receiver, ok = writablePlace(mut e, target.Operands[0])
 		if ! ok { return false}
 		emit(mut e, 52, receiver, slot, value)
+		span(mut e, target.Token.Start)
+		return true
+	}
+	if target.Kind == "unary" && target.Token.Value == "*" {
+		let cell, ok = operand(mut e, target.Operands[0])
+		if ! ok { return false}
+		emit(mut e, 52, cell, 0, value)
 		span(mut e, target.Token.Start)
 		return true
 	}
@@ -2859,7 +2887,7 @@ fn dynamicTypeName(e Emitter, type text) -> text {
 	if compact == "map" { return "map"}
 	if compact == "bytes" || len(compact) >= 2 && compact[: 2] == "[]" { return "slice"}
 	if compact == "words" { return "slice"}
-	if len(compact) >= 1 && (compact[0] == '*' || compact[0] == '&') { return "pointer"}
+	if len(compact) >= 1 && (compact[0] == '*' || compact[0] == '?' || compact[0] == '&') { return "pointer"}
 	let position i64 = record(e, type)
 	if position >= 0 { return e.Records[position].Name}
 	return ""
@@ -3072,8 +3100,25 @@ fn parseDecimal(digits text) -> (i64, bool) {
 	return value, len(digits) > 0
 }
 
+// coalesce lowers p ?? q: each value is computed only while the one before it
+// is nil.
+fn coalesce(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
+	let saved i64 = e.Next
+	let value i64 = temp(mut e)
+	var found[] i64 = [] i64 {}
+	for var index = 0; index < len(node.Operands); index ++ {
+		if ! into(mut e, node.Operands[index], value) { return false}
+		if index + 1 < len(node.Operands) { found = append(found, emit(mut e, 103, value, 0, 0))}
+	}
+	patchAll(mut e, found, here(e))
+	emit(mut e, 3, target, value, 0)
+	e.Next = saved
+	return true
+}
+
 fn binary(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	let last text = node.Operators[len(node.Operators) - 1].Value
+	if last == "??" { return coalesce(mut e, node, target)}
 	if(last == "&&" || last == "||") && node.Kind == "binary" && plainNode(node) && len(node.Operands) == len(node.Operators) + 1 {
 		// The value of a condition is what its jumps decide.
 		let saved i64 = e.Next
@@ -3497,6 +3542,18 @@ fn unary(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 		emit(mut e, 3, target, lookup(e, node.Operands[0].Token.Value), 0)
 		return true
 	}
+	if operator == "&" && node.Operands[0].Kind != "name" {
+		// &T{...} puts the new value in a cell of its own.
+		let saved i64 = e.Next
+		let cell i64 = temp(mut e)
+		let value i64 = temp(mut e)
+		if ! into(mut e, node.Operands[0], value) { return false}
+		emit(mut e, 50, cell, 1, 0)
+		emit(mut e, 52, cell, 0, value)
+		emit(mut e, 3, target, cell, 0)
+		e.Next = saved
+		return true
+	}
 	if operator == "+" { return into(mut e, node.Operands[0], target)}
 	// The least i64 has no positive counterpart, so a negative literal is
 	// read whole.
@@ -3711,7 +3768,7 @@ fn builtinCall(e mut Emitter, node frontend.BodyNode, target i64) -> (i64, bool,
 		let saved i64 = e.Next
 		let cell i64 = temp(mut e)
 		let value i64 = temp(mut e)
-		if ! zero(mut e, node, node.Checked.Type[1:], value) { return 0, true, false}
+		if ! zero(mut e, node, frontend.PointerTarget(node.Checked.Type), value) { return 0, true, false}
 		emit(mut e, 50, cell, 1, 0)
 		emit(mut e, 52, cell, 0, value)
 		emit(mut e, 3, target, cell, 0)

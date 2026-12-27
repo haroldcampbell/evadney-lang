@@ -3029,8 +3029,9 @@ fn cLoaded(name i64, library i64) -> bool {
 fn cSymbolName(name i64) -> bool { return vmLength(name) <= 128 && variableNameValid(name)}
 
 // cScalars reads a (T, ...)->T signature of up to five integer arguments
-// as an array of type codes, the result's (0 for void) first. It is Null
-// for another form.
+// as an array of type codes, the result's (0 for void) first. An argument
+// *T, the address of an integer that C reads and writes, has T's code + 256.
+// It is Null for another form.
 fn cScalars(signature i64) -> i64 {
 	let none i64 = native.Null()
 	let parts i64 = textSplit(signature, 41)
@@ -3047,7 +3048,12 @@ fn cScalars(signature i64) -> i64 {
 	let names i64 = textSplit(textPart(left, 1, vmLength(left)), 44)
 	if vmLength(names) > 5 { return none}
 	for var index = 0; index < vmLength(names); index ++ {
-		let argument i64 = cTypeCode(arrayAt(names, index))
+		let name i64 = arrayAt(names, index)
+		var argument i64 = 0
+		if textStarts(name, "*") {
+			argument = cTypeCode(textPart(name, 1, vmLength(name)))
+			if argument != 0 { argument = argument + 256}
+		} else { argument = cTypeCode(name)}
 		if argument == 0 { return none}
 		vmAppend(types, argument)
 	}
@@ -3124,7 +3130,7 @@ fn cInvoke(vm i64, entry i64, frame i64) -> bool {
 	if count != expected { return cReturn(vm, entry, frame, 5, native.Null(), 0)}
 	for var index = 0; index < count; index ++ {
 		let word i64 = vmElementWord(values, index)
-		let type i64 = native.Tag(vmElementWord(types, index + 1))
+		let type i64 = native.Tag(vmElementWord(types, index + 1)) & 255
 		if type != 8 && ! vmConverts(type, word, false) { return cReturn(vm, entry, frame, 5, native.Null(), 0)}
 		vmSetElementWord(words, index, word)
 	}
@@ -3204,7 +3210,24 @@ fn cInvoke(vm i64, entry i64, frame i64) -> bool {
 		let read i64 = sys.Invoke(function, 1, vmWord(resource, 0), none, none, none, none)
 		return cReturn(vm, entry, frame, 1, vmCut(3, read), 0)
 	}
+	// C gets the address of a cell of its own for *T, never of a program's
+	// variable; what it leaves there replaces the argument's word.
+	for var index = 0; index < count; index ++ {
+		if native.Tag(vmElementWord(types, index + 1)) > 255 {
+			let cell i64 = sys.Allocate(8)
+			vmSetWord(cell, 0, vmElementWord(words, index))
+			vmSetElementWord(words, index, cell)
+		}
+	}
 	let result i64 = sys.Invoke(function, count, vmElementWord(words, 0), vmElementWord(words, 1), vmElementWord(words, 2), vmElementWord(words, 3), vmElementWord(words, 4))
+	for var index = 0; index < count; index ++ {
+		let type i64 = native.Tag(vmElementWord(types, index + 1))
+		if type > 255 {
+			let cell i64 = vmElementWord(words, index)
+			vmSetElementWord(values, index, vmCut(type - 256, vmWord(cell, 0)))
+			sys.Free(cell)
+		}
+	}
 	let returned i64 = native.Tag(vmElementWord(types, 0))
 	if returned == 0 { return cReturn(vm, entry, frame, 1, none, 0)}
 	return cReturn(vm, entry, frame, 1, vmCut(returned, result), 0)

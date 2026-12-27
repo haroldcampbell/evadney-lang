@@ -509,6 +509,10 @@ fn signatureType(source text, moduleName text, packageName text, visible[] text)
 		if ! resultsOK { return "", false, resultError}
 		return "fn(" + common.Join(normalizedParameters, ",") + ")->(" + common.Join(normalizedResults, ",") + ")", true, ""
 	}
+	if text.HasPrefix(value, "?*") {
+		let nested, ok, message = signatureType(value[1:], moduleName, packageName, visible)
+		return "?" + nested, ok, message
+	}
 	if text.HasPrefix(value, "mut ") || text.HasPrefix(value, "...") {
 		var prefixLength i64 = 3
 		if text.HasPrefix(value, "mut ") { prefixLength = 4}

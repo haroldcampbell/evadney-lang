@@ -291,6 +291,8 @@ type FrontProgram struct {
 	RecordDecls map[text] RecordInfo
 	// Generic record and data enum declarations, and the instances in use.
 	HasDataTypes bool
+	// HasPointers: a record has a field whose type contains a pointer.
+	HasPointers bool
 	GenericsReady bool
 	Generics map[text] RecordInfo
 	GenericNames map[text] bool
@@ -370,6 +372,8 @@ type Cursor struct {
 type BindingInfo struct {
 	WriteGrant bool
 	Parameter bool
+	// ReadOnly: a plain parameter, whose pointers cannot write.
+	ReadOnly bool
 	Name text
 	Type text
 	// Dynamic: declared any, or bound from such a value (M55 S05 B1); a
@@ -419,6 +423,12 @@ type ExpressionInfo struct {
 	Spread bool
 	// Literal is the literal group the value takes its type from, or 0.
 	Literal i64
+	// ReadOnly names the plain parameter, or as *name the pointer, through
+	// which the value was read. Demoted: its type was *mut T without that.
+	ReadOnly text
+	Demoted bool
+	// Narrowed: the variable is declared ?*T and known not to be nil here.
+	Narrowed bool
 }
 
 type TypeBinding struct {
@@ -441,6 +451,8 @@ type BodyNode struct {
 	SeparatorEnd i64
 	// MutStart is the call argument's explicit write grant, when present.
 	MutStart i64
+	// AddressMut marks the unary node of &mut x.
+	AddressMut bool
 	ArgumentStart i64
 	Operands[] BodyNode
 	Segments[] text
@@ -512,6 +524,11 @@ type SemanticContext struct {
 	// that context (M55-EQ-04, checkExpressionAs).
 	LiteralType text
 	SlicePermissionNeeded bool
+	// Body, Flow and Optionals serve the narrowing of ?*T variables. Optionals
+	// is set once a body has one.
+	Body BodyNode
+	Flow PointerFlow
+	Optionals bool
 	// Literals holds this pass's literal groups and LiteralSeeds the types
 	// the previous pass found. LiteralRecheck asks for another pass, because
 	// an earlier use was checked before its type was known.
@@ -2332,10 +2349,21 @@ fn variadicElement(value text) -> text {
 }
 
 fn parseTypeSyntax(cursor mut Cursor) -> TypeSyntax{
-	if cursor.Token.Value == "*" {
+	if cursor.Token.Value == "*" || cursor.Token.Value == "?" {
+		var mark text = "*"
+		if cursor.Token.Value == "?" {
+			mark = "?*"
+			let question FrontToken = cursor.Token
+			advance(mut cursor)
+			if cursor.Token.Value != "*" { fail(mut cursor, question.Start, question.End, "only a pointer can be optional; write ?*T")}
+		}
 		advance(mut cursor)
+		if cursor.Token.Value == "mut" {
+			mark += "mut "
+			advance(mut cursor)
+		}
 		let element TypeSyntax = parseTypeSyntax(mut cursor)
-		return TypeSyntax{ Kind: "pointer", Canonical: "*" + element.Canonical, Arguments: [] TypeSyntax{ element}}
+		return TypeSyntax{ Kind: "pointer", Canonical: mark + element.Canonical, Arguments: [] TypeSyntax{ element}}
 	}
 	if cursor.Token.Value == "[" {
 		advance(mut cursor)
@@ -2708,6 +2736,7 @@ fn lex(source text) -> ([] FrontToken, bool, i64, i64, text) {
 				precedence = lexPrecedence(currentByte, symbol)
 				precedences[currentByte] = precedence
 			}
+			if(currentByte == '*' || currentByte == '(') && startsPointerStatement(source, start) { precedence =-1}
 			var token FrontToken = FrontToken{ Kind: symbol, Class: "symbol", Value: symbol, Start: start, End: pos, Precedence: precedence}
 			if currentByte == '{' {
 				if depth < 256 {
@@ -2735,6 +2764,20 @@ fn lex(source text) -> ([] FrontToken, bool, i64, i64, text) {
 	return tokens, true, 0, 0, ""
 }
 
+// startsPointerStatement reports a * or (* that begins a line and touches what
+// follows. It starts a statement such as *p = 1 instead of continuing the line
+// above as a product or a call; its token has precedence -1.
+fn startsPointerStatement(source text, start i64) -> bool {
+	if start + 1 >= len(source) { return false}
+	let next byte = source[start + 1]
+	if source[start] == '(' && next != '*' || next == ' ' || next == '\t' || next == '\r' || next == '\n' || next == '=' { return false}
+	for var pos = start - 1; pos >= 0; pos -- {
+		if source[pos] == '\n' { return true}
+		if source[pos] != ' ' && source[pos] != '\t' && source[pos] != '\r' { return false}
+	}
+	return false
+}
+
 // ellipsisAt reports "..." at pos, one token: a variadic parameter's
 // marker or a spread (M65 prototype).
 fn EllipsisAt(source text, pos i64) -> bool { return ellipsisAt(source, pos)}
@@ -2745,13 +2788,13 @@ fn ellipsisAt(source text, pos i64) -> bool {
 
 fn joinsSymbol(first byte, next byte) -> bool {
 	if next == '=' { return first == ':' || first == '=' || first == '!' || first == '<' || first == '>' || first == '+' || first == '-' || first == '*' || first == '/' || first == '%'}
-	if next == first { return first == '&' || first == '|' || first == '+' || first == '-' || first == '<' || first == '>'}
+	if next == first { return first == '&' || first == '|' || first == '?' || first == '+' || first == '-' || first == '<' || first == '>'}
 	if next == '>' { return first == '-' || first == '|'}
 	return first == '&' && next == '^'
 }
 
 fn lexPrecedence(first byte, symbol text) -> i64 {
-	if first == '|' || first == '&' || first == '=' || first == '!' || first == '<' || first == '>' || first == '+' || first == '-' || first == '^' || first == '*' || first == '/' || first == '%' {
+	if first == '|' || first == '&' || first == '?' || first == '=' || first == '!' || first == '<' || first == '>' || first == '+' || first == '-' || first == '^' || first == '*' || first == '/' || first == '%' {
 		return semanticPrecedence(symbol)
 	}
 	return 0
@@ -2763,7 +2806,7 @@ fn FormatCompatible(before text, after text) -> bool {
 	if ! originalOK || ! formattedOK || len(original) != len(formatted) { return false}
 	for var index = 0; index < len(original) - 1; index ++ {
 		let token FrontToken = original[index]
-		if token.Class != formatted[index].Class || token.Value != formatted[index].Value{ return false}
+		if token.Class != formatted[index].Class || token.Value != formatted[index].Value || token.Precedence != formatted[index].Precedence{ return false}
 		if index == 0 { continue}
 		let next text = original[index + 1].Value
 		let sensitive bool = original[index - 1].Value == "." || (token.Value == "!" && (next == "(" || next == "{"))
@@ -3892,6 +3935,11 @@ fn readBinaryExpression(parser mut BodyParser, minimum i64) -> BodyNode{
 	for ! parser.Cursor.Failed{
 		let operator FrontToken = parser.Cursor.Token
 		if operator.Precedence < minimum { break}
+		// ?? has a node of its own, apart from the operators it is mixed with.
+		if len(operators) > 0 && (operator.Value == "??") != (operators[0].Value == "??") {
+			operands = [] BodyNode{ BodyNode{ Kind: "binary", Token: operators[0], End: operands[len(operands) - 1].End, Operands: operands, Operators: operators}}
+			operators = [] FrontToken{}
+		}
 		advance(mut parser.Cursor)
 		operators = append(operators, operator)
 		operands = append(operands, readExpression(mut parser, operator.Precedence + 1))
@@ -3903,8 +3951,15 @@ fn readUnary(parser mut BodyParser) -> BodyNode{
 	let token FrontToken = parser.Cursor.Token
 	if token.Value == "!" || token.Value == "-" || token.Value == "+" || token.Value == "&" || token.Value == "*" || token.Value == "~" {
 		advance(mut parser.Cursor)
-		let operand BodyNode = readUnary(mut parser)
-		return BodyNode{ Kind: "unary", Token: token, End: operand.End, Operands: [] BodyNode{ operand}}
+		var writable bool = false
+		if token.Value == "&" && parser.Cursor.Token.Value == "mut" {
+			writable = true
+			advance(mut parser.Cursor)
+		}
+		var operand BodyNode = readUnary(mut parser)
+		let end i64 = operand.End
+		if token.Value == "&" { operand = unparenthesized(operand)}
+		return BodyNode{ Kind: "unary", Token: token, End: end, AddressMut: writable, Operands: [] BodyNode{ operand}}
 	}
 	return readPostfix(mut parser, readPrimary(mut parser))
 }
@@ -4055,7 +4110,7 @@ fn readPostfix(parser mut BodyParser, initial BodyNode) -> BodyNode{
 		}
 		let macroCall bool = token.Value == "!" && token.Start == node.End &&
 		parser.Cursor.Pos + 1 < len(parser.Cursor.Tokens) && parser.Cursor.Tokens[parser.Cursor.Pos + 1].Value == "("
-		if token.Value == "(" || macroCall {
+		if token.Value == "(" && token.Precedence == 0 || macroCall {
 			if macroCall { advance(mut parser.Cursor)}
 			advance(mut parser.Cursor)
 			var args[] BodyNode = [] BodyNode{ node}
@@ -4491,7 +4546,7 @@ fn addParameters(context mut SemanticContext, parameters[] ParameterInfo, scope 
 	for var index = 0; index < len(parameters); index ++ {
 		let parameter ParameterInfo = parameters[index]
 		if ! parameter.WriteGrant && ! parameter.Variadic && hasPrefix(parameter.Type, "[]") { context.SlicePermissionNeeded = true}
-		pushBinding(mut context, BindingInfo{ Name: parameter.Name, Type: parameter.Type, WriteGrant: parameter.WriteGrant, Parameter: true, Dynamic: parameter.Type == "any", Mutable: false, Scope: scope,
+		pushBinding(mut context, BindingInfo{ Name: parameter.Name, Type: parameter.Type, WriteGrant: parameter.WriteGrant, Parameter: true, ReadOnly: ! parameter.WriteGrant && ! parameter.Variadic && ! pointerType(parameter.Type), Dynamic: parameter.Type == "any", Mutable: false, Scope: scope,
 			Lambda: context.Lambda, Start: parameter.Start, End: parameter.End})
 	}
 }
@@ -4499,6 +4554,7 @@ fn addParameters(context mut SemanticContext, parameters[] ParameterInfo, scope 
 fn checkBlock(context mut SemanticContext, block mut BodyNode) -> bool {
 	context.Scope ++
 	let scope i64 = context.Scope
+	if scope == 1 && context.Lambda == 0 { context.Body = block}
 	var returned bool = false
 	for var index = 0; index < len(block.Operands) && ! context.Program.Failed; index ++ {
 		if checkStatement(mut context, mut block.Operands[index]) { returned = true}
@@ -4511,7 +4567,9 @@ fn checkBlock(context mut SemanticContext, block mut BodyNode) -> bool {
 fn checkStatement(context mut SemanticContext, node mut BodyNode) -> bool {
 	if node.Kind == "try" { return checkTryStatement(mut context, mut node)}
 	if node.Kind == "throw" {
-		return checkThrow(mut context, mut node)
+		let thrown bool = checkThrow(mut context, mut node)
+		context.Flow.Dead = true
+		return thrown
 	}
 	if node.Kind == "defer" {
 		var call BodyNode = node.Operands[0]
@@ -4524,7 +4582,9 @@ fn checkStatement(context mut SemanticContext, node mut BodyNode) -> bool {
 	}
 	if node.Kind == "return" {
 		if context.FinallyDepth > 0 { exceptionDiagnostic(mut context, node, "finally cannot return")}
-		return checkReturn(mut context, mut node)
+		let returned bool = checkReturn(mut context, mut node)
+		context.Flow.Dead = true
+		return returned
 	}
 	if node.Kind == "declare" {
 		return checkLocalDeclaration(mut context, mut node)
@@ -4533,9 +4593,14 @@ fn checkStatement(context mut SemanticContext, node mut BodyNode) -> bool {
 	if node.Kind == "switch" { return checkSwitch(mut context, mut node)}
 	if node.Kind == "if" {
 		if ! checkCondition(mut context, mut node.Operands[0]) { return false}
+		let entry PointerFlow = context.Flow
+		context.Flow = flowWith(entry, mut pointerFacts(context, node.Operands[0], true))
 		let returned bool = checkBlock(mut context, mut node.Operands[1])
+		let taken PointerFlow = context.Flow
+		context.Flow = flowWith(entry, mut pointerFacts(context, node.Operands[0], false))
 		var alternateReturned bool = false
 		if len(node.Operands) == 3 { alternateReturned = checkStatement(mut context, mut node.Operands[2])}
+		context.Flow = mergeFlow(taken, context.Flow)
 		return returned && alternateReturned
 	}
 	if node.Kind == "for" || node.Kind == "for-condition" || node.Kind == "for-clause" {
@@ -4548,7 +4613,7 @@ fn checkStatement(context mut SemanticContext, node mut BodyNode) -> bool {
 		exceptionDiagnostic(mut context, node, "finally cannot transfer control to an outer loop")
 	}
 	if node.Kind == "block" { return checkBlock(mut context, mut node)}
-	if node.Kind != "branch" { checkSimpleStatement(mut context, mut node)}
+	if node.Kind != "branch" { checkSimpleStatement(mut context, mut node)} else { context.Flow.Dead = true}
 	return false
 }
 
@@ -4602,6 +4667,8 @@ fn checkSwitch(context mut SemanticContext, node mut BodyNode) -> bool {
 	let seen map[text] bool = make(map[text] bool)
 	var hasDefault bool = false
 	var allReturn bool = true
+	let entry PointerFlow = context.Flow
+	var merged PointerFlow = PointerFlow{ Dead: true}
 	for var index = 1; index < len(node.Operands) && ! context.Program.Failed; index ++ {
 		let arm BodyNode = node.Operands[index]
 		var body BodyNode
@@ -4617,7 +4684,9 @@ fn checkSwitch(context mut SemanticContext, node mut BodyNode) -> bool {
 			seen[key] = true
 			body = arm.Operands[1]
 		}
+		context.Flow = entry
 		if ! checkBlock(mut context, mut body) { allReturn = false}
+		merged = mergeFlow(merged, context.Flow)
 	}
 	var exhaustive bool = hasDefault
 	if selectorType == "bool" { exhaustive = exhaustive || seen["bool:true"] && seen["bool:false"]}
@@ -4640,6 +4709,8 @@ fn checkSwitch(context mut SemanticContext, node mut BodyNode) -> bool {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, node.Token.Start, node.End, "EV102", "nonexhaustive switch; missing " + missing, "checker")
 		}
 	}
+	if ! exhaustive { merged = mergeFlow(merged, entry)}
+	context.Flow = merged
 	return exhaustive && allReturn
 }
 
@@ -4680,6 +4751,9 @@ fn checkThrow(context mut SemanticContext, node mut BodyNode) -> bool {
 }
 
 fn checkTryStatement(context mut SemanticContext, node mut BodyNode) -> bool {
+	// Any statement of the block can throw, so a handler knows only what no
+	// part of the statement changes.
+	let before PointerFlow = flowWithout(context.Flow, node)
 	var returns bool = checkBlock(mut context, mut node.Operands[0])
 	let seen map[text] bool = make(map[text] bool)
 	var wildcard bool = false
@@ -4689,6 +4763,7 @@ fn checkTryStatement(context mut SemanticContext, node mut BodyNode) -> bool {
 			let previous i64 = context.FinallyLoops
 			context.FinallyLoops = 0
 			context.FinallyDepth ++
+			context.Flow = before
 			checkBlock(mut context, mut node.Operands[i].Operands[0])
 			context.FinallyDepth --
 			context.FinallyLoops = previous
@@ -4710,12 +4785,15 @@ fn checkTryStatement(context mut SemanticContext, node mut BodyNode) -> bool {
 			bind(mut context, binding, resolveEnumType(mut context.Program, context.Unit, spelling, binding.Start, arm.End), false)
 		}
 		context.CatchDepth ++
+		context.Flow = before
 		let handled bool = checkBlock(mut context, mut node.Operands[i].Operands[0])
 		context.CatchDepth --
 		trimBindings(mut context, context.Scope)
 		context.Scope --
 		returns = returns && handled
 	}
+	context.Flow = before
+	context.Flow.Dead = before.Dead || returns
 	return returns
 }
 
@@ -4734,6 +4812,8 @@ fn checkResultMatch(context mut SemanticContext, node mut BodyNode) -> bool {
 	}
 	let seen map[text] bool = make(map[text] bool)
 	var returned bool = true
+	let entry PointerFlow = context.Flow
+	var merged PointerFlow = PointerFlow{ Dead: true}
 	for var index = 1; index < len(node.Operands) && ! context.Program.Failed; index ++ {
 		let arm BodyNode = node.Operands[index]
 		let branch text = arm.Token.Value
@@ -4749,8 +4829,10 @@ fn checkResultMatch(context mut SemanticContext, node mut BodyNode) -> bool {
 		var payload text = types[0]
 		if branch == "Err" { payload = types[1]}
 		context.Scope ++
-		if arm.Names[0].Value != "_" { bind(mut context, arm.Names[0], payload, false)}
+		context.Flow = entry
+		if arm.Names[0].Value != "_" { bind(mut context, arm.Names[0], throughType(input, payload), false)}
 		if ! checkBlock(mut context, mut node.Operands[index].Operands[0]) { returned = false}
+		merged = mergeFlow(merged, context.Flow)
 		trimBindings(mut context, context.Scope)
 		context.Scope --
 	}
@@ -4758,6 +4840,7 @@ fn checkResultMatch(context mut SemanticContext, node mut BodyNode) -> bool {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, node.Token.Start, node.End, "EV102", "match must handle both Ok and Err", "checker")
 		return false
 	}
+	context.Flow = merged
 	return returned
 }
 
@@ -4833,6 +4916,10 @@ fn checkLocalDeclaration(context mut SemanticContext, node mut BodyNode) -> bool
 			return false
 		}
 		if bindingType == "wide-number" { bindingType = "number"}
+		// A variable keeps ?*T, so it can become nil again.
+		let widened bool = declared == "" && node.Token.Value == "var" && index < len(values) && values[index].Narrowed
+		if widened { bindingType = "?" + bindingType}
+		if declared == "" && pointerType(bindingType) && index < len(values) { bindingType = fixPointerLiteral(mut context, "", ExpressionInfo{ Type: bindingType, Literal: values[index].Literal, Start: values[index].Start, End: values[index].End}).Type}
 		if index < len(values) && declared != "" && ! checkAssignment(mut context, declared, mut node.Operands, index, values[index]) {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, values[index].Start, values[index].End, "EV102", "cannot use " + values[index].Type + " as " + declared, "checker")
 			return false
@@ -4843,6 +4930,7 @@ fn checkLocalDeclaration(context mut SemanticContext, node mut BodyNode) -> bool
 		}
 		bind(mut context, names[index], bindingType, node.Token.Value == "var")
 		if names[index].Value != "_" { bindLiteral(mut context, group)}
+		if widened && names[index].Value != "_" { context.Flow = flowWith(context.Flow, mut variableFact(context, names[index].Value))}
 		var dynamic bool = declared == "any"
 		if declared == "" && len(node.Operands) == len(names) { dynamic = dynamicNode(context, node.Operands[index])}
 		if dynamic && names[index].Value != "_" { context.Bindings[findBinding(context, names[index].Value)].Dynamic = true}
@@ -4904,6 +4992,15 @@ fn checkCondition(context mut SemanticContext, node mut BodyNode) -> bool {
 	return false
 }
 
+// leaveLoop sets what is known after a loop whose condition became false.
+fn leaveLoop(context mut SemanticContext, before PointerFlow, condition BodyNode, body BodyNode) {
+	context.Flow = before
+	if condition.Kind != "missing" {
+		var facts[] PointerFact = pointerFacts(context, condition, false)
+		if len(facts) > 0 && ! leavesLoop(body) { context.Flow = flowWith(before, mut facts)}
+	}
+}
+
 fn checkLoop(context mut SemanticContext, node mut BodyNode) {
 	context.Scope ++
 	let scope i64 = context.Scope
@@ -4912,14 +5009,30 @@ fn checkLoop(context mut SemanticContext, node mut BodyNode) {
 			if node.Operands[0].Kind == "declare" { checkLocalDeclaration(mut context, mut node.Operands[0])
 			} else { checkSimpleStatement(mut context, mut node.Operands[0])}
 		}
+		let before PointerFlow = flowWithout(context.Flow, node)
+		context.Flow = before
 		if node.Operands[1].Kind == "missing" || checkCondition(mut context, mut node.Operands[1]) {
+			let inside PointerFlow = flowWith(before, mut pointerFacts(context, node.Operands[1], true))
+			// The step runs after the body, and before the next check.
+			context.Flow = flowWithout(inside, node.Operands[3])
 			if node.Operands[2].End <= context.SyntaxLimit{ checkSimpleStatement(mut context, mut node.Operands[2])}
+			context.Flow = inside
 			checkBlock(mut context, mut node.Operands[3])
 		}
+		leaveLoop(mut context, before, node.Operands[1], node.Operands[3])
 	} else if node.Kind == "for-condition" {
-		if checkCondition(mut context, mut node.Operands[0].Operands[0]) { checkBlock(mut context, mut node.Operands[1])}
+		let before PointerFlow = flowWithout(context.Flow, node)
+		context.Flow = before
+		if checkCondition(mut context, mut node.Operands[0].Operands[0]) {
+			context.Flow = flowWith(before, mut pointerFacts(context, node.Operands[0].Operands[0], true))
+			checkBlock(mut context, mut node.Operands[1])
+		}
+		leaveLoop(mut context, before, node.Operands[0].Operands[0], node.Operands[1])
 	} else {
+		let before PointerFlow = flowWithout(context.Flow, node)
+		context.Flow = before
 		checkBlock(mut context, mut node.Operands[0])
+		context.Flow = before
 	}
 	trimBindings(mut context, scope)
 	context.Scope --
@@ -4952,6 +5065,7 @@ fn checkSimpleStatement(context mut SemanticContext, node mut BodyNode) {
 				reject(mut context.Program, context.Function.Path, context.Function.Source, right[index].Start, right[index].End, "EV102", "assignment type mismatch", "checker")
 			}
 		}
+		context.Flow = flowWithout(context.Flow, node)
 	} else if node.Kind == "incdec" {
 		let expressions[] ExpressionInfo = checkExpressions(mut context, mut node.Operands)
 		let first ExpressionInfo = expressions[0]
@@ -5000,6 +5114,11 @@ fn checkCommaOKIndex(context mut SemanticContext, node mut BodyNode) -> Expressi
 		let wanted text = mapKey(base.Type)
 		checkMapKey(mut context, wanted, mut node.Operands[1], key)
 	}
+	// A missing key gives nil, whatever the map holds.
+	if pointerType(element) {
+		element = throughType(base, element)
+		if ! optionalPointer(element) { element = "?" + element}
+	}
 	let result ExpressionInfo = ExpressionInfo{ Type: "tuple(" + element + ",bool)", Start: base.Start, End: node.End}
 	node.Checked = result
 	return result
@@ -5036,7 +5155,7 @@ fn checkExpressionAs(context mut SemanticContext, node mut BodyNode, wanted text
 		context.LiteralType = ""
 		return checked
 	}
-	if wanted != "" && context.Program.HasDataTypes{ noteWanted(mut node, wanted)}
+	if wanted != "" && (context.Program.HasDataTypes || node.Kind == "binary") { noteWanted(mut node, wanted)}
 	return checkExpression(mut context, mut node)
 }
 
@@ -5313,6 +5432,10 @@ fn backingLiteral(node BodyNode, backing text) -> (text, bool) {
 fn checkAssignment(context mut SemanticContext, wanted text, nodes mut []BodyNode, index i64, given ExpressionInfo) -> bool {
 	var got ExpressionInfo = given
 	if erasesWriteCallback(wanted, got.Type) { return false}
+	if pointerType(got.Type) { got = fixPointerLiteral(mut context, wanted, got)}
+	if pointerType(wanted) && (got.Type == "any" || pointerType(got.Type)) {
+		return checkPointerValue(mut context, wanted, index < len(nodes) && nilNode(nodes[index]), got)
+	}
 	if got.Literal > 0 {
 		fixLiteral(mut context, got.Literal, wanted, got.Start, 0)
 		if got.Type == "number" { got.Type = literalType(context, got.Literal)}
@@ -5819,11 +5942,15 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 			let written, typed = genericTypeName(mut context, node)
 			if typed { return written}
 		}
-		let resolved ExpressionInfo = resolveName(mut context, token.Value, token.Start, node.End)
+		var resolved ExpressionInfo = resolveName(mut context, token.Value, token.Start, node.End)
+		if node.AssignTarget && resolved.Narrowed{ resolved.Type = "?" + resolved.Type; resolved.Narrowed = false}
 		if len(node.TypeArguments) > 0 { return specializeGenericCallable(mut context, resolved, node.TypeArguments, [] ExpressionInfo{})}
 		return resolved
 	}
+	if node.Kind == "binary" && node.Operators[0].Value == "??" { return checkCoalesce(mut context, mut node)}
 	if node.Kind == "binary" {
+		// The right side of && runs when the left is true, of || when false.
+		let outside PointerFlow = context.Flow
 		node.FixedOperations = [] i64 {}
 		node.GenericOperations = [] text {}
 		// Inside a literal expression in an i64 context, everything
@@ -5845,6 +5972,9 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 			var rightNode BodyNode = node.Operands[index + 1]
 			let operator FrontToken = node.Operators[index]
 			let shift bool = shiftOperator(operator.Value)
+			if context.Optionals && (operator.Value == "&&" || operator.Value == "||") {
+				context.Flow = flowWith(outside, mut operatorFacts(context, node, index, operator.Value == "&&"))
+			}
 			var right ExpressionInfo
 			if index == 0 && leftFirst {
 				right = first
@@ -5861,6 +5991,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 			} else if result.Type == "wide-number" { checkIntegerLiteral(mut context, mut node.Operands[0], "i32")}
 			node.Operands[index + 1] = rightNode
 			if(operator.Value == "==" || operator.Value == "!=") && result.Type != right.Type{
+				if index == 0 { checkNilComparison(mut context, node.Operands[0], rightNode, result, right)}
 				if widensEnum(context.Program, result.Type, right.Type) {
 					right = ExpressionInfo{ Type: result.Type, Start: right.Start, End: right.End}
 				} else if widensEnum(context.Program, right.Type, result.Type) {
@@ -5914,6 +6045,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 			}
 			node.GenericOperations = append(node.GenericOperations, parameter)
 		}
+		context.Flow = outside
 		node.ConstantInt = constant
 		node.ConstantIntKnown = known
 		node.ConstantWide = wideConstant
@@ -5923,7 +6055,8 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 	if node.Kind == "parentheses" {
 		// Preserve the child's metadata when giving the enclosing expression its span.
 		let inner ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
-		return ExpressionInfo{ Type: inner.Type, Name: inner.Name, Binding: inner.Binding, Start: token.Start, End: node.End, Assignable: inner.Assignable, Mutable: inner.Mutable, Literal: inner.Literal}
+		return ExpressionInfo{ Type: inner.Type, Name: inner.Name, Binding: inner.Binding, Start: token.Start, End: node.End, Assignable: inner.Assignable, Mutable: inner.Mutable, Literal: inner.Literal,
+			ReadOnly: inner.ReadOnly, Demoted: inner.Demoted, Narrowed: inner.Narrowed}
 	}
 	if node.Kind == "call" {
 		if context.Program.HasDataTypes{
@@ -5967,6 +6100,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		}
 		callable = specializeGenericCallable(mut context, callable, named.TypeArguments, arguments)
 		checkWriteGrants(mut context, callable, mut node.Operands[1:])
+		checkPointerArguments(mut context, mut node.Operands[1:])
 		node.Operands[0].Checked.TypeBindings = callable.TypeBindings
 		if contains(callable.Binding, ".") && ! callable.Assignable{
 			context.Program.References = append(context.Program.References, DirectReference{
@@ -6053,9 +6187,9 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		// An element of a fixed array is written through the array, so a
 		// let array or an array parameter is read-only (M55-EQ-05).
 		if fixed && node.Kind == "index" {
-			return ExpressionInfo{ Type: element, Start: base.Start, End: node.End, Assignable: true, Mutable: base.Mutable, ArrayElement: true}
+			return throughBase(base, ExpressionInfo{ Type: element, Start: base.Start, End: node.End, Assignable: true, Mutable: base.Mutable, ArrayElement: true})
 		}
-		return ExpressionInfo{ Type: element, Start: base.Start, End: node.End, Assignable: true, Mutable: true}
+		return throughBase(base, ExpressionInfo{ Type: element, Start: base.Start, End: node.End, Assignable: true, Mutable: true})
 	}
 	if node.Kind == "function" { return checkFunctionLiteral(mut context, mut node)}
 	if node.Kind == "type" {
@@ -6406,6 +6540,7 @@ fn checkTypeOperand(context mut SemanticContext, node mut BodyNode) {
 
 // sourceName is a type as this file writes it: without its own module's name.
 fn sourceName(unit UnitInfo, name text) -> text {
+	if pointerType(name) { return pointerMark(name) + sourceName(unit, PointerTarget(name))}
 	if contains(name, "<") { return displayType(unit, name)}
 	if prefixName(name) == unit.Module{ return finalName(name)}
 	return name
@@ -6423,7 +6558,7 @@ fn refusedMapKey(context mut SemanticContext, key text) -> text {
 		}
 	}
 	let declared text = typeKey(mut context.Program, context.Unit, key)
-	if key == "any" || hasPrefix(key, "*") || (declared != "" && context.Program.Records[declared]) {
+	if key == "any" || pointerType(key) || (declared != "" && context.Program.Records[declared]) {
 		return "map key must be text, bool, an integer or an enum, not " + sourceName(context.Unit, key)
 	}
 	return ""
@@ -6474,16 +6609,13 @@ fn unsignedMember(context SemanticContext, value text) -> text {
 
 fn checkUnary(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo{
 	let operator FrontToken = node.Token
+	if operator.Value == "&" { return checkAddress(mut context, mut node)}
 	let inner ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
+	if operator.Value == "*" { return checkDereference(mut context, operator, fixPointerLiteral(mut context, "", inner))}
 	var resultType text = inner.Type
 	if operator.Value == "!" {
 		if ! assignable("bool", inner.Type) { reject(mut context.Program, context.Function.Path, context.Function.Source, inner.Start, inner.End, "EV102", "operator ! requires bool", "checker")}
 		resultType = "bool"
-	} else if operator.Value == "&" {
-		if ! inner.Mutable{ reject(mut context.Program, context.Function.Path, context.Function.Source, inner.Start, inner.End, "EV102", "cannot take the address of a let binding", "checker")}
-		resultType = "*" + inner.Type
-	} else if operator.Value == "*" {
-		if hasPrefix(inner.Type, "*") { resultType = inner.Type[1:]} else { resultType = "any"}
 	} else if ! numericFor(context, inner.Type) && inner.Type != "wide-number" {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, inner.Start, inner.End, "EV102", "numeric unary operator requires a number", "checker")
 	} else if operator.Value == "-" && unsignedMember(context, inner.Type) != "" {
@@ -6530,7 +6662,14 @@ fn checkSelect(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo
 	if first.Kind == "name" && first.Token.Value != "true" && first.Token.Value != "false" && findBinding(context, first.Token.Value) < 0 {
 		return resolveDeclaration(mut context, qualifiedBodyName(node), first.Token.Start, node.End,-1)
 	}
-	let base ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
+	var base ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
+	if pointerType(base.Type) {
+		// p.field is (*p).field.
+		let star FrontToken = FrontToken{ Kind: "*", Class: "symbol", Value: "*", Start: base.Start, End: base.Start}
+		base = checkDereference(mut context, star, base)
+		if context.Program.Failed{ return ExpressionInfo{ Type: "any", Start: base.Start, End: node.End}}
+		node.Operands[0] = BodyNode{ Kind: "unary", Token: star, End: node.Operands[0].End, Operands: [] BodyNode{ node.Operands[0]}, Checked: base}
+	}
 	return selectExpression(mut context, base, node.Token.Value, node.Token.Start, node.Token.End)
 }
 
@@ -6560,12 +6699,15 @@ fn checkFunctionLiteral(context mut SemanticContext, node mut BodyNode) -> Expre
 	context.Function = FunctionInfo{ Path: saved.Path, Source: saved.Source,
 		Module: saved.Module, Name: saved.Name, Results: node.Results}
 	context.Lambda ++
+	let outside PointerFlow = context.Flow
+	context.Flow.Dead = false
 	addParameters(mut context, node.Params, context.Scope + 1)
 	let returned bool = checkBlock(mut context, mut node.Operands[0])
 	if len(node.Results) > 0 && ! returned {
 		reject(mut context.Program, saved.Path, saved.Source, node.End - 1, node.End, "EV102", "missing return", "checker")
 	}
 	context.Lambda --
+	context.Flow = outside
 	context.Function = saved
 	context.CatchDepth = catchDepth
 	context.FinallyDepth = finallyDepth
@@ -6584,9 +6726,17 @@ fn bindingExpression(context mut SemanticContext, index i64, name text, start i6
 	if context.Lambda > binding.Lambda && binding.Mutable{
 		reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "closure cannot capture a mutable binding", "checker")
 	}
+	if context.Lambda > binding.Lambda && binding.WriteGrant && ! hasPrefix(binding.Type, "[]") {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "closure cannot capture the mut parameter " + name, "checker")
+	}
 	var type text = binding.Type
 	if binding.Literal > 0 { type = literalType(context, binding.Literal)}
-	return ExpressionInfo{ Type: type, Name: name, Start: start, End: end, Assignable: true, Mutable: binding.Mutable, Binding: raw.Decimal(binding.Start), Literal: binding.Literal}
+	let narrowed bool = context.Optionals && optionalPointer(type) && knownPointer(context.Flow, binding.Start)
+	if narrowed { type = type[1:]}
+	var root text = ""
+	if binding.ReadOnly{ root = name}
+	return ExpressionInfo{ Type: type, Name: name, Start: start, End: end, Assignable: true, Mutable: binding.Mutable, Binding: raw.Decimal(binding.Start), Literal: binding.Literal,
+		ReadOnly: root, Narrowed: narrowed}
 }
 
 fn resolveDeclaration(context mut SemanticContext, name text, start i64, end i64, fieldStart i64) -> ExpressionInfo{
@@ -6743,7 +6893,7 @@ fn inferGenericType(pattern text, actual text, parameters map[text] bool, bindin
 		if literalNumber(actual) { return numeric(bindings[pattern])}
 		return assignable(bindings[pattern], concrete) && assignable(concrete, bindings[pattern])
 	}
-	if hasPrefix(pattern, "*") && hasPrefix(actual, "*") { return inferGenericType(pattern[1:], actual[1:], parameters, bindings)}
+	if pointerType(pattern) && pointerType(actual) { return inferGenericType(PointerTarget(pattern), PointerTarget(actual), parameters, bindings)}
 	if hasPrefix(pattern, "mut ") || hasPrefix(actual, "mut ") {
 		return hasPrefix(pattern, "mut ") && hasPrefix(actual, "mut ") && inferGenericType(pattern[4:], actual[4:], parameters, bindings)
 	}
@@ -6786,7 +6936,7 @@ fn inferGenericType(pattern text, actual text, parameters map[text] bool, bindin
 
 fn substituteGenericType(value text, bindings map[text] text) -> text {
 	if bindings[value] != "" { return bindings[value]}
-	if hasPrefix(value, "*") { return "*" + substituteGenericType(value[1:], bindings)}
+	if pointerType(value) { return pointerMark(value) + substituteGenericType(PointerTarget(value), bindings)}
 	if hasPrefix(value, "mut ") { return "mut " + substituteGenericType(value[4:], bindings)}
 	if hasPrefix(value, "...") { return "..." + substituteGenericType(value[3:], bindings)}
 	if hasPrefix(value, "[]") { return "[]" + substituteGenericType(value[2:], bindings)}
@@ -6899,12 +7049,21 @@ fn plainOrWritableSlice(value text) -> bool {
 	return hasPrefix(grantedArgumentType(value), "[]")
 }
 
+// grantsWrite reports a mut parameter inside a type. The mut of *mut T is
+// part of the pointer type.
+fn grantsWrite(type text) -> bool {
+	for var index = 1; index + 4 < len(type); index ++ {
+		if type[index] == 'm' && type[index - 1] != '*' && ! typeNameByte(type[index - 1]) && type[index: index + 4] == "mut " { return true}
+	}
+	return false
+}
+
 fn erasesWriteCallback(wanted text, got text) -> bool {
-	if wanted == "any" || wanted == "interface" { return contains(got, "mut ")}
+	if wanted == "any" || wanted == "interface" { return hasPrefix(got, "mut ") || grantsWrite(got)}
 	if(got == "any" || got == "interface") && hasPrefix(wanted, "fn(") {
 		let parameters[] text = functionParameters(wanted)
 		for var index = 0; index < len(parameters); index ++ {
-			if plainOrWritableSlice(parameters[index]) || contains(parameters[index], "mut ") { return true}
+			if plainOrWritableSlice(parameters[index]) || hasPrefix(parameters[index], "mut ") || grantsWrite(parameters[index]) { return true}
 		}
 	}
 	return false
@@ -6974,7 +7133,7 @@ fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mu
 			return ExpressionInfo{ Type: "any", Start: start, End: end}
 		}
 		requireDefault(mut context, arguments[0].Type[5:], start, end, "")
-		return ExpressionInfo{ Type: "*" + arguments[0].Type[5:], Start: start, End: end}
+		return ExpressionInfo{ Type: "*mut " + arguments[0].Type[5:], Start: start, End: end}
 	}
 	if callable.Type == "builtin:typeName" {
 		if len(arguments) != 1 || ! referenceType(arguments[0].Type) {
@@ -7152,13 +7311,7 @@ fn selectExpression(context mut SemanticContext, base ExpressionInfo, field text
 		return ExpressionInfo{ Type: "any", Start: base.Start, End: end}
 	}
 	let fieldType text = recordField(mut context.Program, context.Unit, base.Type, field)
-	if fieldType != "" { return ExpressionInfo{ Type: fieldType, Name: base.Name + "." + field, Start: base.Start, End: end, Assignable: true, Mutable: true}}
-	if hasPrefix(base.Type, "*") && recordField(mut context.Program, context.Unit, base.Type[1:], field) != "" {
-		var name text = "pointer"
-		if base.Name != "" { name = base.Name}
-		reject(mut context.Program, context.Function.Path, context.Function.Source, base.Start, end, "EV102", name + " is a pointer; read the field with (*" + name + ")." + field, "checker")
-		return ExpressionInfo{ Type: "any", Start: base.Start, End: end}
-	}
+	if fieldType != "" { return throughBase(base, ExpressionInfo{ Type: fieldType, Name: base.Name + "." + field, Start: base.Start, End: end, Assignable: true, Mutable: true})}
 	return resolveDeclaration(mut context, base.Name + "." + field, base.Start, end, start)
 }
 
@@ -7461,7 +7614,7 @@ fn expandTypeValue(program mut FrontProgram, unit UnitInfo, value text, bindings
 		if ! acceptsWriteGrant(mut program, unit, element) { reject(mut program, unit.Path, unit.Source, start, end, "EV102", "mut requires a slice parameter or a record parameter", "checker")}
 		return "mut " + element
 	}
-	if hasPrefix(value, "*") { return "*" + expandTypeValue(mut program, unit, value[1:], bindings, active, start, end)}
+	if pointerType(value) { return pointerMark(value) + expandTypeValue(mut program, unit, PointerTarget(value), bindings, active, start, end)}
 	if hasPrefix(value, "...") { return "..." + expandTypeValue(mut program, unit, value[3:], bindings, active, start, end)}
 	if hasPrefix(value, "[") {
 		var close i64 = 1
@@ -7638,6 +7791,7 @@ fn pushBinding(context mut SemanticContext, incoming BindingInfo) {
 	}
 	context.BindingCount ++
 	context.BindingIndex[binding.Name] = context.BindingCount
+	if optionalPointer(binding.Type) { context.Optionals = true}
 }
 
 // _ discards a value, so it names nothing and can appear again.
@@ -7683,7 +7837,13 @@ fn requireMutable(context mut SemanticContext, expression ExpressionInfo) {
 
 // sameElement compares types inside a collection, pointer or function type,
 // where an integer does not widen because its storage differs (M71-TY-12).
-fn sameElement(wanted text, got text) -> bool { return assignable(wanted, got) && !(wanted != got && concreteInteger(wanted) && concreteInteger(got))}
+// Pointers inside match exactly: a []*T that is also a []*mut T would let a
+// *T be stored where a *mut T is read.
+fn sameElement(wanted text, got text) -> bool {
+	if wanted == got { return true}
+	if pointerType(wanted) && pointerType(got) { return pointerMark(wanted) == pointerMark(got) && sameElement(PointerTarget(wanted), PointerTarget(got))}
+	return assignable(wanted, got) && !(concreteInteger(wanted) && concreteInteger(got))
+}
 
 fn assignable(wanted text, got text) -> bool {
 	if wanted == got { return true}
@@ -7701,7 +7861,7 @@ fn assignable(wanted text, got text) -> bool {
 	if wantedLength > 0 || fixedArrayLength(got) > 0 {
 		return wantedLength == fixedArrayLength(got) && sameElement(wanted[wantedLength:], got[wantedLength:])
 	}
-	if hasPrefix(wanted, "*") && hasPrefix(got, "*") { return sameElement(wanted[1:], got[1:])}
+	if pointerType(wanted) && pointerType(got) { return pointerAssignable(wanted, got)}
 	if hasPrefix(wanted, "map[") && hasPrefix(got, "map[") {
 		return sameElement(mapKey(wanted), mapKey(got)) && sameElement(indexedType(wanted), indexedType(got))
 	}
@@ -7905,8 +8065,9 @@ fn semanticPrecedence(operator text) -> i64 {
 	if operator == "||" { return 1}
 	if operator == "&&" { return 2}
 	if operator == "==" || operator == "!=" || operator == "<" || operator == "<=" || operator == ">" || operator == ">=" { return 3}
-	if operator == "+" || operator == "-" || operator == "|" || operator == "^" { return 4}
-	if operator == "*" || operator == "/" || operator == "%" || operator == "<<" || operator == ">>" || operator == "&" || operator == "&^" { return 5}
+	if operator == "??" { return 4}
+	if operator == "+" || operator == "-" || operator == "|" || operator == "^" { return 5}
+	if operator == "*" || operator == "/" || operator == "%" || operator == "<<" || operator == ">>" || operator == "&" || operator == "&^" { return 6}
 	return 0
 }
 

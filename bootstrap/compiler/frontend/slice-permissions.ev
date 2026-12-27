@@ -174,7 +174,7 @@ fn directSliceRoots(origins mut []SliceOrigin) -> [] SliceOrigin{
 fn sliceValueRoots(state SlicePermissions, node BodyNode) -> [] SliceOrigin{
 	if node.Checked == nil || node.Checked.Type == "text" || node.Checked.IntegerParameter != "" ||
 	(!referenceType(node.Checked.Type) && node.Checked.Type != "any") { return[] SliceOrigin{}}
-	if hasPrefix(node.Checked.Type, "*") || fixedArrayLength(node.Checked.Type) > 0 && ! sliceElementSharesReferences(node.Checked.Type) {
+	if pointerType(node.Checked.Type) || fixedArrayLength(node.Checked.Type) > 0 && ! sliceElementSharesReferences(node.Checked.Type) {
 		return[] SliceOrigin{}
 	}
 	if node.Kind == "parentheses" { return sliceValueRoots(state, node.Operands[0])}
@@ -293,7 +293,7 @@ fn checkSliceNode(context mut SemanticContext, state mut SlicePermissions, node 
 			rejectSliceAccess(mut context, sliceSlotRoots(state, target), target, "cannot write through")
 		}
 	}
-	if node.Kind == "unary" && node.Token.Value == "&" {
+	if node.Kind == "unary" && node.Token.Value == "&" && node.Operands[0].Kind == "name" {
 		let target BodyNode = node.Operands[0]
 		rejectSliceAccess(mut context, sliceSlotRoots(state, target), target, "cannot take a writable address through")
 		rejectSliceAccess(mut context, sliceValueRoots(state, target), target, "cannot take the address of an alias of")
@@ -323,7 +323,7 @@ fn checkSliceNode(context mut SemanticContext, state mut SlicePermissions, node 
 fn sliceElementSharesReferences(value text) -> bool {
 	var element text = indexedType(value)
 	for hasPrefix(element, "[") && ! hasPrefix(element, "[]") { element = indexedType(element)}
-	return element == "any" || element != "text" && referenceType(element) && ! hasPrefix(element, "*")
+	return element == "any" || element != "text" && referenceType(element) && ! pointerType(element)
 }
 
 fn checkSliceStorage(context mut SemanticContext, state SlicePermissions, node BodyNode) {
@@ -454,7 +454,7 @@ fn bindVariantRoots(context SemanticContext, state mut SlicePermissions, value B
 		let record RecordInfo = context.Program.RecordDecls[value.Checked.Type]
 		for var index = 0; index < len(arm.Names); index ++ {
 			let type text = record.Fields[record.Variants[arm.Variant].First + index].Type
-			if type != "text" && referenceType(type) && ! hasPrefix(type, "*") { setSliceRoots(mut state, raw.Decimal(arm.Names[index].Start), mut roots)}
+			if type != "text" && referenceType(type) && ! pointerType(type) { setSliceRoots(mut state, raw.Decimal(arm.Names[index].Start), mut roots)}
 		}
 	}
 }

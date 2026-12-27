@@ -1,0 +1,113 @@
+module main
+use std.cli
+
+// Optional pointers, cases 7430 to 7434: ?*T, nil checks and ??.
+
+type Node struct {
+	Value i64
+	Next ?*Node
+}
+
+type Tree struct {
+	Key i64
+	Left ?*mut Tree
+	Right ?*mut Tree
+}
+
+fn show(label text, value i64) { cli.Out($"${label} ${value}\n")}
+
+fn sum(list ?*Node) -> i64 {
+	var total i64 = 0
+	var node = list
+	for node != nil {
+		total += node.Value
+		node = node.Next
+	}
+	return total
+}
+
+fn first(list ?*Node) -> i64 {
+	if list == nil { return-1}
+	return list.Value
+}
+
+fn find(list ?*Node, value i64) -> bool {
+	var node = list
+	for node != nil && node.Value != value { node = node.Next}
+	return node != nil
+}
+
+fn small(node ?*Node) -> bool {
+	if node == nil || node.Value > 1 { return false}
+	return node.Value == 1
+}
+
+fn second(node Node) -> i64 {
+	let next = node.Next
+	if next != nil { return next.Value} else { return 0}
+}
+
+fn insert(tree ?*mut Tree, key i64) -> *mut Tree{
+	if tree == nil { return&mut Tree{ Key: key}}
+	if key < tree.Key{ tree.Left = insert(tree.Left, key)} else { tree.Right = insert(tree.Right, key)}
+	return tree
+}
+
+fn walk(tree ?*Tree) {
+	if tree != nil {
+		walk(tree.Left)
+		cli.Out($"${tree.Key} ")
+		walk(tree.Right)
+	}
+}
+
+fn fallback(label text) -> *Node{
+	cli.Out(label + " ")
+	return&Node{ Value: 7}
+}
+
+fn pick(a ?*Node, b ?*Node) -> i64 { return(a ?? b ?? fallback("made")).Value}
+
+fn main() -> i32 {
+	let list =&Node{ Value: 1, Next: &Node{ Value: 2, Next: &Node{ Value: 3}}}
+	show("sum", sum(list) + sum(nil))
+	show("first", first(list) + first(nil))
+	cli.Out($"find ${find(list, 3)} ${find(list, 4)} ${find(nil, 1)}\n")
+	cli.Out($"small ${small(list)} ${small(list.Next)} ${small(nil)}\n")
+	show("second", second(*list))
+
+	var tree ?*mut Tree = nil
+	let keys = [] i64 { 5, 2, 8, 1, 9}
+	for var index = 0; index < len(keys); index ++ { tree = insert(tree, keys[index])}
+	walk(tree)
+	cli.Out("\n")
+
+	// ?? evaluates its right side only for nil.
+	show("left", pick(list, nil))
+	show("middle", pick(nil, list.Next))
+	show("right", pick(nil, nil))
+	cli.Out($"equal ${list.Next ?? list == list} ${nil == list.Next || list.Next ?? list != list}\n")
+
+	// Without a value, ?*T is nil: a variable, a field, an element.
+	var none ?*Node
+	let made = make([]?*Node, 2)
+	let named = map[text]?*Node{ "a": list}
+	cli.Out($"zero ${none == nil} ${Tree{}.Left == nil} ${made[1] == nil} ${named["b"] == nil} ${named["a"] == nil}\n")
+
+	// A lookup of a *T gives a ?*T.
+	let known = map[text]*Node{ "a": list}
+	let hit, found = known["a"]
+	let miss, other = known["b"]
+	if hit != nil { show("hit", hit.Value)}
+	cli.Out($"miss ${found} ${other} ${miss == nil}\n")
+
+	// A loop that ends on a non-nil pointer, and a check inside a switch.
+	for none == nil { none =&Node{ Value: 4}}
+	show("loop", none.Value)
+	switch list.Value{
+		case 1: if hit == nil { return 1}
+			default: return 2
+	}
+	show("switch", hit.Value)
+	return 0
+}

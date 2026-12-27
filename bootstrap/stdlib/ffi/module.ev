@@ -29,7 +29,10 @@ type Status enum<i32> {
 // Value is an argument or a result with its C type's width: char is i8,
 // unsigned char u8, short i16, int i32, unsigned int u32, long and long
 // long i64, size_t u64, ssize_t and ptrdiff_t i64 (M71-LIB-03). A call that
-// returns nothing, or fails, has the value None.
+// returns nothing, or fails, has the value None. An Out argument is a C
+// pointer to one integer, *T in the signature: C reads the variable's value
+// and changes it before Invoke returns. C gets the address of a copy, so it
+// cannot keep the pointer.
 type Value enum {
 	None
 	I8(value i8)
@@ -40,6 +43,14 @@ type Value enum {
 	U16(value u16)
 	U32(value u32)
 	U64(value u64)
+	I8Out(target *mut i8)
+	I16Out(target *mut i16)
+	I32Out(target *mut i32)
+	I64Out(target *mut i64)
+	U8Out(target *mut u8)
+	U16Out(target *mut u16)
+	U32Out(target *mut u32)
+	U64Out(target *mut u64)
 }
 
 type Result struct {
@@ -69,7 +80,25 @@ fn Invoke(grant authority.Capability, binding Binding, arguments[] Value) -> Res
 	// The runner checks the grant and the binding first, and accepts no
 	// signature with six arguments.
 	if ! matches { words = make([] i64, 6)}
-	return resultOf(binding.Signature, raw.CInvoke(grant, binding, words, Handle{}))
+	let answer returned = raw.CInvoke(grant, binding, words, Handle{})
+	if answer.Outcome == Status.Ok{
+		// The caller allowed these writes with &mut.
+		for var index = 0; index < len(arguments); index ++ {
+			let value = arguments[index]
+			match value {
+				I8Out(target) {*target = i8(words[index])}
+				I16Out(target) {*target = i16(words[index])}
+				I32Out(target) {*target = i32(words[index])}
+				I64Out(target) {*target = words[index]}
+				U8Out(target) {*target = u8(words[index])}
+				U16Out(target) {*target = u16(words[index])}
+				U32Out(target) {*target = u32(words[index])}
+				U64Out(target) {*target = unsignedWord(words[index])}
+				default {}
+			}
+		}
+	}
+	return resultOf(binding.Signature, answer)
 }
 
 fn InvokeHandle(grant authority.Capability, binding Binding, handle Handle) -> Result{
@@ -105,6 +134,14 @@ fn wordAt(values[] Value, index i64) -> (text, i64) {
 		U16(number) { return "u16", number}
 		U32(number) { return "u32", number}
 		U64(number) { return "u64", signedWord(number)}
+		I8Out(target) { return "*i8", *target}
+		I16Out(target) { return "*i16", *target}
+		I32Out(target) { return "*i32", *target}
+		I64Out(target) { return "*i64", *target}
+		U8Out(target) { return "*u8", *target}
+		U16Out(target) { return "*u16", *target}
+		U32Out(target) { return "*u32", *target}
+		U64Out(target) { return "*u64", signedWord(*target)}
 	}
 }
 

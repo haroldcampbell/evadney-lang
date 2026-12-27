@@ -300,7 +300,8 @@ fn TestM55EQ03ManifestRunFailure() {
 // the maintained reference examples use them, but no suite did.
 fn TestM55EQ01BuiltinForms() {
 	fixture_support.Stage("m55/eq", "eq")
-	expect(onVM("eq/builtins.ev", "builtins", [] text {}), fixture_support.ReadFixtureText("eq/builtins.stdout"), "", 0)
+	fixture_support.Stage("m74-pointers/adapted/m55/eq", "m74-eq")
+	expect(onVM("m74-eq/builtins.ev", "builtins", [] text {}), fixture_support.ReadFixtureText("eq/builtins.stdout"), "", 0)
 }
 
 fn TestM55EQ01BuiltinDiagnostics() {

@@ -5,6 +5,7 @@ use compiler.diagnostics
 // element behind a slice or map belongs to the collection instead.
 fn requireRecordWrite(context mut SemanticContext, target BodyNode) {
 	let root BodyNode = recordRoot(target)
+	if dereference(root) { requirePointerWrite(mut context, root.Operands[0].Checked)}
 	if ! context.Program.RecordsAudit && root.Kind == "name" && root.Checked != nil && context.Program.Records[root.Checked.Type]{
 		let index i64 = findBinding(context, root.Token.Value)
 		if index >= 0 {
@@ -45,6 +46,19 @@ fn recordGrant(context mut SemanticContext, argument BodyNode, previous[] text) 
 	let name text = root.Token.Value
 	let index i64 = findBinding(context, name)
 	let detail diagnostics.Detail = diagnostics.Detail{ Kind: "record.permission.place"}
+	if dereference(root) {
+		// The place is behind a pointer, whose type decides.
+		if ! requirePointerWrite(mut context, root.Operands[0].Checked) { return ""}
+		let pointer BodyNode = unparenthesized(root.Operands[0])
+		var key text = "*" + raw.Decimal(pointer.Token.Start) + "." + path
+		if pointer.Kind == "name" { key = "*" + pointer.Checked.Binding + "." + path}
+		for var at = 0; at < len(previous); at ++ {
+			if hasPrefix(key, previous[at]) || hasPrefix(previous[at], key) {
+				rejectType(mut context, span, pointerName(pointer.Checked) + " is passed as mut twice in one call", diagnostics.Detail{ Kind: "record.permission.overlap"})
+			}
+		}
+		return key
+	}
 	if root.Kind != "name" || root.Checked == nil || index < 0 {
 		rejectType(mut context, span, "mut requires a writable record place", detail)
 	} else {

@@ -1,0 +1,48 @@
+module main
+use std.authority
+use std.cli
+use std.enums
+use std.ffi
+
+// Case 7450: verify-darwin.py calls native-fixture.c with out-parameters.
+
+type ForeignScope enum<authority.Scope> { C: "ffi.c"}
+
+fn call(symbol text, signature text, arguments[] ffi.Value) -> ffi.Result{
+	let grant, _ = authority.Request(ForeignScope.C)
+	return ffi.Invoke(grant, ffi.Binding{ Library: "fixture", ABI: "1.0.0", Symbol: symbol, Signature: signature}, arguments)
+}
+
+fn status(value ffi.Value) -> i32 {
+	match value {
+		I32(number) { return number}
+		default { return 99}
+	}
+}
+
+fn main() -> i32 {
+	var quotient i32 = 0
+	var rest i32 = 0
+	let divide = "(i32,i32,*i32,*i32)->i32"
+	var result = call("divide", divide, [] ffi.Value{ ffi.Value.I32(17), ffi.Value.I32(5), ffi.Value.I32Out(&mut quotient), ffi.Value.I32Out(&mut rest)})
+	cli.Out($"${status(result.Value)} ${quotient} ${rest}\n")
+	// C reports a failure and leaves one of the two unchanged.
+	result = call("divide", divide, [] ffi.Value{ ffi.Value.I32(17), ffi.Value.I32(0), ffi.Value.I32Out(&mut quotient), ffi.Value.I32Out(&mut rest)})
+	cli.Out($"${status(result.Value)} ${quotient} ${rest}\n")
+	var a i8 = 7
+	var b u8 = 5
+	var c i16 =-32767
+	var d u16 = 0
+	call("narrow_out", "(*i8,*u8,*i16,*u16)->void", [] ffi.Value{ ffi.Value.I8Out(&mut a), ffi.Value.U8Out(&mut b), ffi.Value.I16Out(&mut c), ffi.Value.U16Out(&mut d)})
+	var e u32 = 0
+	var f i64 = 9223372036854775807
+	var g u64 = 0
+	call("wide_out", "(*u32,*i64,*u64)->void", [] ffi.Value{ ffi.Value.U32Out(&mut e), ffi.Value.I64Out(&mut f), ffi.Value.U64Out(&mut g)})
+	cli.Out($"${a} ${b} ${c} ${d} ${e} ${f} ${g}\n")
+	// Another width, a plain argument, and a signature the policy lacks.
+	let wrong = call("wide_out", "(*u32,*i64,*u64)->void", [] ffi.Value{ ffi.Value.I32Out(&mut rest), ffi.Value.I64Out(&mut f), ffi.Value.U64Out(&mut g)})
+	let plain = call("wide_out", "(*u32,*i64,*u64)->void", [] ffi.Value{ ffi.Value.U32(1), ffi.Value.I64Out(&mut f), ffi.Value.U64Out(&mut g)})
+	let unlisted = call("divide", "(i32,i32,*i32,i64)->i32", [] ffi.Value{ ffi.Value.I32(1), ffi.Value.I32(1), ffi.Value.I32Out(&mut quotient), ffi.Value.I64(0)})
+	cli.Out($"${enums.Value(wrong.Outcome)} ${enums.Value(plain.Outcome)} ${enums.Value(unlisted.Outcome)} ${rest} ${g}\n")
+	return 0
+}

@@ -40,8 +40,8 @@ fn checkIndexedValue(context mut SemanticContext, node BodyNode, base Expression
 	var message text = "cannot index "
 	if slicing { message = "cannot slice "}
 	message += indexTypeName(context, valueType)
-	if hasPrefix(valueType, "*") {
-		if indexableType(valueType[1:]) {
+	if pointerType(valueType) {
+		if indexableType(PointerTarget(valueType)) {
 			message += "; dereference the pointer first, as in (*p)[i]"
 		} else { message += "; use a slice for indexed data"}
 	}

@@ -1,0 +1,362 @@
+module compiler.frontend
+use compiler.diagnostics
+
+// Pointers (M74). *T reads and *mut T also writes; ?*T and ?*mut T may be
+// nil. A pointer refers to a whole variable or to an allocation made with
+// &T{...} or new(T). p.field stands for (*p).field: the checker writes the
+// dereference into the tree, so later passes see only explicit ones.
+
+// PointerTarget is the T of a pointer type, or "" for any other type.
+fn PointerTarget(type text) -> text {
+	var start i64 = 0
+	if hasPrefix(type, "?") { start = 1}
+	if len(type) <= start || type[start] != '*' { return ""}
+	start ++
+	if hasPrefix(type[start:], "mut ") { start += 4}
+	return type[start:]
+}
+
+fn pointerType(type text) -> bool { return hasPrefix(type, "*") || hasPrefix(type, "?*")}
+
+fn optionalPointer(type text) -> bool { return hasPrefix(type, "?*")}
+
+fn writablePointer(type text) -> bool { return hasPrefix(type, "*mut ") || hasPrefix(type, "?*mut ")}
+
+// pointerMark is what a pointer type writes before its target.
+fn pointerMark(type text) -> text { return type[: len(type) - len(PointerTarget(type))]}
+
+fn readOnlyPointer(type text) -> text {
+	if optionalPointer(type) { return "?*" + PointerTarget(type)}
+	return "*" + PointerTarget(type)
+}
+
+// pointerAssignable: *mut T becomes *T and *T becomes ?*T, never the reverse.
+// Writing through a *mut T could store any T, so its target must match.
+fn pointerAssignable(wanted text, got text) -> bool {
+	if optionalPointer(got) && ! optionalPointer(wanted) { return false}
+	if writablePointer(wanted) && ! writablePointer(got) { return false}
+	let target text = PointerTarget(wanted)
+	let source text = PointerTarget(got)
+	if ! writablePointer(wanted) && pointerType(target) && pointerType(source) { return pointerAssignable(target, source)}
+	return sameElement(target, source)
+}
+
+fn nilNode(node BodyNode) -> bool {
+	if node.Kind == "parentheses" { return nilNode(node.Operands[0])}
+	return node.Kind == "name" && node.Token.Value == "nil"
+}
+
+fn unparenthesized(node BodyNode) -> BodyNode{
+	var inner BodyNode = node
+	for inner.Kind == "parentheses" { inner = inner.Operands[0]}
+	return inner
+}
+
+fn dereference(node BodyNode) -> bool { return node.Kind == "unary" && node.Token.Value == "*"}
+
+fn nilMessage(context SemanticContext, type text) -> text {
+	let name text = sourceName(context.Unit, type)
+	return name + " cannot be nil; use ?" + name + " for a pointer that may be missing"
+}
+
+fn rejectPointer(context mut SemanticContext, info ExpressionInfo, message text) {
+	reject(mut context.Program, context.Function.Path, context.Function.Source, info.Start, info.End, "EV102", message, "checker")
+}
+
+// pointerName is how a message refers to an expression.
+fn pointerName(info ExpressionInfo) -> text {
+	if info.Name == "" { return "this pointer"}
+	return info.Name
+}
+
+fn rejectUnchecked(context mut SemanticContext, info ExpressionInfo) {
+	let name text = pointerName(info)
+	rejectPointer(mut context, info, name + " may be nil; check " + name + " != nil first, or use " + name + " ?? fallback")
+}
+
+// checkPointerValue decides whether a value can be stored as the pointer type
+// wanted, and says why not.
+fn checkPointerValue(context mut SemanticContext, wanted text, isNil bool, got ExpressionInfo) -> bool {
+	if isNil {
+		if optionalPointer(wanted) { return true}
+		rejectPointer(mut context, got, nilMessage(context, wanted))
+	} else if got.Type == "any" {
+		// The box says only that it holds a pointer, not that it may write.
+		if ! writablePointer(wanted) { return true}
+		rejectPointer(mut context, got, "an any value cannot become " + sourceName(context.Unit, wanted) + ", because any does not record write permission")
+	} else {
+		if pointerAssignable(wanted, got.Type) { return true}
+		if optionalPointer(got.Type) && ! optionalPointer(wanted) && pointerAssignable("?" + wanted, got.Type) { rejectUnchecked(mut context, got)
+		} else if writablePointer(wanted) && ! writablePointer(got.Type) && sameElement(PointerTarget(wanted), PointerTarget(got.Type)) {
+			if got.Demoted{ rejectPointer(mut context, got, demotedMessage(context, got.ReadOnly))
+			} else { rejectPointer(mut context, got, pointerName(got) + " is a read-only pointer (" + sourceName(context.Unit, got.Type) + ") and cannot become " + sourceName(context.Unit, wanted) + "; take a writable pointer with &mut")}
+		}
+	}
+	return false
+}
+
+// throughBase gives a value read out of base the read-only path base lies on.
+// A *mut T found there is a *T (M74 amendment 15).
+fn throughBase(base ExpressionInfo, found ExpressionInfo) -> ExpressionInfo{
+	if base.ReadOnly == "" { return found}
+	var result ExpressionInfo = found
+	result.ReadOnly = base.ReadOnly
+	if writablePointer(result.Type) {
+		result.Type = readOnlyPointer(result.Type)
+		result.Demoted = true
+	}
+	return result
+}
+
+fn throughType(base ExpressionInfo, type text) -> text {
+	if base.ReadOnly != "" && writablePointer(type) { return readOnlyPointer(type)}
+	return type
+}
+
+// demotedMessage explains a pointer that is read-only only because of the path
+// that leads to it: a plain parameter, or a pointer spelled *name.
+fn demotedMessage(context SemanticContext, root text) -> text {
+	if hasPrefix(root, "*") { return root[1:] + " is a read-only pointer, so the pointers it reaches are read-only too"}
+	var type text = ""
+	let index i64 = findBinding(context, root)
+	if index >= 0 { type = sourceName(context.Unit, context.Bindings[index].Type)}
+	var message text = root + " is read-only, so the pointers it holds are read-only too"
+	if index >= 0 && (hasPrefix(type, "[]") || context.Program.Records[context.Bindings[index].Type]) { message += "; declare " + root + " mut " + type}
+	return message
+}
+
+fn requirePointerWrite(context mut SemanticContext, pointer ExpressionInfo) -> bool {
+	if ! pointerType(pointer.Type) || writablePointer(pointer.Type) { return true}
+	if pointer.Demoted{ rejectPointer(mut context, pointer, demotedMessage(context, pointer.ReadOnly))
+	} else {
+		let name text = sourceName(context.Unit, pointer.Type)
+		rejectPointer(mut context, pointer, pointerName(pointer) + " is a read-only pointer (" + name + "); declare it *mut " + PointerTarget(name))
+	}
+	return false
+}
+
+fn checkDereference(context mut SemanticContext, operator FrontToken, inner ExpressionInfo) -> ExpressionInfo{
+	var result ExpressionInfo = ExpressionInfo{ Type: "any", Name: inner.Name, Start: operator.Start, End: inner.End, Assignable: true, Mutable: true}
+	if optionalPointer(inner.Type) { rejectUnchecked(mut context, inner)
+	} else if pointerType(inner.Type) {
+		result.Type = PointerTarget(inner.Type)
+		if ! writablePointer(inner.Type) {
+			result.ReadOnly = "*" + pointerName(inner)
+			if inner.Demoted && ! hasPrefix(inner.ReadOnly, "*") { result.ReadOnly = inner.ReadOnly}
+		}
+	}
+	if result.ReadOnly != "" && writablePointer(result.Type) {
+		result.Type = readOnlyPointer(result.Type)
+		result.Demoted = true
+	}
+	return result
+}
+
+// checkAddress checks &x, &mut x, &T{...} and &mut T{...}.
+fn checkAddress(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo{
+	let inner ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
+	let target BodyNode = node.Operands[0]
+	var result ExpressionInfo = ExpressionInfo{ Type: "any", Name: inner.Name, Start: node.Token.Start, End: inner.End}
+	if target.Kind == "name" {
+		let index i64 = findBinding(context, target.Token.Value)
+		if index >= 0 && context.Bindings[index].WriteGrant{
+			rejectPointer(mut context, inner, "cannot take the address of the mut parameter " + inner.Name + "; it belongs to the caller")
+		} else if ! inner.Mutable{ rejectPointer(mut context, inner, "cannot take the address of a let binding")}
+		result.Literal = inner.Literal
+	} else if dereference(target) {
+		rejectPointer(mut context, inner, "* reads through a pointer; use the pointer itself, without & and *")
+	} else if target.Kind == "select" || target.Kind == "index" {
+		rejectPointer(mut context, inner, "a pointer can refer to a variable or an allocation, not to a slice element or a field")
+	} else if target.Kind != "composite" && target.Kind != "variant" {
+		rejectPointer(mut context, inner, "a pointer can refer to a variable or an allocation; store this value in a variable first")
+	}
+	var type text = inner.Type
+	if inner.Narrowed{ type = "?" + type}
+	if node.AddressMut{ result.Type = "*mut " + type} else { result.Type = "*" + type}
+	return result
+}
+
+// fixPointerLiteral gives &x the integer type of a literal local x, which
+// wanted decides when it is a pointer to an integer (M71-LIT-01).
+fn fixPointerLiteral(context mut SemanticContext, wanted text, given ExpressionInfo) -> ExpressionInfo{
+	if given.Literal == 0 || ! pointerType(given.Type) { return given}
+	var got ExpressionInfo = given
+	var type text = PointerTarget(wanted)
+	if ! concreteInteger(type) { type = "i32"}
+	fixLiteral(mut context, got.Literal, type, got.Start, got.End)
+	got.Type = pointerMark(got.Type) + literalType(context, got.Literal)
+	got.Literal = 0
+	return got
+}
+
+// checkCoalesce checks p ?? q: p when it is not nil, else q, which is
+// evaluated only then. A chain reads from the left.
+fn checkCoalesce(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo{
+	node.FixedOperations = [] i64 {}
+	node.GenericOperations = [] text {}
+	if context.Program.HasDataTypes{ noteWanted(mut node.Operands[0], node.Wanted)}
+	var result ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
+	for var index = 0; index < len(node.Operators) && ! context.Program.Failed; index ++ {
+		if ! pointerType(result.Type) {
+			rejectPointer(mut context, result, "?? needs a pointer that may be nil (?*T) before it, not " + sourceName(context.Unit, result.Type))
+		} else if ! optionalPointer(result.Type) && ! result.Narrowed{
+			rejectPointer(mut context, result, pointerName(result) + " is never nil; remove ??")
+		}
+		if context.Program.HasDataTypes{ noteWanted(mut node.Operands[index + 1], result.Type)}
+		let right ExpressionInfo = fixPointerLiteral(mut context, result.Type, checkExpression(mut context, mut node.Operands[index + 1]))
+		if nilNode(node.Operands[index + 1]) || ! pointerType(right.Type) || PointerTarget(right.Type) != PointerTarget(result.Type) {
+			rejectPointer(mut context, right, "?? needs a *" + sourceName(context.Unit, PointerTarget(result.Type)) + " after it")
+		}
+		var mark text = "*"
+		if optionalPointer(right.Type) { mark = "?*"}
+		if writablePointer(result.Type) && writablePointer(right.Type) { mark += "mut "}
+		result = ExpressionInfo{ Type: mark + PointerTarget(result.Type), Start: result.Start, End: right.End}
+	}
+	return result
+}
+
+// checkNilComparison refuses to compare a pointer that is never nil with nil.
+fn checkNilComparison(context mut SemanticContext, left BodyNode, right BodyNode, leftInfo ExpressionInfo, rightInfo ExpressionInfo) {
+	var other ExpressionInfo = leftInfo
+	if nilNode(left) { other = rightInfo}
+	if(nilNode(left) || nilNode(right)) && pointerType(other.Type) && ! optionalPointer(other.Type) && ! other.Narrowed{ rejectPointer(mut context, other, nilMessage(context, other.Type))}
+}
+
+// One call cannot name a variable twice where a pointer to it is taken and
+// either use can write it (M74-EXCL-01).
+fn checkPointerArguments(context mut SemanticContext, nodes mut []BodyNode) {
+	var pointers i64 = 0
+	for var index = 0; index < len(nodes); index ++ { if addressArgument(nodes[index]) { pointers ++}}
+	for var index = 1; pointers > 0 && index < len(nodes) && ! context.Program.Failed; index ++ {
+		for var at = 0; at < index; at ++ {
+			let first BodyNode = nodes[at]
+			let second BodyNode = nodes[index]
+			if ! addressArgument(first) && ! addressArgument(second) || ! writesArgument(first) && ! writesArgument(second) { continue}
+			let root BodyNode = argumentVariable(first)
+			let other BodyNode = argumentVariable(second)
+			if root.Kind != "name" || other.Kind != "name" || root.Checked.Binding == "" || root.Checked.Binding != other.Checked.Binding{ continue}
+			rejectPointer(mut context, ExpressionInfo{ Start: second.Token.Start, End: second.End}, root.Token.Value + " is passed twice in one call, and one of the two can write it")
+			break
+		}
+	}
+}
+
+fn addressArgument(node BodyNode) -> bool {
+	let argument BodyNode = unparenthesized(node)
+	return argument.Kind == "unary" && argument.Token.Value == "&"
+}
+
+fn writesArgument(node BodyNode) -> bool { return node.MutStart > 0 || unparenthesized(node).AddressMut}
+
+// argumentVariable is the variable that &x, &mut x or mut x.Field names, or
+// for a plain argument a node that is no name.
+fn argumentVariable(argument BodyNode) -> BodyNode{
+	if addressArgument(argument) { return unparenthesized(unparenthesized(argument).Operands[0])}
+	if argument.MutStart == 0 { return BodyNode{ Kind: "missing"}}
+	let root, path = recordPlace(argument)
+	return root
+}
+
+// Narrowing. PointerFlow holds the optional pointers known not to be nil at
+// this point of a body. Dead: control does not come past this point. The
+// lists are values: a change makes a new one.
+
+type PointerFact struct {
+	Start i64
+	Name text
+}
+
+type PointerFlow struct {
+	NonNil[] PointerFact
+	Dead bool
+}
+
+fn flowWith(flow PointerFlow, facts mut []PointerFact) -> PointerFlow{
+	if len(facts) == 0 { return flow}
+	return PointerFlow{ NonNil: [] PointerFact{ flow.NonNil..., facts...}, Dead: flow.Dead}
+}
+
+fn knownPointer(flow PointerFlow, start i64) -> bool {
+	for var index = 0; index < len(flow.NonNil); index ++ { if flow.NonNil[index].Start == start { return true}}
+	return false
+}
+
+// flowWithout forgets the variables that node assigns.
+fn flowWithout(flow PointerFlow, node BodyNode) -> PointerFlow{
+	if len(flow.NonNil) == 0 { return flow}
+	var kept[] PointerFact = [] PointerFact{}
+	for var index = 0; index < len(flow.NonNil); index ++ {
+		if ! assignsName(node, flow.NonNil[index].Name) { kept = append(kept, flow.NonNil[index])}
+	}
+	return PointerFlow{ NonNil: kept, Dead: flow.Dead}
+}
+
+fn mergeFlow(left PointerFlow, right PointerFlow) -> PointerFlow{
+	if left.Dead{ return right}
+	if right.Dead || len(left.NonNil) == 0 { return left}
+	var kept[] PointerFact = [] PointerFact{}
+	for var index = 0; index < len(left.NonNil); index ++ {
+		if knownPointer(right, left.NonNil[index].Start) { kept = append(kept, left.NonNil[index])}
+	}
+	return PointerFlow{ NonNil: kept}
+}
+
+fn assignsName(node BodyNode, name text) -> bool {
+	if node.Kind == "assign" {
+		let targets[] BodyNode = node.Operands[0].Operands
+		for var index = 0; index < len(targets); index ++ {
+			let target BodyNode = unparenthesized(targets[index])
+			if target.Kind == "name" && target.Token.Value == name { return true}
+		}
+	}
+	for var index = 0; index < len(node.Operands); index ++ { if assignsName(node.Operands[index], name) { return true}}
+	return false
+}
+
+// takesWritableAddress reports &mut name anywhere in a body. A write through
+// that pointer can make the variable nil, so a check proves nothing.
+fn takesWritableAddress(node BodyNode, name text) -> bool {
+	if node.Kind == "unary" && node.AddressMut && node.Operands[0].Kind == "name" && node.Operands[0].Token.Value == name { return true}
+	for var index = 0; index < len(node.Operands); index ++ { if takesWritableAddress(node.Operands[index], name) { return true}}
+	return false
+}
+
+// leavesLoop reports a break that ends the loop with this body.
+fn leavesLoop(node BodyNode) -> bool {
+	if node.Kind == "branch" { return node.Token.Value == "break"}
+	if node.Kind == "for" || node.Kind == "for-condition" || node.Kind == "for-clause" { return false}
+	for var index = 0; index < len(node.Operands); index ++ { if leavesLoop(node.Operands[index]) { return true}}
+	return false
+}
+
+// pointerFacts lists the variables that a condition shows not to be nil when
+// its value is when.
+fn pointerFacts(context SemanticContext, node BodyNode, when bool) -> [] PointerFact{
+	if ! context.Optionals{ return[] PointerFact{}}
+	if node.Kind == "parentheses" { return pointerFacts(context, node.Operands[0], when)}
+	if node.Kind == "unary" && node.Token.Value == "!" { return pointerFacts(context, node.Operands[0], !when)}
+	if node.Kind != "binary" { return[] PointerFact{}}
+	return operatorFacts(context, node, len(node.Operators), when)
+}
+
+// operatorFacts reads the first count operators of a binary node. A run of
+// operators such as a != nil && b is one node, read from the left.
+fn operatorFacts(context SemanticContext, node BodyNode, count i64, when bool) -> [] PointerFact{
+	if count == 0 { return pointerFacts(context, node.Operands[0], when)}
+	let operator text = node.Operators[count - 1].Value
+	if operator == "&&" && when || operator == "||" && ! when {
+		return[] PointerFact{ operatorFacts(context, node, count - 1, when)..., pointerFacts(context, node.Operands[count], when)...}
+	}
+	if count != 1 || !(operator == "!=" && when || operator == "==" && ! when) { return[] PointerFact{}}
+	var variable BodyNode = unparenthesized(node.Operands[0])
+	if nilNode(variable) { variable = unparenthesized(node.Operands[1])} else if ! nilNode(node.Operands[1]) { return[] PointerFact{}}
+	if variable.Kind != "name" { return[] PointerFact{}}
+	return variableFact(context, variable.Token.Value)
+}
+
+fn variableFact(context SemanticContext, name text) -> [] PointerFact{
+	let index i64 = findBinding(context, name)
+	if index < 0 || ! optionalPointer(context.Bindings[index].Type) { return[] PointerFact{}}
+	if context.Bindings[index].Mutable && takesWritableAddress(context.Body, name) { return[] PointerFact{}}
+	return[] PointerFact{ PointerFact{ Start: context.Bindings[index].Start, Name: name}}
+}

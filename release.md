@@ -6,6 +6,19 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## Bug 001 · An `any` remembers its full type
+
+- **Fixed:** reading a pointer, slice, map, fixed array, function or record from
+  an `any` as another type of the same kind stops the program with a message,
+  such as `any value of type *A is not *B`. It used to crash the process (exit
+  139) or continue with a value of the wrong type. Records with the same name in
+  two modules were confused in the same way.
+- **Changed:** runtime messages about an `any` name the full type: `*A`,
+  `[]i32` or `shapes.P`, not `pointer`, `slice` or `P`. `typeName` is unchanged.
+- A slice of `*A` read from an `any` no longer becomes a slice of `*mut A`.
+- Generic code still can't check a type that mentions its type parameter, such
+  as `*T`. It checks only that the value is a pointer.
+
 ## M74 · Pointers that write, and pointers that may be missing
 
 - **New: `*mut T` is a pointer you can write through.** `&mut x` makes one from

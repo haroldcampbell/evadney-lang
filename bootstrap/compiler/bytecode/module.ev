@@ -137,7 +137,8 @@ use compiler.intrinsics
 //      false, a text itself, <nil>; other types fail)
 //  111 UNBOX a, b, c (a = the value of box b, for the type named by the
 //      text in register c; integer types convert with a range check, nil
-//      gives a reference type's zero, any other type fails)
+//      gives a reference type's zero, any other type fails; boxTypeName
+//      spells the names)
 // i32 shifts (M55 S05 B3) are checked: a count outside 0-31
 // fails "fixed-width shift count out of range"; a left shift that leaves
 // the i32 range fails "i32 overflow". c holds the count, of any integer
@@ -2780,14 +2781,113 @@ fn elementType(type text) -> text {
 }
 
 // anyTypeName is the type name an any box records for a value of type:
-// the scalar kind (an enum is an integer), else what typeName reports for a
-// reference (dynamicTypeName), or "" for a type with none.
+// the scalar kind (an enum is an integer), text, the full spelling of a
+// reference type (boxTypeName), or "" for a type with none.
 fn anyTypeName(e mut Emitter, type text) -> text {
 	let kind text = typeKind(type)
 	if textEnum(mut e, type) { return "text"}
 	if kind == "int" { return "i64"}
 	if kind == "bool" || typeCode(kind) > 0 { return kind}
-	return dynamicTypeName(e, type)
+	let short text = dynamicTypeName(e, type)
+	if short == "" || short == "text" { return short}
+	return boxTypeName(mut e, type, short)
+}
+
+// boxTypeName spells a reference type in full, as in *A, []i32 or shapes.P,
+// so that UNBOX tells two pointer, slice, map, array, function or record
+// types apart. The outer pointer's ? and mut are left out: a pointer read
+// from an any may be nil only where the type says so, and never writes.
+// Generic code is shared by its instances and does not know its type
+// parameters; there the name says only the kind (vmTypesAgree matches it).
+fn boxTypeName(e mut Emitter, type text, short text) -> text {
+	var start i64 = 0
+	for start < len(type) && type[start] == ' ' { start ++}
+	if len(type) > start + 4 && type[start: start + 4] == "mut " { start += 4}
+	if type[start] == '?' { start ++}
+	var name text = ""
+	if type[start] == '*' {
+		name = "*"
+		start ++
+		if len(type) > start + 4 && type[start: start + 4] == "mut " { start += 4}
+	}
+	for start < len(type) {
+		var end i64 = start
+		for end < len(type) && ! typePunctuation(type, end) { end ++}
+		if end == start {
+			if type[start] == '-' {
+				name = name + " -> "
+				start += 2
+			} else {
+				if type[start] == ',' { name = name + ", "
+				} else if type[start] != ' ' { name = name + type[start: start + 1]}
+				start ++
+			}
+			continue
+		}
+		let word text = type[start: end]
+		let generic bool = end < len(type) && type[end] == '<'
+		if ! generic && ! namedType(mut e, word) { return erasedTypeName(short)}
+		if word == "int" { name = name + "i64"
+		} else if word == "string" { name = name + "text"
+		} else if word == "mut" { name = name + "mut "
+		} else { name = name + shownTypeName(word)}
+		start = end
+	}
+	return singleResults(name)
+}
+
+// singleResults writes fn(A) -> (B) as fn(A) -> B, the usual spelling.
+fn singleResults(type text) -> text {
+	var name text = type
+	for var index = 0; index + 4 < len(name); index ++ {
+		if name[index: index + 5] != " -> (" { continue}
+		var depth i64 = 0
+		var close i64 = index + 4
+		var several bool = false
+		for close < len(name) {
+			if name[close] == '(' { depth ++}
+			if name[close] == ')' { depth --}
+			if depth == 0 { break}
+			if depth == 1 && name[close] == ',' { several = true}
+			close ++
+		}
+		if ! several && close < len(name) && close > index + 5 { name = name[: index + 4] + name[index + 5: close] + name[close + 1:]}
+	}
+	return name
+}
+
+fn typePunctuation(type text, index i64) -> bool {
+	let at byte = type[index]
+	if at == '-' { return index + 1 < len(type) && type[index + 1] == '>'}
+	if at == '>' || at == '<' || at == ' ' || at == ',' { return true}
+	return at == '*' || at == '?' || at == '&' || at == '[' || at == ']' || at == '(' || at == ')' || at == '{' || at == '}'
+}
+
+// namedType reports a word of a type that means the same everywhere, which a
+// type parameter does not.
+fn namedType(e mut Emitter, word text) -> bool {
+	if word[0] >= '0' && word[0] <= '9' || typeCode(word) > 0 { return true}
+	if word == "i64" || word == "i32" || word == "int" || word == "byte" || word == "bool" || word == "text" || word == "string" { return true}
+	if word == "any" || word == "interface" || word == "map" || word == "fn" || word == "mut" || word == "Result" { return true}
+	return record(e, word) >= 0 || isEnum(mut e, word)
+}
+
+// shownTypeName is a declared type's name as a program writes it.
+fn shownTypeName(word text) -> text {
+	var name text = word
+	if len(name) > 5 && name[: 5] == "enum:" { name = name[5:]}
+	if len(name) > 5 && name[: 5] == "main." { name = name[5:]}
+	return name
+}
+
+// erasedTypeName names a type that mentions a type parameter by its kind.
+fn erasedTypeName(short text) -> text {
+	if short == "pointer" { return "*_"}
+	if short == "slice" { return "[]_"}
+	if short == "array" { return "[_]_"}
+	if short == "map" { return "map[_]_"}
+	if short == "fn" { return "fn(_)"}
+	return short
 }
 
 // anyElements is the element type of a container whose elements are any or

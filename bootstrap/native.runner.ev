@@ -6695,7 +6695,7 @@ fn vmAnyOp(vm i64, base i64, op i64, a i64, b i64, c i64) -> bool {
 		}
 		let tag i64 = vmPointer(box, 1)
 		let word i64 = vmWord(box, 2)
-		if vmTextEqual(tag, wanted) == 1 {
+		if vmTypesAgree(tag, wanted) {
 			vmSetWord(base, a, word)
 			return true
 		}
@@ -6709,6 +6709,31 @@ fn vmAnyOp(vm i64, base i64, op i64, a i64, b i64, c i64) -> bool {
 		return false
 	}
 	return vmFail(vm, "unsupported instruction") != 0
+}
+
+// vmTypesAgree compares two boxes' type names. Generic code does not know its
+// type parameters, so the emitter names *T, []T, [N]T, map[K]T and a function
+// type by kind alone, and that name agrees with any type of the kind.
+fn vmTypesAgree(left i64, right i64) -> bool {
+	if vmTextEqual(left, right) == 1 { return true}
+	let shape i64 = vmTypeShape(left)
+	if shape == 0 || shape != vmTypeShape(right) { return false}
+	return vmErasedType(left) || vmErasedType(right)
+}
+
+// vmTypeShape is 1 for a pointer, 2 a slice, 3 a fixed array, 4 a map, 5 a
+// function and 0 for any other type name.
+fn vmTypeShape(tag i64) -> i64 {
+	if textStarts(tag, "*") { return 1}
+	if textStarts(tag, "[]") { return 2}
+	if textStarts(tag, "[") { return 3}
+	if textStarts(tag, "map[") { return 4}
+	if textStarts(tag, "fn(") { return 5}
+	return 0
+}
+
+fn vmErasedType(tag i64) -> bool {
+	return vmTextIs(tag, "*_") || vmTextIs(tag, "[]_") || vmTextIs(tag, "[_]_") || vmTextIs(tag, "map[_]_") || vmTextIs(tag, "fn(_)")
 }
 
 // vmAnyKind classifies a box's type name: 1 an integer type, 2 bool,
@@ -6730,7 +6755,7 @@ fn vmAnyEqual(left i64, right i64) -> i64 {
 	let leftTag i64 = vmPointer(left, 1)
 	let rightTag i64 = vmPointer(right, 1)
 	let kind i64 = vmAnyKind(leftTag)
-	if vmTextEqual(leftTag, rightTag) == 0 {
+	if ! vmTypesAgree(leftTag, rightTag) {
 		if kind != 1 || vmAnyKind(rightTag) != 1 { return 0}
 	}
 	if kind == 3 { return vmTextEqual(vmPointer(left, 2), vmPointer(right, 2))}

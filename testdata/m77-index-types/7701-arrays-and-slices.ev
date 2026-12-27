@@ -1,0 +1,85 @@
+module main
+use std.cli
+
+type Grid struct {
+	Cells[2][3] i32
+	Rows[][] i32
+}
+
+fn show(label text, value int) {
+	cli.Out($"${label}=${value}\n")
+}
+
+// Case 7701: every supported way to read and write an element of a fixed
+// array and a slice.
+fn main() -> i32 {
+	// Reads: first, last, and a position that is an expression or a call.
+	var array[3] i32 = [3] i32 { 10, 20, 30}
+	var slice[] i32 = [] i32 { 40, 50, 60}
+	show("array first", array[0])
+	show("array last", array[len(array) - 1])
+	show("slice first", slice[0])
+	show("slice last", slice[len(slice) - 1])
+	show("slice call", slice[len([] i32 { 1, 2})])
+	show("nested index", slice[[] i32 { 2, 1, 0} [1]])
+
+	// Each integer type is a position.
+	let narrow i32 = 1
+	let wide i64 = i64(1)
+	let plain int = 1
+	let small byte = byte(1)
+	show("array i32", array[narrow])
+	show("array i64", array[wide])
+	show("array int", array[plain])
+	show("array byte", array[small])
+	show("slice i32", slice[narrow])
+	show("slice i64", slice[wide])
+	show("slice int", slice[plain])
+	show("slice byte", slice[small])
+
+	// Writes change one element and leave the others.
+	array[1] = 21
+	array[2] += 5
+	array[0] ++
+	slice[1] = 51
+	slice[2] -= 5
+	slice[0] --
+	cli.Out($"array ${array[0]} ${array[1]} ${array[2]}\n")
+	cli.Out($"slice ${slice[0]} ${slice[1]} ${slice[2]}\n")
+
+	// An array copies and a slice is shared.
+	var arrayCopy[3] i32 = array
+	arrayCopy[0] = 99
+	var alias[] i32 = slice
+	alias[0] = 98
+	show("array after copy write", array[0])
+	show("slice after alias write", slice[0])
+
+	// Nested arrays and slices, also through record fields.
+	var grid Grid = Grid{ Cells: [2][3] i32 { [3] i32 { 1, 2, 3}, [3] i32 { 4, 5, 6}}, Rows: [][] i32 { [] i32 { 7}, [] i32 { 8, 9}}}
+	grid.Cells[1][2] = 60
+	grid.Rows[1][0] = 80
+	show("cells", grid.Cells[1][2])
+	show("cells other row", grid.Cells[0][2])
+	show("rows", grid.Rows[1][0])
+	show("rows last", grid.Rows[1][1])
+
+	// Sub-slices with each bound present or omitted.
+	let middle[] i32 = array[1: 2]
+	let head[] i32 = slice[: 2]
+	let tail[] i32 = slice[narrow:]
+	let all[] i32 = array[:]
+	let none[] i32 = slice[3: 3]
+	cli.Out($"slices ${len(middle)} ${middle[0]} ${len(head)} ${head[1]} ${len(tail)} ${tail[0]} ${len(all)} ${len(none)}\n")
+
+	// Text, an element read through a pointer, and a loop over positions.
+	let word text = "abc"
+	show("text", word[1])
+	cli.Out($"text slice ${word[1:]}\n")
+	let pointer =&slice
+	show("through pointer", (*pointer)[1])
+	var total i32 = 0
+	for index := 0; index < len(slice); index ++ { total += slice[index]}
+	show("total", total)
+	return 0
+}

@@ -1,0 +1,156 @@
+module m77IndexTypes
+use std.test
+use fixture_support
+
+fn runOutput(name text) {
+	fixture_support.Stage("m77-index-types", "m77")
+	fixture_support.Run([] text { "build", "-o", name + ".evb", "m77/" + name + ".ev"}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", name + ".evb"}, 0)
+	let wanted text = fixture_support.ReadFixtureText("m77/" + name + ".expected")
+	fixture_support.Require(ran.Stdout == wanted, "output of " + name + ":\n" + ran.Stdout + "\nexpected:\n" + wanted)
+}
+
+// program writes a main whose body is the given statement, after one
+// binding of each kind of value. The statement is on line 23. The test
+// writes these programs because the formatter type-checks checked-in files.
+fn program(path text, statement text) {
+	fixture_support.WriteText(path, "module main\n\ntype Point struct {\n\tX i32\n}\n\ntype Color enum { Red Green }\n\ntype Unit enum<text> { Metre: \"m\" }\n\n" +
+	"fn main() -> i32 {\n" +
+	"\tvar number i32 = 1\n\tvar flag bool = true\n\tvar word text = \"abc\"\n\tvar boxed any = 1\n" +
+	"\tvar array [2]i32 = [2]i32{1, 2}\n\tvar slice []i32 = []i32{1, 2}\n" +
+	"\tvar names map[text]i32 = map[text]i32{\"a\": 1}\n\tvar ids map[i32]i32 = map[i32]i32{1: 1}\n" +
+	"\tvar units map[Unit]i32 = map[Unit]i32{Unit.Metre: 1}\n\tvar point Point = Point{X: 1}\n\tlet pointer = &number\n" +
+	"\t" + statement + "\n\treturn 0\n}\n")
+}
+
+// rejected requires EV102 with exactly this message from ev check.
+fn rejected(statement text, message text) {
+	program("rejected.ev", statement)
+	let result test.CommandResult = test.RunEv([] text { "check", "rejected.ev"})
+	fixture_support.Require(result.ExitStatus == 1, statement + ": expected check to exit 1\n" + result.Stderr)
+	fixture_support.Require(raw.TextContains(result.Stderr, "EV102: " + message + "\n"), statement + ":\n" + result.Stderr + "\nexpected: " + message)
+}
+
+// fails requires the program to build and then stop with this runtime error.
+fn fails(statement text, message text) {
+	program("fails.ev", statement)
+	fixture_support.Run([] text { "build", "-o", "fails.evb", "fails.ev"}, 0)
+	let ran test.CommandResult = test.RunEv([] text { "run", "fails.evb"})
+	fixture_support.Require(ran.ExitStatus == 2 && raw.TextContains(ran.Stderr, "runtime: " + message), statement + ":\n" + ran.Stderr + "\nexpected: " + message)
+	test.Assert(raw.Remove("fails.evb"))
+}
+
+// Case 7701: element reads and writes, positions of each integer type,
+// nesting and sub-slices of arrays and slices.
+fn TestM77Case7701ArraysAndSlices() { runOutput("7701-arrays-and-slices")}
+
+// Case 7702: a position outside an array, a slice or text still stops the
+// program, for reads, writes and bounds.
+fn TestM77Case7702ArrayBounds() {
+	fails("number = array[2]", "index out of range")
+	fails("number = array[number - 2]", "index out of range")
+	fails("array[number + 1] = 5", "index out of range")
+	fails("array[number + 1] += 5", "index out of range")
+	fails("let part = array[1:3]", "slice bounds out of range")
+}
+
+fn TestM77Case7702SliceBounds() {
+	fails("number = slice[2]", "index out of range")
+	fails("number = slice[number - 2]", "index out of range")
+	fails("slice[number + 1] = 5", "index out of range")
+	fails("slice[number + 1] += 5", "index out of range")
+	fails("number = []i32{}[0]", "index out of range")
+	fails("let part = slice[1:3]", "slice bounds out of range")
+	fails("let part = slice[2:1]", "slice bounds out of range")
+	fails("let part = word[1:4]", "slice bounds out of range")
+}
+
+// Case 7703: every kind of map key still works.
+fn TestM77Case7703MapKeys() { runOutput("7703-map-keys")}
+
+// Case 7704: a value that has no elements cannot be indexed, read or
+// written.
+fn TestM77Case7704IndexedValue() {
+	rejected("let x = pointer[0]", "cannot index *i32; use a slice for indexed data")
+	rejected("pointer[0] = 5", "cannot index *i32; use a slice for indexed data")
+	rejected("let x = (&slice)[0]", "cannot index *[]i32; dereference the pointer first, as in (*p)[i]")
+	rejected("let x = (&array)[0]", "cannot index *[2]i32; dereference the pointer first, as in (*p)[i]")
+	rejected("let x = number[0]", "cannot index i32")
+	rejected("let x = flag[0]", "cannot index bool")
+	rejected("let x = point[0]", "cannot index Point")
+	rejected("let x = Color.Red[0]", "cannot index Color")
+	rejected("let x = main[0]", "cannot index fn()->(i32)")
+	rejected("let x = boxed[0]", "cannot index any")
+	rejected("let x = slice[0][0]", "cannot index i32")
+}
+
+// Case 7705: a value without a range of elements cannot be sliced.
+fn TestM77Case7705SlicedValue() {
+	rejected("let x = pointer[0:1]", "cannot slice *i32; use a slice for indexed data")
+	rejected("let x = names[0:1]", "cannot slice map[text]i32")
+	rejected("let x = number[:1]", "cannot slice i32")
+	rejected("let x = boxed[0:]", "cannot slice any")
+}
+
+// Case 7706: a position in an array, a slice or text is an integer.
+fn TestM77Case7706ArrayPositions() {
+	rejected("let x = array[\"a\"]", "index must be an integer, found text")
+	rejected("let x = array[true]", "index must be an integer, found bool")
+	rejected("let x = array[boxed]", "index must be an integer, found any")
+	rejected("array[\"a\"] = 5", "index must be an integer, found text")
+	rejected("array[flag]++", "index must be an integer, found bool")
+	rejected("let x = array[\"a\":]", "slice bound must be an integer, found text")
+}
+
+fn TestM77Case7706SlicePositions() {
+	rejected("let x = slice[\"a\"]", "index must be an integer, found text")
+	rejected("let x = slice[true]", "index must be an integer, found bool")
+	rejected("let x = slice[Color.Green]", "index must be an integer, found Color")
+	rejected("let x = slice[slice]", "index must be an integer, found []i32")
+	rejected("let x = slice[pointer]", "index must be an integer, found *i32")
+	rejected("let x = slice[boxed]", "index must be an integer, found any")
+	rejected("slice[\"a\"] = 5", "index must be an integer, found text")
+	rejected("slice[flag] += 5", "index must be an integer, found bool")
+	rejected("let x = slice[flag:]", "slice bound must be an integer, found bool")
+	rejected("let x = slice[:\"a\"]", "slice bound must be an integer, found text")
+	rejected("let x = word[word]", "index must be an integer, found text")
+}
+
+// Case 7707: a map key fits the key type in reads, writes, two-result
+// lookups and delete. An integer key for a text map used to crash the VM.
+fn TestM77Case7707MapKeys() {
+	rejected("let x = names[1]", "cannot use number as text map key")
+	rejected("names[1] = 2", "cannot use number as text map key")
+	rejected("names[number] += 2", "cannot use i32 as text map key")
+	rejected("let x, present = names[number]", "cannot use i32 as text map key")
+	rejected("delete(names, number)", "cannot use i32 as text map key")
+	rejected("let x = names[boxed]", "cannot use any as text map key")
+	rejected("let x, present = names[boxed]", "cannot use any as text map key")
+	rejected("let x = ids[\"a\"]", "cannot use text as i32 map key")
+	rejected("let x = units[\"m\"]", "cannot use text as Unit map key")
+	rejected("units[\"m\"] = 2", "cannot use text as Unit map key")
+}
+
+// Case 7708: a type parameter is neither a collection nor a position.
+fn TestM77Case7708TypeParameters() {
+	fixture_support.WriteText("value.ev", "module main\n\nfn pick<T>(value T) -> i32 {\n\tlet x = value[0]\n\treturn 0\n}\n\nfn main() -> i32 {\n\treturn pick(\"abc\")\n}\n")
+	fixture_support.RequireText(fixture_support.Run([] text { "check", "value.ev"}, 1).Stderr, "value.ev:4:10: EV102: cannot index T\n")
+	fixture_support.WriteText("position.ev", "module main\n\nfn pick<T>(values []i32, position T) -> i32 {\n\treturn values[position]\n}\n\nfn main() -> i32 {\n\treturn pick([]i32{1}, \"a\")\n}\n")
+	fixture_support.RequireText(fixture_support.Run([] text { "check", "position.ev"}, 1).Stderr, "position.ev:4:16: EV102: index must be an integer, found T\n")
+}
+
+// Case 7709: check, build and json-v1 report the same code, message and
+// span.
+fn TestM77Case7709Tools() {
+	program("tools.ev", "let x = names[number]")
+	let checked test.CommandResult = fixture_support.Run([] text { "check", "tools.ev"}, 1)
+	let built test.CommandResult = fixture_support.Run([] text { "build", "-o", "tools.evb", "tools.ev"}, 1)
+	fixture_support.Require(checked.Stderr == built.Stderr, "check and build differ:\n" + checked.Stderr + "\n" + built.Stderr)
+	fixture_support.RequireText(checked.Stderr, "tools.ev:23:16: EV102: cannot use i32 as text map key")
+	let json test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "check", "tools.ev"},
+		Environment: [] text { "EV_DIAGNOSTIC_FORMAT=json-v1"}})
+	fixture_support.Require(json.ExitStatus == 1, "json-v1 check: expected exit 1\n" + json.Stderr)
+	fixture_support.RequireText(json.Stderr, "\"code\":\"EV102\"")
+	fixture_support.RequireText(json.Stderr, "\"message\":\"cannot use i32 as text map key\"")
+	fixture_support.RequireText(json.Stderr, "\"kind\":\"type.index\"")
+}

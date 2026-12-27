@@ -4734,9 +4734,7 @@ fn checkCommaOKIndex(context mut SemanticContext, node mut BodyNode) -> Expressi
 	} else {
 		element = indexedType(base.Type)
 		let wanted text = mapKey(base.Type)
-		if ! assignable(wanted, key.Type) && ! widensEnum(context.Program, wanted, key.Type) {
-			reject(mut context.Program, context.Function.Path, context.Function.Source, key.Start, key.End, "EV102", "cannot use " + key.Type + " as " + wanted + " map key", "checker")
-		}
+		checkMapKey(mut context, wanted, node.Operands[1], key)
 	}
 	let result ExpressionInfo = ExpressionInfo{ Type: "tuple(" + element + ",bool)", Start: base.Start, End: node.End}
 	node.Checked = result
@@ -5669,12 +5667,19 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 	}
 	if node.Kind == "index" || node.Kind == "slice" {
 		let base ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
+		if ! context.Template{ checkIndexedValue(mut context, node, base)}
+		let keyType text = mapKey(base.Type)
 		for index := 1; index < len(node.Operands); index ++ {
 			var item BodyNode = node.Operands[index]
 			if item.Kind != "missing" {
 				let checked ExpressionInfo = checkExpression(mut context, mut item)
 				node.Operands[index] = item
-				if node.Kind == "index" && mapKey(base.Type) == "i64" &&
+				if ! context.Template{
+					if keyType == "" { checkPosition(mut context, item, checked, node.Kind == "slice")} else if keyType != "i64" || checked.Type == "any" {
+						checkMapKey(mut context, keyType, item, checked)
+					}
+				}
+				if node.Kind == "index" && keyType == "i64" &&
 				! checkAssignment(mut context, "i64", mut []BodyNode{ item}, 0, checked) {
 					reject(mut context.Program, context.Function.Path, context.Function.Source, checked.Start, checked.End, "EV102", "map key must have type i64", "checker")
 				}
@@ -6554,6 +6559,9 @@ fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mu
 			}
 		}
 		return ExpressionInfo{ Type: arguments[0].Type, Start: start, End: end}
+	}
+	if callable.Type == "builtin:delete" && len(arguments) == 2 && hasPrefix(arguments[0].Type, "map[") {
+		checkMapKey(mut context, mapKey(arguments[0].Type), nodes[1], arguments[1])
 	}
 	if callable.Type == "builtin:make" {
 		if len(arguments) == 0 { return ExpressionInfo{ Type: "any", Start: start, End: end}}

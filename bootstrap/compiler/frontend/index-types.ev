@@ -1,0 +1,67 @@
+module compiler.frontend
+use compiler.diagnostics
+
+// M77: an indexed value must be a slice, a fixed array, text or a map, a
+// position or slice bound must be an integer, and a map key must fit the
+// map's key type. The VM trusts these types: a text map looked up with an
+// integer key reads the integer as a text reference.
+
+// indexTypeKnown is false for a raw host or native result, whose type the
+// checker leaves as any; the emitter finds it in its host result table. A
+// dynamic any is known: its value is boxed, so it is neither a collection,
+// a position nor a key until it is converted.
+fn indexTypeKnown(context SemanticContext, node BodyNode, info ExpressionInfo) -> bool {
+	if info.Type == "" { return false}
+	return info.Type != "any" || dynamicNode(context, node)
+}
+
+fn indexTypeName(context SemanticContext, type text) -> text {
+	if hasPrefix(type, "enum:") { return sourceName(context.Unit, type[5:])}
+	if hasPrefix(type, "type:") { return "the type " + sourceName(context.Unit, type[5:])}
+	if hasPrefix(type, "builtin:") { return "the built-in " + type[8:]}
+	return sourceName(context.Unit, type)
+}
+
+fn rejectIndex(context mut SemanticContext, info ExpressionInfo, message text) -> bool {
+	let detail diagnostics.Detail = diagnostics.Detail{ Kind: "type.index", Actual: info.Type}
+	rejectType(mut context, info, message, detail)
+	return false
+}
+
+fn indexableType(value text) -> bool { return value == "text" || hasPrefix(value, "[") || hasPrefix(value, "map[")}
+
+// checkIndexedValue checks the value before the brackets of node, an index
+// or a slice expression. Each check reports whether it passed.
+fn checkIndexedValue(context mut SemanticContext, node BodyNode, base ExpressionInfo) -> bool {
+	if ! indexTypeKnown(context, node.Operands[0], base) { return true}
+	let valueType text = normalizeType(base.Type)
+	let slicing bool = node.Kind == "slice"
+	if indexableType(valueType) && !(slicing && hasPrefix(valueType, "map[")) { return true}
+	var message text = "cannot index "
+	if slicing { message = "cannot slice "}
+	message += indexTypeName(context, valueType)
+	if hasPrefix(valueType, "*") {
+		if indexableType(valueType[1:]) {
+			message += "; dereference the pointer first, as in (*p)[i]"
+		} else { message += "; use a slice for indexed data"}
+	}
+	return rejectIndex(mut context, base, message)
+}
+
+// checkPosition checks an index of a slice, array or text, or a slice bound.
+fn checkPosition(context mut SemanticContext, node BodyNode, position ExpressionInfo, slicing bool) -> bool {
+	if ! indexTypeKnown(context, node, position) { return true}
+	let valueType text = normalizeType(position.Type)
+	if numericFor(context, valueType) || valueType == "wide-number" { return true}
+	var subject text = "index"
+	if slicing { subject = "slice bound"}
+	return rejectIndex(mut context, position, subject + " must be an integer, found " + indexTypeName(context, valueType))
+}
+
+// checkMapKey checks the key of a map read, write, two-result lookup or
+// delete.
+fn checkMapKey(context mut SemanticContext, wanted text, node BodyNode, key ExpressionInfo) -> bool {
+	if ! indexTypeKnown(context, node, key) { return true}
+	if key.Type != "any" && (assignable(wanted, key.Type) || widensEnum(context.Program, wanted, key.Type)) { return true}
+	return rejectIndex(mut context, key, "cannot use " + indexTypeName(context, key.Type) + " as " + indexTypeName(context, wanted) + " map key")
+}

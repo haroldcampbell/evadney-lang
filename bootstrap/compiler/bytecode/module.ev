@@ -3230,18 +3230,6 @@ fn index(e mut Emitter, node frontend.BodyNode, target int) -> bool {
 	var op int = 0
 	if kind == "text" { op = 22}
 	if kind == "bytes" || kind == "words" { op = 28}
-	if len(kind) > 0 && kind[0] == '*' {
-		// A pointer is not indexable: fail at run time.
-		let pointer, ok = operand(mut e, node.Operands[0])
-		if ! ok { return false}
-		let position, indexed = operand(mut e, node.Operands[1])
-		if ! indexed { return false}
-		let empty int = temp(mut e)
-		emitTarget(mut e, 1, empty, 0)
-		emit(mut e, 28, target, empty, position)
-		span(mut e, node.Token.Start)
-		return true
-	}
 	if op == 0 { return fail(mut e, node.Token.Start, "index on " + node.Operands[0].Checked.Type)}
 	let value, ok = operand(mut e, node.Operands[0])
 	if ! ok { return false}

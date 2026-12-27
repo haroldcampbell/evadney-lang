@@ -6,6 +6,26 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M77 · Invalid indexing is a compile error
+
+- **Breaking change: indexing with the wrong type no longer builds.**
+  `ev check` and `ev build` report EV102 when `x[i]` or `x[lo:hi]` is applied
+  to a value without elements, when a position or bound is not an integer, or
+  when a map key does not fit the map's key type. `delete` and two-result map
+  lookups follow the same key rule.
+- This fixes a crash: `m[1]`, `m[1] = 2` and `delete(m, 1)` on a
+  `map[text]i32` built and then ended the process with a segmentation fault.
+- Programs that index correctly compile to the same bytes as before.
+
+| Rejected | Write instead |
+| --- | --- |
+| `p[0]`, `p` is `*i32` | Use a slice for indexed data |
+| `p[0]`, `p` is `*[]i32` | `(*p)[0]` |
+| `values[Color.Green]` | An integer position |
+| `units["m"]`, keys are `Unit` | `units[Unit.Metre]` |
+| `ids[key]`, `key` is an `i32` and keys are `byte` | `ids[byte(key)]` |
+| `names[key]`, `key` is `any` | `let name text = key`, then `names[name]` |
+
 ## M76 · Axiom is now Evadney
 
 - **Breaking change: rename and rebuild everything.** The command is `ev`,

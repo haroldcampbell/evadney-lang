@@ -1,0 +1,46 @@
+module main
+use std.cli
+
+type Color enum { Red Green Blue}
+
+type Unit enum<text> { Metre: "m" Second: "s"}
+
+fn look<K, V>(values map[K] V, key K) -> V{
+	return values[key]
+}
+
+// Case 7703: each kind of map key reads, writes, reports presence and
+// deletes with a key of its own type.
+fn main() -> i32 {
+	var texts map[text] i32 = map[text] i32 { "a": 1}
+	texts["b"] = 2
+	texts["b"] += 3
+	let found, present = texts["b"]
+	cli.Out($"text ${texts["a"]} ${found} ${present}\n")
+	delete(texts, "a")
+	let _, kept = texts["a"]
+	cli.Out($"deleted ${kept} ${len(texts)}\n")
+
+	var narrow map[i32] i32 = map[i32] i32 { 1: 10}
+	narrow[2] = 20
+	var wide map[i64] i32 = map[i64] i32 { 1: 11}
+	wide[5000000000] = 21
+	var small map[byte] i32 = map[byte] i32 { byte(1): 12}
+	small[byte(2)] = 22
+	var plain map[int] i32 = map[int] i32 { 1: 13}
+	let position i32 = 2
+	plain[position] = 23
+	cli.Out($"integers ${narrow[2]} ${wide[5000000000]} ${small[byte(2)]} ${plain[2]}\n")
+
+	var flags map[bool] i32 = map[bool] i32 { true: 14}
+	flags[false] = 24
+	var colors map[Color] i32 = map[Color] i32 { Color.Red: 15}
+	colors[Color.Blue] = 25
+	var units map[Unit] i32 = map[Unit] i32 { Unit.Metre: 16}
+	units[Unit.Second] = 26
+	cli.Out($"others ${flags[false]} ${colors[Color.Blue]} ${units[Unit.Second]} ${look(texts, "b")}\n")
+
+	let rows map[text][] i32 = map[text][] i32 { "r": [] i32 { 4, 5}}
+	cli.Out($"nested ${rows["r"][1]}\n")
+	return 0
+}

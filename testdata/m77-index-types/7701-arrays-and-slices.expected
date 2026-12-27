@@ -1,0 +1,28 @@
+array first=10
+array last=30
+slice first=40
+slice last=60
+slice call=60
+nested index=50
+array i32=20
+array i64=20
+array int=20
+array byte=20
+slice i32=50
+slice i64=50
+slice int=50
+slice byte=50
+array 11 21 35
+slice 39 51 55
+array after copy write=11
+slice after alias write=98
+cells=60
+cells other row=3
+rows=80
+rows last=9
+slices 1 21 2 51 2 51 3 0
+text=98
+text slice bc
+through pointer=51
+total=204
+0

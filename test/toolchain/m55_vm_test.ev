@@ -190,11 +190,15 @@ fn TestM55RawResultIndexAssignment() { sameOnVM("f4_raw_results")}
 // byte(i32), enum helpers, macros and quote, interface values, [N]T (B3-B6).
 fn TestM55Constructs() { sameOnVM("b_constructs")}
 
-// A pointer refers to its variable; nil dereference and indexing a pointer
-// fail (B7).
+// A pointer refers to its variable and nil dereference fails (B7). Indexing
+// a pointer failed at run time until M77; now the checker rejects it.
 fn TestM55Pointers() { sameOnVM("b7_pointers")}
 fn TestM55NilPointer() { sameOnVM("b7_nil_pointer")}
-fn TestM55PointerIndex() { sameOnVM("b7_pointer_index")}
+fn TestM55PointerIndex() {
+	stageVMCorpus()
+	let result test.CommandResult = fixture_support.Run([] text { "build", "-o", "pointer.evb", "vm/b7_pointer_index.ev"}, 1)
+	fixture_support.RequireText(result.Stderr, "EV102: cannot index *i32; use a slice for indexed data")
+}
 
 // Host functions call VM closures back, including one whose exception is
 // caught and translated inside it (B2, M55-VM-03, M34 3407).

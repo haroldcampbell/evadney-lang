@@ -1,5 +1,6 @@
 module m71ExplicitIntegerWidths
 use std.test
+use std.text
 use fixture_support
 
 fn build(name text, body text) {
@@ -52,4 +53,65 @@ fn TestM71Case7119Conversions() {
 	prints("widening", "let b byte = 9\nlet s i32 = 7\nlet w i64 = 5\ncli.Out($\"${b + s} ${b + w} ${s + w} ${wide(s)} ${wide(b)} ${small(w)}\")", "16 14 12 7 9 5")
 	prints("beyond", "let s i32 = 2000000000\nlet w i64 = 2000000000\ncli.Out($\"${s + w}\")", "4000000000")
 	stops("narrowing", "let w i64 = 5000000000\nsmall(w)", "i32 overflow")
+}
+
+// Case 7110: a loop declares its counter with the full var grammar. The
+// counter is local to the loop and may shadow an outer name.
+fn TestM71Case7110ForVar() {
+	prints("counter", "let i = 9\nfor var i = 0; i < 2; i ++ { cli.Out($\"${i} \")}\ncli.Out($\"${i}\")", "0 1 9")
+	prints("typed", "for var i i32 = 0; i < 2; i ++ { cli.Out($\"${small(i)} \")}", "0 1 ")
+	prints("pair", "for var left, right = 0, 3; left < right; left ++ {\ncli.Out($\"${left}${right} \")\nright --\n}", "03 12 ")
+	// The same instructions as the form it replaces.
+	build("short", "for i := 0; i < 2; i ++ { wide(i)}")
+	build("fresh", "for var i = 0; i < 2; i ++ { wide(i)}")
+	let short test.CommandResult = fixture_support.Run([] text { "inspect", "short.evb"}, 0)
+	let fresh test.CommandResult = fixture_support.Run([] text { "inspect", "fresh.evb"}, 0)
+	fixture_support.Require(instructions(short.Stdout) == instructions(fresh.Stdout), "7110: " + fresh.Stdout)
+}
+
+// instructions is a listing without the source positions at the line ends.
+fn instructions(listing text) -> text {
+	var kept text = ""
+	var start int = 0
+	for index := 0; index < len(listing); index ++ {
+		if listing[index] != '\n' { continue}
+		let line text = listing[start: index]
+		start = index + 1
+		let at int = text.Index(line, ".ev:")
+		if at < 0 { kept += line + "\n"} else { kept += text.Trim(line[: at - 5]) + "\n"}
+	}
+	return kept
+}
+
+// Case 7111: Idea 46's example, with assignment to an outer counter.
+fn TestM71Case7111AssignedCounter() {
+	prints("assigned", "let values = []i32{20, 120, 40}\nvar i = 0\nfor i = 0; i < len(values) && values[i] <= 100; i ++ {}\ncli.Out($\"${i}\")", "1")
+}
+
+fn refused(name text, body text, wanted text) {
+	fixture_support.WriteText(name + ".ev", "module main\n\nfn main() -> i32 {\n" + body + "\nreturn 0\n}\n")
+	let checked test.CommandResult = test.RunEv([] text { "check", name + ".ev"})
+	fixture_support.Require(checked.ExitStatus == 1, name + ": exit " + raw.Decimal(checked.ExitStatus))
+	fixture_support.RequireText(checked.Stderr, wanted)
+}
+
+// Case 7112: a loop counter cannot be a let binding.
+fn TestM71Case7112ForLet() { refused("fixed", "for let i = 0; i < 2; i ++ {}", "4:5: EV101: a loop counter changes; declare it with var")}
+
+// Case 7113: := still builds in the migration release.
+fn TestM71Case7113ShortDeclaration() { prints("still", "x := 3\nfor i := 0; i < 1; i ++ { x ++}\ncli.Out($\"${x}\")", "4")}
+
+// Case 7110 also covers cost analysis: it bounds for var as it does :=, and
+// still refuses a loop with an unknown count.
+fn TestM71Case7110Cost() {
+	let forms[] text = [] text { "for var i = 0", "for i := 0", "for i := int(0)", "for var i = start"}
+	for index := 0; index < len(forms); index ++ {
+		let name text = "cost" + raw.Decimal(index) + ".ev"
+		fixture_support.WriteText(name, "module main\n\n@cost_bound(\"linear\", depth: 1, size: values)\nfn count(values []i32, start i64) -> i64 {\n\tvar sum i64 = start\n\t" + forms[index] +
+		"; i < len(values); i ++ { sum += 1}\n\treturn sum\n}\n\nfn main() -> i32 { return 0}\n")
+		let checked test.CommandResult = test.RunEv([] text { "check", name})
+		var wanted i32 = 0
+		if index == 3 { wanted = 1}
+		fixture_support.Require(checked.ExitStatus == wanted, forms[index] + ": " + checked.Stderr)
+	}
 }

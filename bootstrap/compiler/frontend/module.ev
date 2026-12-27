@@ -3525,29 +3525,7 @@ fn readStatement(parser mut BodyParser) -> BodyNode{
 		}
 		return BodyNode{ Kind: "return", Token: token, End: parser.Cursor.Token.Start, Operands: expressions}
 	}
-	if token.Value == "let" || token.Value == "var" {
-		advance(mut parser.Cursor)
-		diagnoseBindingName(mut parser, token.Value)
-		var names[] FrontToken = [] FrontToken{ parser.Cursor.Token}
-		identifier(mut parser.Cursor)
-		for parser.Cursor.Token.Value == "," {
-			advance(mut parser.Cursor)
-			names = append(names, parser.Cursor.Token)
-			identifier(mut parser.Cursor)
-		}
-		var declared TypeSyntax = TypeSyntax{ Kind: "", Canonical: ""}
-		if parser.Cursor.Token.Value != "=" && parser.Cursor.Token.Value != ";" && parser.Cursor.Token.Value != "}" {
-			declared = parseTypeSyntax(mut parser.Cursor)
-		} else if parser.Cursor.Token.Value != "=" {
-			compatibilityError(mut parser, "expected identifier")
-		}
-		var expressions[] BodyNode = [] BodyNode{}
-		if parser.Cursor.Token.Value == "=" {
-			advance(mut parser.Cursor)
-			expressions = readExpressions(mut parser)
-		}
-		return BodyNode{ Kind: "declare", Token: token, End: previousEnd(parser.Cursor), Names: names, Declared: declared, Operands: expressions}
-	}
+	if token.Value == "let" || token.Value == "var" { return readDeclaration(mut parser, token)}
 	if token.Value == "if" {
 		advance(mut parser.Cursor)
 		let condition BodyNode = readExpression(mut parser, 1)
@@ -3752,13 +3730,42 @@ fn readMatch(parser mut BodyParser, token FrontToken) -> BodyNode{
 	return BodyNode{ Kind: "result-match", Token: token, End: previousEnd(parser.Cursor), Operands: parts}
 }
 
+// readDeclaration reads a let or var statement, also as the first clause of
+// a loop.
+fn readDeclaration(parser mut BodyParser, token FrontToken) -> BodyNode{
+	advance(mut parser.Cursor)
+	diagnoseBindingName(mut parser, token.Value)
+	var names[] FrontToken = [] FrontToken{ parser.Cursor.Token}
+	identifier(mut parser.Cursor)
+	for parser.Cursor.Token.Value == "," {
+		advance(mut parser.Cursor)
+		names = append(names, parser.Cursor.Token)
+		identifier(mut parser.Cursor)
+	}
+	var declared TypeSyntax = TypeSyntax{ Kind: "", Canonical: ""}
+	if parser.Cursor.Token.Value != "=" && parser.Cursor.Token.Value != ";" && parser.Cursor.Token.Value != "}" {
+		declared = parseTypeSyntax(mut parser.Cursor)
+	} else if parser.Cursor.Token.Value != "=" {
+		compatibilityError(mut parser, "expected identifier")
+	}
+	var expressions[] BodyNode = [] BodyNode{}
+	if parser.Cursor.Token.Value == "=" {
+		advance(mut parser.Cursor)
+		expressions = readExpressions(mut parser)
+	}
+	return BodyNode{ Kind: "declare", Token: token, End: previousEnd(parser.Cursor), Names: names, Declared: declared, Operands: expressions}
+}
+
 fn readLoop(parser mut BodyParser, token FrontToken) -> BodyNode{
 	advance(mut parser.Cursor)
 	if parser.Cursor.Token.Value == "{" {
 		var body BodyNode = readBody(mut parser)
 		return BodyNode{ Kind: "for", Token: token, End: body.End, Operands: [] BodyNode{ body}}
 	}
-	let first BodyNode = readSimpleStatement(mut parser)
+	let keyword FrontToken = parser.Cursor.Token
+	if keyword.Value == "let" { fail(mut parser.Cursor, keyword.Start, keyword.End, "a loop counter changes; declare it with var")}
+	var first BodyNode
+	if keyword.Value == "var" { first = readDeclaration(mut parser, keyword)} else { first = readSimpleStatement(mut parser)}
 	if parser.Cursor.Token.Value == ";" && ! parser.Cursor.Failed{
 		advance(mut parser.Cursor)
 		var condition BodyNode = BodyNode{ Kind: "missing"}
@@ -4701,7 +4708,10 @@ fn checkLoop(context mut SemanticContext, node mut BodyNode) {
 	context.Scope ++
 	let scope int = context.Scope
 	if node.Kind == "for-clause" {
-		if node.Operands[0].End <= context.SyntaxLimit{ checkSimpleStatement(mut context, mut node.Operands[0])}
+		if node.Operands[0].End <= context.SyntaxLimit{
+			if node.Operands[0].Kind == "declare" { checkLocalDeclaration(mut context, mut node.Operands[0])
+			} else { checkSimpleStatement(mut context, mut node.Operands[0])}
+		}
 		if node.Operands[1].Kind == "missing" || checkCondition(mut context, mut node.Operands[1]) {
 			if node.Operands[2].End <= context.SyntaxLimit{ checkSimpleStatement(mut context, mut node.Operands[2])}
 			checkBlock(mut context, mut node.Operands[3])

@@ -137,17 +137,23 @@ fn loopCount(node frontend.BodyNode, sizeBinding text) -> (int, bool) {
 	let initial frontend.BodyNode = node.Operands[0]
 	let condition frontend.BodyNode = node.Operands[1]
 	let step frontend.BodyNode = node.Operands[2]
-	if initial.Kind != "assign" || initial.Token.Value != ":=" || step.Kind != "incdec" || step.Token.Value != "++" {
-		return 0, false
-	}
-	if len(initial.Operands[0].Operands) != 1 || len(initial.Operands[1].Operands) != 1 { return 0, false}
-	let counter frontend.BodyNode = initial.Operands[0].Operands[0]
-	var zero frontend.BodyNode = initial.Operands[1].Operands[0]
-	if zero.Kind == "call" && len(zero.Operands) == 2 && zero.Operands[0].Checked.Type == "type:int" {
+	if step.Kind != "incdec" || step.Token.Value != "++" { return 0, false}
+	// The counter is declared by for var i = 0 or for i := 0.
+	var zero frontend.BodyNode
+	var counterBinding text = ""
+	if initial.Kind == "declare" && len(initial.Names) == 1 && len(initial.Operands) == 1 {
+		zero = initial.Operands[0]
+		counterBinding = raw.Decimal(initial.Names[0].Start)
+	} else if initial.Kind == "assign" && initial.Token.Value == ":=" && len(initial.Operands[0].Operands) == 1 && len(initial.Operands[1].Operands) == 1 {
+		let counter frontend.BodyNode = initial.Operands[0].Operands[0]
+		if counter.Kind != "name" { return 0, false}
+		zero = initial.Operands[1].Operands[0]
+		counterBinding = raw.Decimal(counter.Checked.Start)
+	} else { return 0, false}
+	if zero.Kind == "call" && len(zero.Operands) == 2 && zero.Operands[0].Checked.Type == "type:i64" {
 		zero = zero.Operands[1]
 	}
-	if counter.Kind != "name" || zero.Kind != "literal" || zero.Token.Value != "0" { return 0, false}
-	let counterBinding text = raw.Decimal(counter.Checked.Start)
+	if zero.Kind != "literal" || zero.Token.Value != "0" { return 0, false}
 	if condition.Kind != "binary" || len(condition.Operators) != 1 || condition.Operators[0].Value != "<" {
 		return 0, false
 	}

@@ -6,6 +6,21 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M82 S01 · Every value has a known type
+
+- **Changed:** a value whose type the compiler can't work out is EV102. `nil + 1`
+  and `nil[0]` are `the type of this value is not known; give it a declared type`.
+  `let x = nil` is `nil has no type of its own; declare the type of x`, and
+  `id(nil)` is `cannot infer type argument T from nil; write it`.
+- **Changed:** storing a call that returns nothing, as in `let x = f()`, is EV102:
+  `this call has no result to store in x`.
+- **Changed:** `raw.` host functions have declared result types, so using one as
+  another type, or ignoring one of several results, is a build error.
+- **Fixed:** a generic function whose constraint allows only types that are never
+  copied, such as `text | i64`, no longer takes a hidden argument. The native
+  backend can now compile one.
+- The toolchain's own sources no longer use `any`.
+
 ## M81 · Check `any` in generic code
 
 - **Changed:** a generic function can't convert between an `any` and a type that

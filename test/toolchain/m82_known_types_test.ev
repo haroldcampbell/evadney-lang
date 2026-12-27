@@ -1,0 +1,60 @@
+module m82KnownTypes
+use std.test
+use fixture_support
+
+// M82 S01: every value has a type the compiler knows, and a generic function
+// whose constraint allows only plain types compiles for the native backend.
+
+fn refuses(declarations text, body text, message text) {
+	fixture_support.WriteText("refused.ev", "module main\nuse std.cli\n" + declarations + "\nfn main() -> i32 {\n" + body + "\nreturn 0\n}\n")
+	let commands[] text = [] text { "check", "build"}
+	for var index = 0; index < len(commands); index ++ {
+		let result test.CommandResult = test.RunEv([] text { commands[index], "refused.ev"})
+		fixture_support.Require(result.ExitStatus == 1, commands[index] + " accepted:\n" + declarations + "\n" + body)
+		fixture_support.RequireText(result.Stderr, "EV102: " + message)
+	}
+}
+
+fn prints(declarations text, body text, wanted text) {
+	fixture_support.WriteText("known.ev", "module main\nuse std.cli\nuse std.bits\n" + declarations + "\nfn main() -> i32 {\n" + body + "\nreturn 0\n}\n")
+	fixture_support.Run([] text { "build", "-o", "known.evb", "known.ev"}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", "known.evb"}, 0)
+	fixture_support.Require(ran.Stdout == wanted + "\n0\n", body + ":\n" + ran.Stdout + "\nexpected:\n" + wanted)
+	test.Assert(raw.Remove("known.evb"))
+}
+
+fn TestM82Case8201HostResults() {
+	refuses("", "let home = raw.Getenv(\"HOME\")\nlet n i64 = home", "cannot use text as i64")
+	refuses("", "let n i64 = raw.Getenv(\"HOME\")", "cannot use text as i64")
+	refuses("", "let path text = raw.PathRelative(\"a\", \"a/b\")", "assignment count mismatch")
+	refuses("", "let at text = native.Null()\nlet n i64 = 0", "cannot use i64 as text")
+	prints("", "let path, within = raw.PathRelative(\"a\", \"a/b\")\nif within { cli.Out(path) }\nlet sum = bits.WrappingAdd(i8(127), i8(1))\ncli.Out($\" ${sum}\\n\")", "b -128")
+}
+
+fn TestM82Case8202UnknownValues() {
+	let unknown text = "the type of this value is not known; give it a declared type"
+	refuses("", "let x = nil + 1", unknown)
+	refuses("", "let x = nil[0]", unknown)
+	refuses("", "let x = nil", "nil has no type of its own; declare the type of x")
+	refuses("", "var x = (nil)", "nil has no type of its own; declare the type of x")
+	refuses("fn id<T>(x T) -> T { return x }", "let x = id(nil)", "cannot infer type argument T from nil; write it")
+}
+
+fn TestM82Case8203NoResult() {
+	refuses("", "let x = raw.CLIOut(\"a\")", "this call has no result to store in x")
+	refuses("fn nothing() {}", "let x = nothing()", "this call has no result to store in x")
+}
+
+fn TestM82Case8204KnownValues() {
+	prints("fn id<T>(x T) -> T { return x }", "let p ?*i64 = nil\nif p == nil { cli.Out(\"nil \") }\nlet xs []i64 = nil\nlet q = id<?*i64>(nil)\nif q == nil { cli.Out(\"q \") }\ncli.Out($\"${len(xs)}\\n\")", "nil q 0")
+	prints("", "let v any = 3\nlet w = v\ncli.Out($\"${w}\\n\")", "3")
+}
+
+fn TestM82Case8205PlainConstraints() {
+	let declarations text = "constraint Address = text | i64 | i32\ntype P struct { N i64 }\nconstraint Kept = P | i64\n" +
+	"fn same<T: Address>(x T) -> T { return x }\nfn twice<T: Address>(x T) -> T { let y = same(x)\nreturn y }\nfn keep<T: Kept>(x T) -> T { let y = x\nreturn y }\n"
+	prints(declarations, "cli.Out($\"${twice(\"a\")} ${twice(4)} ${same<i64>(5)}\\n\")", "a 4 5")
+	prints(declarations, "let f fn(text) -> text = same<text>\ncli.Out(f(\"b\") + \"\\n\")", "b")
+	prints(declarations, "var p = P{N: 1}\nlet q = keep(p)\np.N = 2\ncli.Out($\"${q.N}\\n\")", "1")
+	refuses(declarations, "let x = same(true)", "type argument bool does not satisfy Address")
+}

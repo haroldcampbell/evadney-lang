@@ -9,6 +9,10 @@ module native.sys
 // unless its comment says otherwise. Names and paths are C strings. A
 // "block" is caller-owned memory of 8-byte words.
 
+// Address is where some bytes start: a text literal, or an address from
+// memory or C.
+constraint Address = text | i64
+
 // function returns C function name, looked up once: slot is its place in
 // the module's table, which native global 60 holds.
 fn function(slot i64, name text) -> i64 {
@@ -80,18 +84,18 @@ fn ErrorKind(result i64) -> i64 {
 // Allocate returns count zeroed bytes, or Null.
 fn Allocate(count i64) -> i64 { return native.Call2(function(1, "calloc"), native.Untag(count), native.Untag(1))}
 fn Free(block i64) { native.Call1(function(2, "free"), block)}
-fn Copy(to i64, from any, count i64) { native.Call3(function(3, "memcpy"), to, from, native.Untag(count))}
+fn Copy<T: Address>(to i64, from T, count i64) { native.Call3(function(3, "memcpy"), to, from, native.Untag(count))}
 // Move copies between ranges that may overlap.
 fn Move(to i64, from i64, count i64) { native.Call3(function(4, "memmove"), to, from, native.Untag(count))}
 fn Clear(at i64, count i64) { native.Call3(function(5, "memset"), at, native.Null(), native.Untag(count))}
 // Compare orders count bytes: negative, zero or positive.
-fn Compare(left i64, right any, count i64) -> i64 { return number(native.Call3(function(6, "memcmp"), left, right, native.Untag(count)))}
-fn Equal(left i64, right any, count i64) -> bool { return Compare(left, right, count) == 0}
+fn Compare<T: Address>(left i64, right T, count i64) -> i64 { return number(native.Call3(function(6, "memcmp"), left, right, native.Untag(count)))}
+fn Equal<T: Address>(left i64, right T, count i64) -> bool { return Compare(left, right, count) == 0}
 // Find returns the address of byte value in count bytes, or Null.
 fn Find(at i64, value i64, count i64) -> i64 { return native.Call3(function(7, "memchr"), at, native.Untag(value), native.Untag(count))}
 // Length is a C string's length.
-fn Length(value any) -> i64 { return native.Tag(native.Call1(function(8, "strlen"), value))}
-fn SameString(left any, right any) -> bool { return number(native.Call2(function(9, "strcmp"), left, right)) == 0}
+fn Length<T: Address>(value T) -> i64 { return native.Tag(native.Call1(function(8, "strlen"), value))}
+fn SameString(left i64, right text) -> bool { return number(native.Call2(function(9, "strcmp"), left, right)) == 0}
 
 // Reserve reserves count bytes of zeroed address space, or returns Null.
 // It holds memory only where it is written.
@@ -127,8 +131,8 @@ fn Entropy(at i64, count i64) -> i64 { return checked(native.Call2(function(18, 
 
 fn Exit(status i64) { native.Call1(function(19, "exit"), native.Untag(status))}
 // Getenv returns a variable's value, or Null.
-fn Getenv(name any) -> i64 { return native.Call1(function(20, "getenv"), name)}
-fn Setenv(name any, value any) { native.Call3(function(21, "setenv"), name, value, native.Untag(1))}
+fn Getenv<T: Address>(name T) -> i64 { return native.Call1(function(20, "getenv"), name)}
+fn Setenv(name text, value text) { native.Call3(function(21, "setenv"), name, value, native.Untag(1))}
 // Environment is the "NAME=value" strings, ending with a zero word.
 fn Environment() -> i64 { return native.LoadWord(native.Call0(function(22, "_NSGetEnviron")))}
 // ExecutablePath writes the running executable's physical path into
@@ -172,7 +176,7 @@ fn SleepMicros(count i64) { native.Call1(function(28, "usleep"), native.Untag(co
 // Files. A descriptor is a small integer.
 
 fn Read(file i64, at i64, count i64) -> i64 { return checkedLong(native.Call3(function(29, "read"), native.Untag(file), at, native.Untag(count)))}
-fn Write(file i64, at any, count i64) -> i64 { return checkedLong(native.Call3(function(30, "write"), native.Untag(file), at, native.Untag(count)))}
+fn Write<T: Address>(file i64, at T, count i64) -> i64 { return checkedLong(native.Call3(function(30, "write"), native.Untag(file), at, native.Untag(count)))}
 fn Close(file i64) -> i64 { return checked(native.Call1(function(31, "close"), native.Untag(file)))}
 
 // openFlags are the ways to open a file:
@@ -191,9 +195,9 @@ fn openFlags(way i64) -> i64 {
 
 // Open opens path one of the ways of openFlags; a file it creates gets
 // mode.
-fn Open(path any, way i64, mode i64) -> i64 { return OpenAt(-2, path, way, mode)}
+fn Open<T: Address>(path T, way i64, mode i64) -> i64 { return OpenAt(-2, path, way, mode)}
 // OpenAt opens a path relative to an open directory.
-fn OpenAt(directory i64, path any, way i64, mode i64) -> i64 {
+fn OpenAt<T: Address>(directory i64, path T, way i64, mode i64) -> i64 {
 	let file i64 = checked(native.Call4(function(32, "openat"), native.Untag(directory), path, native.Untag(openFlags(way)), native.Untag(mode)))
 	// openat is variadic, so its mode does not arrive on Apple arm64.
 	if file >= 0 && (way == 5 || way == 6) { SetMode(file, mode)}
@@ -210,7 +214,7 @@ fn Stat(file i64, block i64) -> i64 {
 	let status i64 = checked(native.Call2(function(34, "fstat"), native.Untag(file), facts))
 	return describe(status, facts, block)
 }
-fn StatPath(path any, follow bool, block i64) -> i64 {
+fn StatPath(path i64, follow bool, block i64) -> i64 {
 	let facts i64 = Allocate(144)
 	var status i64 = 0
 	if follow { status = checked(native.Call2(function(35, "stat"), path, facts))
@@ -235,23 +239,23 @@ fn describe(status i64, stat i64, block i64) -> i64 {
 
 // Allowed reports whether this process may use path: way is a sum of
 // 1 execute, 2 write and 4 read.
-fn Allowed(path any, way i64) -> i64 { return checked(native.Call2(function(37, "access"), path, native.Untag(way)))}
-fn Rename(from any, to any) -> i64 { return checked(native.Call2(function(38, "rename"), from, to))}
+fn Allowed(path i64, way i64) -> i64 { return checked(native.Call2(function(37, "access"), path, native.Untag(way)))}
+fn Rename(from i64, to i64) -> i64 { return checked(native.Call2(function(38, "rename"), from, to))}
 // RenameNew fails when to exists.
-fn RenameNew(from any, to any) -> i64 { return checked(native.Call3(function(39, "renamex_np"), from, to, native.Untag(4)))}
-fn RenameIn(directory i64, from any, to any, replace bool) -> i64 {
+fn RenameNew(from i64, to i64) -> i64 { return checked(native.Call3(function(39, "renamex_np"), from, to, native.Untag(4)))}
+fn RenameIn(directory i64, from i64, to i64, replace bool) -> i64 {
 	var flags i64 = 4
 	if replace { flags = 0}
 	return checked(native.Call5(function(40, "renameatx_np"), native.Untag(directory), from, native.Untag(directory), to, native.Untag(flags)))
 }
 // Remove removes a file, or a directory that is empty.
-fn Remove(path any) -> i64 {
+fn Remove(path i64) -> i64 {
 	let removed i64 = checked(native.Call1(function(41, "unlink"), path))
 	if removed == - 1 || removed == - 21 { return checked(native.Call1(function(42, "rmdir"), path))}
 	return removed
 }
-fn RemoveIn(directory i64, path any) -> i64 { return checked(native.Call3(function(43, "unlinkat"), native.Untag(directory), path, native.Null()))}
-fn MakeDirectory(path any, mode i64) -> i64 { return checked(native.Call2(function(44, "mkdir"), path, native.Untag(mode)))}
+fn RemoveIn(directory i64, path i64) -> i64 { return checked(native.Call3(function(43, "unlinkat"), native.Untag(directory), path, native.Null()))}
+fn MakeDirectory<T: Address>(path T, mode i64) -> i64 { return checked(native.Call2(function(44, "mkdir"), path, native.Untag(mode)))}
 // MakeTemporaryDirectory and MakeTemporaryFile replace the final XXXXXX
 // of template; the second returns an open descriptor.
 fn MakeTemporaryDirectory(template i64) -> i64 {
@@ -260,12 +264,12 @@ fn MakeTemporaryDirectory(template i64) -> i64 {
 }
 fn MakeTemporaryFile(template i64) -> i64 { return checked(native.Call1(function(46, "mkstemp"), template))}
 // RealPath writes a path's physical path into buffer (4096 bytes).
-fn RealPath(path any, buffer i64) -> i64 {
+fn RealPath(path i64, buffer i64) -> i64 {
 	if native.Call2(function(47, "realpath"), path, buffer) == native.Null() { return 0 - errorNumber()}
 	return 0
 }
 // CopyFile copies a file with its mode and attributes to a new path.
-fn CopyFile(from any, to any) -> i64 { return checked(native.Call4(function(48, "copyfile"), from, to, native.Null(), native.Untag(16777216)))}
+fn CopyFile(from i64, to i64) -> i64 { return checked(native.Call4(function(48, "copyfile"), from, to, native.Null(), native.Untag(16777216)))}
 fn Rewind(file i64) -> i64 { return checkedLong(native.Call3(function(49, "lseek"), native.Untag(file), native.Null(), native.Null()))}
 // TryLock takes the exclusive lock of an open file without waiting.
 fn TryLock(file i64) -> i64 { return checked(native.Call2(function(50, "flock"), native.Untag(file), native.Untag(6)))}
@@ -280,7 +284,7 @@ fn SetAttribute(file i64, name text, at i64, count i64) -> i64 {
 // OpenDirectory returns a directory to list, or Null. NextEntry returns
 // its next entry's name as a C string valid until the next call, or Null
 // at the end; the names "." and ".." are skipped.
-fn OpenDirectory(path any) -> i64 { return native.Call1(function(53, "opendir"), path)}
+fn OpenDirectory(path i64) -> i64 { return native.Call1(function(53, "opendir"), path)}
 fn NextEntry(directory i64) -> i64 {
 	for {
 		let entry i64 = native.Call1(function(54, "readdir"), directory)
@@ -438,7 +442,7 @@ fn Poll(list i64, count i64, milliseconds i64) -> i64 { return checked(native.Ca
 
 // Listen opens a TCP socket on an IPv4 address and port. It returns -1
 // when it cannot, and -2 for an invalid address.
-fn Listen(host any, port i64) -> i64 {
+fn Listen(host i64, port i64) -> i64 {
 	let address i64 = Allocate(16)
 	native.StoreU8(address, 16)
 	native.StoreU8(native.PointerAdd(address, 1), 2)
@@ -474,17 +478,17 @@ fn Send(file i64, at i64, count i64) -> i64 { return checkedLong(native.Call4(fu
 // Dynamic libraries, for SQLite and the C interface.
 
 // Library loads a library and all it needs, or returns Null.
-fn Library(path any) -> i64 { return native.Call2(function(87, "dlopen"), path, native.Untag(262))}
+fn Library<T: Address>(path T) -> i64 { return native.Call2(function(87, "dlopen"), path, native.Untag(262))}
 // LoadedLibrary returns a library only when it is loaded already.
-fn LoadedLibrary(path any) -> i64 { return native.Call2(function(87, "dlopen"), path, native.Untag(276))}
+fn LoadedLibrary(path i64) -> i64 { return native.Call2(function(87, "dlopen"), path, native.Untag(276))}
 fn CloseLibrary(library i64) { native.Call1(function(88, "dlclose"), library)}
 // Symbol is the address of a library's function, or Null.
-fn Symbol(library i64, name any) -> i64 { return native.Call2(function(89, "dlsym"), library, name)}
+fn Symbol<T: Address>(library i64, name T) -> i64 { return native.Call2(function(89, "dlsym"), library, name)}
 // Invoke calls a function address with count (0 to 5) raw words.
-fn Invoke(address i64, count i64, a any, b any, c any, d any, e any) -> i64 {
+fn Invoke(address i64, count i64, a i64, b i64, c i64, d i64, e i64) -> i64 {
 	if count == 0 { return native.Call0(address)}
 	if count == 1 { return native.Call1(address, a)}
 	return native.Call5(address, a, b, c, d, e)
 }
 // InvokeNumber is Invoke for a function that returns a C int.
-fn InvokeNumber(address i64, count i64, a any, b any, c any, d any, e any) -> i64 { return number(Invoke(address, count, a, b, c, d, e))}
+fn InvokeNumber(address i64, count i64, a i64, b i64, c i64, d i64, e i64) -> i64 { return number(Invoke(address, count, a, b, c, d, e))}

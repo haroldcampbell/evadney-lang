@@ -50,6 +50,9 @@ type TypeParameterInfo struct {
 	Constraint text
 	Start i64
 	End i64
+	// Plain: no type the constraint allows needs copying when it is stored.
+	// PlainParameters sets it for the emitter.
+	Plain bool
 }
 
 type AliasInfo struct {
@@ -4909,6 +4912,7 @@ fn checkLocalDeclaration(context mut SemanticContext, node mut BodyNode) -> bool
 		var bindingType text = declared
 		if bindingType == "" && index < len(values) { bindingType = values[index].Type}
 		if bindingType == "" { bindingType = "any"}
+		if declared == "" && ! knownBinding(mut context, names[index], bindingType, mut node.Operands, index) { return false}
 		if declared == "" && bindingType == "result-constructor" {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, names[index].Start, node.End, "EV102", "Ok or Err needs a declared Result<T, E> type", "checker")
 			return false
@@ -5245,6 +5249,7 @@ fn checkExpression(context mut SemanticContext, node mut BodyNode) -> Expression
 	var resolved ExpressionInfo = checkOperand(mut context, mut node)
 	if context.IntegerTypes[resolved.Type]{ resolved.IntegerParameter = resolved.Type}
 	node.Checked = resolved
+	if resolved.Type == "any" { requireKnown(mut context, node, resolved)}
 	let staticPackageName bool = len(context.Program.PackagePolicies) > 0 && packageFunctionBinding(context.Unit, resolved)
 	if(context.Template || staticPackageName) && ! resolved.Assignable && hasPrefix(resolved.Type, "fn(") && len(resolved.Binding) > 0 {
 		node.StaticName = resolved.RuntimeBinding
@@ -6108,6 +6113,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 			return ExpressionInfo{ Type: "any", Start: callable.Start, End: node.End}
 		}
 		callable = specializeGenericCallable(mut context, callable, named.TypeArguments, arguments)
+		requireKnownArguments(mut context, callable, node)
 		checkWriteGrants(mut context, callable, mut node.Operands[1:])
 		checkPointerArguments(mut context, mut node.Operands[1:])
 		node.Operands[0].Checked.TypeBindings = callable.TypeBindings
@@ -7227,6 +7233,8 @@ fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mu
 		}
 		return ExpressionInfo{ Type: signature.Result, Start: start, End: end}
 	}
+	let host text = hostCallType(mut context.Program, callable.Name, arguments)
+	if host != "" { return ExpressionInfo{ Type: host, Start: start, End: end}}
 	return ExpressionInfo{ Type: "any", Start: start, End: end}
 }
 

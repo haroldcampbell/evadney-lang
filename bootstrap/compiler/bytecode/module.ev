@@ -421,7 +421,7 @@ fn Emit(program mut frontend.FrontProgram, entryModule text, entryName text) -> 
 			var module text = function.RuntimeModule
 			if module == "" { module = unit.Module}
 			let position i64 = len(e.All)
-			e.All = append(e.All, function)
+			e.All = append(e.All, frontend.PlainParameters(mut program, unit, function))
 			e.AllModules = append(e.AllModules, module)
 			e.Keys[module + "." + function.Name] = position
 			let plain, plainTaken = e.Keys[unit.Module + "." + function.Name]
@@ -4241,52 +4241,7 @@ fn rawResults(node frontend.BodyNode) -> [] text {
 	if node.Kind != "call" { return[] text {}}
 	let callee frontend.BodyNode = node.Operands[0]
 	if callee.Kind != "select" || len(callee.Operands) != 1 || callee.Operands[0].Token.Value != "raw" { return[] text {}}
-	return HostResults(callee.Token.Value)
-}
-
-// HostResults lists the result types of a raw host function, which the
-// checker types as any. An empty list means unknown.
-fn HostResults(name text) -> [] text {
-	let table map[text] text = map[text] text {
-		"ArtifactFingerprint": "text", "CapabilityToken": "text", "Decimal": "text", "Getenv": "text",
-		"Hex": "text", "JSONQuote": "text", "PathBase": "text", "PathClean": "text", "PathDir": "text",
-		"PathJoin": "text", "PathKind": "text", "ProcessMetricsJSON": "text", "TextLower": "text",
-		"TextTrim": "text", "TextUpper": "text",
-		"ArtifactInvoke": "int", "ArtifactPublishManagedJSON": "int",
-		"ArtifactRun": "int", "ArtifactRunConfigured": "int", "HTTPTransport": "int",
-		"MonotonicMillis": "int", "Mode": "int", "TextByteLen": "int", "TraceBegin": "int",
-		"AtomicWrite": "bool", "Exists": "bool", "FSClose": "bool", "IOWrite": "bool", "IsAbs": "bool",
-		"IsDir": "bool", "IsDirectory": "bool", "IsRegular": "bool", "Mkdir": "bool", "MkdirAll": "bool",
-		"Remove": "bool", "RemoveAll": "bool", "RenameExclusive": "bool", "RenameReplace": "bool",
-		"ReplaceIfUnchanged": "bool", "TestSetWorkspaceMode": "bool", "TestStageFixture": "bool",
-		"TestWorkspaceExists": "bool", "TextContains": "bool", "TextValidUTF8": "bool",
-		"TransportCancelled": "bool", "TransportWait": "bool", "WriteExclusive": "bool",
-		"CLIArgs": "[]text", "ListFiles": "[]text", "SortText": "[]text",
-		"SHA256": "[]byte",
-		"CLIIn": "[]byte,bool", "IORead": "[]byte,bool", "ReadBytes": "[]byte,bool",
-		"ReadBoundedFile": "[]byte,int", "FSOpen": "int,bool", "JSONArray": "[]text,bool",
-		"JSONObject": "[]text,bool", "ListTree": "[]text,bool", "ListDirectory": "[]text,bool",
-		"JSONBool": "bool,bool", "JSONCanonical": "text,bool", "JSONInt": "int,bool",
-		"JSONString": "text,bool", "PathRelative": "text,bool", "PhysicalPath": "text,int",
-		"ReadText": "text,bool", "TempDir": "text,bool", "TempFile": "text,bool",
-		"FileSHA256": "[]byte,int", "FileMetadata": "int,int,bool,int", "ListTreeBounded": "[]text,int", "TextParseI64": "i64,bool", "RunExecutable": "text,i32",
-		"CheckI64Constant": "text,text", "ArtifactTestCall": "text,text,int",
-		"ForeignInvoke": "stdlib.host.ForeignResult", "ForeignResourceCounts": "stdlib.host.ResourceStats", "SQLiteResourceCounts": "stdlib.sqlite.ResourceStats", "TraceEnd": "stdlib.trace.Report",
-		"SQLiteStatementQueryText": "stdlib.sqlite.PrimitiveQueryResult", "ProcessInvoke": "stdlib.python.ProcessResult", "CInvoke": "stdlib.ffi.returned",
-		"ProcessStart": "int,text,int,int,int,[]byte,[]byte,[]int", "ProcessPoll": "int,text,int,int,int,[]byte,[]byte,[]int",
-		"ProcessWait": "int,text,int,int,int,[]byte,[]byte,[]int", "ProcessCancel": "int,text,int,int,int,[]byte,[]byte,[]int"}
-	let joined, found = table[name]
-	if ! found { return[] text {}}
-	var results[] text = [] text {}
-	var start i64 = 0
-	for var index = 0; index <= len(joined); index ++ {
-		if index == len(joined) || joined[index] == ',' {
-			results = append(results, joined[start: index])
-			start = index + 1
-		}
-	}
-	return results
-	return[] text {}
+	return frontend.HostResults("raw." + callee.Token.Value)
 }
 
 fn hostArgument(type text) -> i64 {
@@ -4347,7 +4302,7 @@ fn genericHost(e mut Emitter, node frontend.BodyNode, name text, arguments mut [
 	}
 	// Record results (ForeignResult, ...) follow the argument codes, and
 	// their count is the high byte of c, so the VM can build VM records.
-	let results[] text = HostResults(name)
+	let results[] text = frontend.HostResults("raw." + name)
 	var records bool = false
 	var resultCodes[] i64 = [] i64 {}
 	for var index = 0; index < len(results); index ++ {
@@ -4648,13 +4603,14 @@ fn functionResults(type text) -> i64 {
 
 // hiddenParameters names the parameters a generic function takes after its
 // own: "$width:T" for each constrained type parameter, and "$copy:T" for
-// each one that a type with inline storage can bind (M79).
+// each one that a type with inline storage can bind (M79). A constraint such
+// as text | i64 allows no such type, so its functions take no copier.
 fn hiddenParameters(function frontend.FunctionInfo) -> [] text {
 	var names[] text = [] text {}
 	for var index = 0; index < len(function.TypeParameters); index ++ {
 		let parameter frontend.TypeParameterInfo = function.TypeParameters[index]
 		if parameter.Constraint != "" && parameter.Constraint != "any" { names = append(names, "$width:" + parameter.Name)}
-		if parameter.Constraint != "Integer" { names = append(names, "$copy:" + parameter.Name)}
+		if parameter.Constraint != "Integer" && ! parameter.Plain{ names = append(names, "$copy:" + parameter.Name)}
 	}
 	return names
 }

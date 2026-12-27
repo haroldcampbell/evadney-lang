@@ -143,9 +143,15 @@ interface and what a new platform needs.
   how to copy a `T`, arrives as hidden arguments (`hiddenParameters`).
 - **The runner holds no language rules, command logic or library policy.** Those
   live in the artifacts it runs.
-- **The runner is written in the native subset.** There, `any` is a raw machine
-  word, and `native.` functions reach memory directly. Its host functions may
-  allocate freely, because the collector runs only at VM safepoints.
+- **Every value has a type the compiler knows.** The checker rejects one it can't
+  work out (`requireKnown`), in the toolchain's own sources as in any program.
+  `intrinsics.ResultTypes` gives each `raw.` and `native.` function its result
+  types, and every new one needs an entry.
+- **The toolchain's own sources use no `any`.** A release test checks this.
+- **The runner is written in the native subset.** `native.` functions reach memory
+  directly. An address is an `i64`, and a parameter that also takes a text literal
+  uses the constraint `sys.Address`. Its host functions may allocate freely,
+  because the collector runs only at VM safepoints.
 - **No other language or toolchain is needed** to build a release: no C, Go,
   Python, assembler or linker, and no network.
 - **`bootstrap/` can use only what the seed understands.** New syntax can't be used

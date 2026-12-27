@@ -68,6 +68,6 @@ fn TestM55SYS04PortingGuide() {
 fn exported(line text) -> text {
 	if len(line) < 5 || line[: 3] != "fn " || line[3] < 'A' || line[3] > 'Z' { return ""}
 	var end i64 = 3
-	for end < len(line) && line[end] != '(' { end ++}
+	for end < len(line) && line[end] != '(' && line[end] != '<' { end ++}
 	return line[3: end]
 }

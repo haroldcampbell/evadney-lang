@@ -572,7 +572,8 @@ fn RegressionFileJobs(job ReleaseJob, scratch text, isolated[] text, durationsPa
 	if len(found) == 0 || len(found) > 99 { return result, failure("regression target must hold between 1 and 99 test files")}
 	let byFile map[text] ReleaseJob = make(map[text] ReleaseJob)
 	for var index = 0; index < len(found); index ++ {
-		let relative text = raw.PathRelative(target, found[index])
+		let relative, within = raw.PathRelative(target, found[index])
+		if ! within { return result, failure("test file " + found[index] + " is outside " + target)}
 		let name text = job.Name + "-" + twoDigits(index + 1)
 		let lane text = scratch + "/lanes/" + name
 		if ! raw.MkdirAll(lane + "/home", 448) || ! raw.MkdirAll(lane + "/tmp", 448) { return result, failure("could not create lane scratch for " + relative)}

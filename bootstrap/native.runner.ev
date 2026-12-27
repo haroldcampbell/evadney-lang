@@ -16,16 +16,16 @@ use native.sys
 fn textAt(value i64) -> i64 { return native.PointerAdd(value, 8)}
 
 // textOf makes a text of a C string.
-fn textOf(value any) -> i64 { return vmTextFrom(value, sys.Length(value))}
+fn textOf<T: sys.Address>(value T) -> i64 { return vmTextFrom(value, sys.Length(value))}
 
 // textWith appends a C string to a text.
-fn textWith(value i64, more any) -> i64 { return vmConcat(value, textOf(more))}
+fn textWith(value i64, more text) -> i64 { return vmConcat(value, textOf(more))}
 
 fn textPart(value i64, from i64, to i64) -> i64 { return vmTextFrom(native.PointerAdd(value, 8 + from), to - from)}
 
 fn textByte(value i64, index i64) -> i64 { return native.LoadU8(native.PointerAdd(value, 8 + index))}
 
-fn textStarts(value i64, prefix any) -> bool {
+fn textStarts(value i64, prefix text) -> bool {
 	let length i64 = sys.Length(prefix)
 	if vmLength(value) < length { return false}
 	return sys.Equal(textAt(value), prefix, length)
@@ -103,7 +103,7 @@ fn cString(value i64) -> i64 {
 }
 
 // bytesFrom makes a []byte of count bytes.
-fn bytesFrom(at any, count i64) -> i64 {
+fn bytesFrom(at i64, count i64) -> i64 {
 	let bytes i64 = vmNewArray(count, 1)
 	if count > 0 { sys.Copy(vmPointer(bytes, 3), at, count)}
 	return bytes
@@ -167,7 +167,7 @@ fn freeList(list i64, owning bool) {
 // A buffer collects bytes outside the heap: [length][capacity][data].
 fn newBuffer() -> i64 { return sys.Allocate(24)}
 
-fn bufferAdd(buffer i64, bytes any, count i64) {
+fn bufferAdd<T: sys.Address>(buffer i64, bytes T, count i64) {
 	let length i64 = vmGet(buffer, 0)
 	if length + count > vmGet(buffer, 1) {
 		var capacity i64 = vmGet(buffer, 1) * 2
@@ -182,7 +182,7 @@ fn bufferAdd(buffer i64, bytes any, count i64) {
 	if count > 0 { sys.Copy(native.PointerAdd(vmPointer(buffer, 2), length), bytes, count)}
 	vmSet(buffer, 0, length + count)
 }
-fn bufferWith(buffer i64, value any) { bufferAdd(buffer, value, sys.Length(value))}
+fn bufferWith(buffer i64, value text) { bufferAdd(buffer, value, sys.Length(value))}
 fn bufferByte(buffer i64, value i64) {
 	bufferAdd(buffer, " ", 1)
 	native.StoreU8(native.PointerAdd(vmPointer(buffer, 2), vmGet(buffer, 0) - 1), value)
@@ -211,7 +211,7 @@ fn writeAll(file i64, at i64, count i64) -> i64 {
 	}
 	return total
 }
-fn writeCString(file i64, value any) { sys.Write(file, value, sys.Length(value))}
+fn writeCString(file i64, value text) { sys.Write(file, value, sys.Length(value))}
 fn writeText(file i64, value i64) { sys.Write(file, textAt(value), vmLength(value))}
 
 fn hexText(at i64, count i64) -> i64 {
@@ -359,7 +359,7 @@ fn jsonRead(state i64, depth i64) -> i64 {
 
 fn bufferValue(buffer i64, value i64) { bufferAdd(buffer, textAt(value), vmLength(value))}
 
-fn jsonWord(state i64, word any) -> i64 {
+fn jsonWord(state i64, word text) -> i64 {
 	let length i64 = sys.Length(word)
 	let at i64 = vmGet(state, 2)
 	if at + length > vmGet(state, 1) { return jsonFail(state)}
@@ -695,7 +695,7 @@ fn pathJoin(left i64, right i64) -> i64 {
 	if vmLength(left) == 0 { return pathFix(right)}
 	return pathFix(vmConcat(textWith(left, "/"), right))
 }
-fn pathWith(left i64, right any) -> i64 { return pathJoin(left, textOf(right))}
+fn pathWith(left i64, right text) -> i64 { return pathJoin(left, textOf(right))}
 
 fn pathDirectory(value i64) -> i64 {
 	let path i64 = pathFix(value)
@@ -800,7 +800,7 @@ fn readFile(value i64, limit i64) -> i64 {
 	if path == native.Null() { return path}
 	return readFileAt(path, limit)
 }
-fn readFileAt(path any, limit i64) -> i64 {
+fn readFileAt(path i64, limit i64) -> i64 {
 	let file i64 = sys.Open(path, 1, 0)
 	if file < 0 { return native.Null()}
 	let stat i64 = vmNewText(80)
@@ -832,7 +832,7 @@ fn readFileAt(path any, limit i64) -> i64 {
 }
 
 // writeNew writes a new file, removing it again when that fails.
-fn writeNew(path any, at i64, count i64, mode i64) -> bool {
+fn writeNew(path i64, at i64, count i64, mode i64) -> bool {
 	let file i64 = sys.Open(path, 5, mode)
 	if file < 0 { return false}
 	let written i64 = writeAll(file, at, count)
@@ -886,7 +886,7 @@ fn temporaryTemplate(prefix i64) -> i64 {
 	return cString(pathJoin(textOf(textAt(base)), textWith(prefix, "XXXXXX")))
 }
 // temporaryDirectory makes one and returns its path as a kept text.
-fn temporaryDirectory(prefix any) -> i64 {
+fn temporaryDirectory(prefix text) -> i64 {
 	let template i64 = temporaryTemplate(textOf(prefix))
 	if sys.MakeTemporaryDirectory(template) != 0 { return native.Null()}
 	return keepText(textOf(template))
@@ -994,7 +994,7 @@ fn listFiles(files i64, root i64, below i64, suffix i64, relative bool, strict b
 // length][fingerprint, a kept text].
 
 // rejectArtifact keeps the reason in native global 10.
-fn rejectArtifact(message any) -> i64 { return rejectArtifactText(textOf(message))}
+fn rejectArtifact(message text) -> i64 { return rejectArtifactText(textOf(message))}
 fn rejectArtifactText(message i64) -> i64 {
 	native.GlobalStore(10, message)
 	return native.Null()
@@ -1132,14 +1132,14 @@ fn grantedScope(vm i64, token i64) -> i64 {
 	for var index = 0; index < listCount(grants); index = index + 2 { if vmTextEqual(listAt(grants, index), token) == 1 { return listAt(grants, index + 1)}}
 	return native.Null()
 }
-fn tokenGrants(vm i64, token i64, scope any) -> bool {
+fn tokenGrants(vm i64, token i64, scope text) -> bool {
 	let granted i64 = grantedScope(vm, token)
 	return granted != native.Null() && vmTextIs(granted, scope)
 }
 
 // launchSetting is an environment variable, or the package manifest's
 // value for it.
-fn launchSetting(vm i64, name any, slot i64) -> i64 {
+fn launchSetting(vm i64, name text, slot i64) -> i64 {
 	let configured i64 = sys.Getenv(name)
 	if configured != native.Null() { return textOf(configured)}
 	return vmPointer(hostState(vm), slot)
@@ -1160,7 +1160,7 @@ fn argumentCode(entry i64, index i64) -> i64 { return vmGet(entry, index + 3)}
 fn describedBy(vm i64, code i64) -> i64 { return vmPointer(vmPointer(vm, 2), code - 256)}
 
 // fieldPlace is the word of a record that holds a named field, or 0.
-fn fieldPlace(descriptor i64, name any) -> i64 {
+fn fieldPlace(descriptor i64, name text) -> i64 {
 	let bytes i64 = textAt(descriptor)
 	let length i64 = vmLength(descriptor)
 	let wanted i64 = sys.Length(name)
@@ -1176,13 +1176,13 @@ fn fieldPlace(descriptor i64, name any) -> i64 {
 }
 // fieldWord is a named field of record argument index: a zero word when
 // the record is nil.
-fn fieldWord(vm i64, entry i64, frame i64, index i64, name any) -> i64 {
+fn fieldWord(vm i64, entry i64, frame i64, index i64, name text) -> i64 {
 	let record i64 = vmPointer(frame, index)
 	let place i64 = fieldPlace(describedBy(vm, argumentCode(entry, index)), name)
 	if record == native.Null() || place == 0 { return native.Null()}
 	return vmWord(record, place)
 }
-fn fieldNumber(vm i64, entry i64, frame i64, index i64, name any) -> i64 { return native.Tag(fieldWord(vm, entry, frame, index, name))}
+fn fieldNumber(vm i64, entry i64, frame i64, index i64, name text) -> i64 { return native.Tag(fieldWord(vm, entry, frame, index, name))}
 
 // newRecord makes a zeroed record of a described type; setField sets one
 // of its fields.
@@ -1191,7 +1191,7 @@ fn newRecord(descriptor i64) -> i64 {
 	for var at = 0; at < vmLength(descriptor); at ++ { if textByte(descriptor, at) == 58 { count = count + 1}}
 	return vmObject(4, count * 8)
 }
-fn setField(descriptor i64, record i64, name any, word i64) {
+fn setField(descriptor i64, record i64, name text, word i64) {
 	let place i64 = fieldPlace(descriptor, name)
 	if place > 0 { vmSetWord(record, place, word)}
 }
@@ -1917,7 +1917,7 @@ fn standardSource(module i64) -> i64 {
 	return standardSourceNamed(module, "module.ev")
 }
 
-fn standardSourceNamed(module i64, name any) -> i64 {
+fn standardSourceNamed(module i64, name text) -> i64 {
 	let directory i64 = pathDirectory(lookupExecutable())
 	let leaf i64 = pathWith(module, name)
 	var data i64 = readFile(pathJoin(pathWith(directory, "src/stdlib"), leaf), 16777216)
@@ -2779,7 +2779,7 @@ fn answerClient(vm i64, entry i64, frame i64, client i64, memory i64, body i64, 
 // SQLite, loaded at the first connection. A handle is an index into the
 // host state's list + 1; a closed one holds Null.
 
-fn sqliteFunction(name any) -> i64 {
+fn sqliteFunction(name text) -> i64 {
 	let library i64 = sys.Library("/usr/lib/libsqlite3.dylib")
 	if library == native.Null() { return library}
 	return sys.Symbol(library, name)
@@ -3751,7 +3751,7 @@ fn supervisorWorker(mode i64) -> i64 {
 	}
 	return 7
 }
-fn workerCommand(mode any) -> i64 {
+fn workerCommand(mode text) -> i64 {
 	let arguments i64 = vmNewArray(0, 8)
 	vmAppend(arguments, native.Tag(textOf("--native-test-worker")))
 	vmAppend(arguments, native.Tag(textOf(mode)))
@@ -3813,7 +3813,7 @@ fn callbackType(vm i64, descriptor i64, part i64) -> i64 {
 }
 
 // nameCallbackFailure says at which host function an exception escaped.
-fn nameCallbackFailure(vm i64, boundary any) {
+fn nameCallbackFailure(vm i64, boundary text) {
 	let state i64 = hostState(vm)
 	if vmGet(state, 23) != 0 {
 		let named i64 = keepText(vmConcat(textWith(textOf(boundary), ": exception escaped callback: "), vmPointer(state, 22)))
@@ -4441,7 +4441,7 @@ fn prepareTrace(vm i64, settings i64) -> i64 {
 	return state
 }
 // traceList is a setting that is a JSON array of strings, or Null.
-fn traceList(settings i64, name any) -> i64 {
+fn traceList(settings i64, name text) -> i64 {
 	let source i64 = jsonMember(settings, textOf(name))
 	if source == native.Null() { return source}
 	let items i64 = jsonFragments(textAt(source), vmLength(source), false)
@@ -4458,16 +4458,16 @@ fn traceList(settings i64, name any) -> i64 {
 
 // traceField writes a JSON member's name, after a comma unless it is the
 // first; traceNumber and traceWord write whole members.
-fn traceField(line i64, name any) {
+fn traceField(line i64, name text) {
 	if native.LoadU8(native.PointerAdd(vmPointer(line, 2), vmGet(line, 0) - 1)) != 123 { bufferWith(line, ",")}
 	bufferValue(line, jsonQuote(textOf(name)))
 	bufferWith(line, ":")
 }
-fn traceNumber(line i64, name any, value i64) {
+fn traceNumber(line i64, name text, value i64) {
 	traceField(line, name)
 	bufferValue(line, vmDecimal(value))
 }
-fn traceWord(line i64, name any, value i64) {
+fn traceWord(line i64, name text, value i64) {
 	traceField(line, name)
 	bufferValue(line, jsonQuote(value))
 }
@@ -4557,7 +4557,7 @@ fn exportTrace(vm i64, program i64, state i64, file i64) -> bool {
 	return written
 }
 
-fn traceFail(message any) -> i64 {
+fn traceFail(message text) -> i64 {
 	writeCString(2, "scope-trace: ")
 	writeCString(2, message)
 	writeCString(2, "\n")
@@ -5349,7 +5349,7 @@ fn vmNewArray(length i64, size i64) -> i64 {
 	return array
 }
 
-fn vmTextFrom(bytes any, length i64) -> i64 {
+fn vmTextFrom<T: sys.Address>(bytes T, length i64) -> i64 {
 	let object i64 = vmNewText(length)
 	sys.Copy(native.PointerAdd(object, 8), bytes, length)
 	return object
@@ -7631,7 +7631,7 @@ fn vmDriverEntry() -> i64 {
 }
 
 // vmFunctionNamed returns the index of main.<name>, or -1.
-fn vmFunctionNamed(vm i64, name any) -> i64 {
+fn vmFunctionNamed<T: sys.Address>(vm i64, name T) -> i64 {
 	let length i64 = sys.Length(name)
 	for var index = 0; index < vmGet(vm, 4); index ++ {
 		let label i64 = vmFunctionName(vm, index)
@@ -7688,7 +7688,7 @@ fn vmRelease(vm i64) {
 	vmFree(vm)
 }
 
-fn vmTextIs(object i64, value any) -> bool {
+fn vmTextIs(object i64, value text) -> bool {
 	let length i64 = sys.Length(value)
 	if vmLength(object) != length { return false}
 	if length == 0 { return true}
@@ -7852,7 +7852,7 @@ fn qualifyManifestCapabilities() {
 
 // sidecarPath is an artifact next to the executable or in its
 // installation's lib/ev, or Null.
-fn sidecarPath(name any) -> i64 {
+fn sidecarPath(name text) -> i64 {
 	let directory i64 = pathDirectory(lookupExecutable())
 	let local i64 = pathWith(directory, name)
 	if fileKind(local, true) != 0 { return local}
@@ -7874,7 +7874,7 @@ fn releaseIDCharacter(value i64, index i64) -> bool {
 	return index > 0 && (value == 45 || value == 46 || value == 95)
 }
 
-fn versionFail(message any) -> i64 {
+fn versionFail(message text) -> i64 {
 	writeCString(2, message)
 	return 2
 }
@@ -7923,7 +7923,7 @@ fn runVerifier(payload i64) -> i64 {
 	return status
 }
 
-fn command(name any) -> bool { return sys.SameString(native.Arg(1), name)}
+fn command(name text) -> bool { return sys.SameString(native.Arg(1), name)}
 
 fn runCommandLine() -> i64 {
 	let count i64 = native.ArgCount()

@@ -99,3 +99,48 @@ fn TestHostABIActiveUseInventory() {
 		require(uses[dispatch[i]], "declared ABI operation is absent from active sources: " + dispatch[i])
 	}
 }
+
+// names returns the identifiers of a source, without its comments, texts and
+// characters.
+fn names(source text) -> map[text] bool {
+	let found map[text] bool = make(map[text] bool)
+	var index i64 = 0
+	for index < len(source) {
+		let current byte = source[index]
+		if current == '/' && index + 1 < len(source) && source[index + 1] == '/' {
+			for index < len(source) && source[index] != '\n' { index ++}
+		} else if current == '"' || current == '`' || current == '\'' {
+			index ++
+			for index < len(source) && source[index] != current {
+				if source[index] == '\\' && current != '`' { index ++}
+				index ++
+			}
+			index ++
+		} else if identifier(current) {
+			let start i64 = index
+			for index < len(source) && identifier(source[index]) { index ++}
+			found[source[start: index]] = true
+		} else { index ++}
+	}
+	return found
+}
+
+// The toolchain's own sources use no any: each value has a type of its own
+// (M82-KNOW-06). The compiler enforces the rest of the rule.
+fn TestToolchainSourcesUseNoAny() {
+	test.Assert(test.StageFixture("bootstrap", "bootstrap"))
+	test.Assert(test.StageFixture("toolchain/active-sources.txt", "active-sources.txt"))
+	let sample map[text] bool = names("fn f(x any) // let\nlet s = \"\\\"quoted\" + 'c'")
+	require(sample["any"] && ! sample["let2"] && ! sample["quoted"] && ! sample["c"], "names misreads a source")
+	let rows[] text = lines(read("active-sources.txt"))
+	var checked i64 = 0
+	for var index = 0; index < len(rows); index ++ {
+		let row text = rows[index]
+		var end i64 = 0
+		for end < len(row) && row[end] != ' ' { end ++}
+		if end < 4 || row[: 1] == "#" || row[end - 3: end] != ".ev" { continue}
+		checked ++
+		require(!names(read(row[: end]))["any"], row[: end] + " uses any; give the value its own type, an enum with data or a type parameter")
+	}
+	require(checked > 40, "only " + raw.Decimal(checked) + " sources checked")
+}

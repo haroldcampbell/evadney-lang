@@ -201,3 +201,44 @@ fn SliceEffect(name text, position i64) -> text {
 	}
 	return effects[name + "\x00" + raw.Decimal(position)]
 }
+
+// ResultTypes lists the result types of a known host or native function,
+// separated by commas. void is a function without a result, and T is the type
+// of the first argument. Every known function has an entry: a value whose type
+// the compiler does not know is an error.
+fn ResultTypes(name text) -> text {
+	let table map[text] text = map[text] text {
+		"raw.SaturatingAdd": "T", "raw.SaturatingSub": "T", "raw.WrappingAdd": "T", "raw.WrappingMul": "T", "raw.WrappingSub": "T",
+		"raw.CheckedAdd": "T,bool", "raw.CheckedMul": "T,bool", "raw.CheckedSub": "T,bool",
+		"raw.SHA256": "[]byte",
+		"raw.ProcessExec": "[]byte,[]byte,i64,i64", "raw.ProcessExecControlled": "[]byte,[]byte,i64,i64",
+		"raw.CLIIn": "[]byte,bool", "raw.IORead": "[]byte,bool", "raw.ReadBytes": "[]byte,bool",
+		"raw.FileSHA256": "[]byte,i64", "raw.RandomBytes": "[]byte,i64", "raw.ReadBoundedFile": "[]byte,i64",
+		"raw.CLIArgs": "[]text", "raw.ListFiles": "[]text", "raw.SortText": "[]text",
+		"raw.JSONArray": "[]text,bool", "raw.JSONObject": "[]text,bool", "raw.ListDirectory": "[]text,bool", "raw.ListTree": "[]text,bool",
+		"raw.ListTreeBounded": "[]text,i64",
+		"native.RawEqual": "bool", "native.RawLess": "bool", "raw.AppendText": "bool", "raw.AtomicWrite": "bool", "raw.CapabilityCheck": "bool", "raw.CapabilityGranted": "bool", "raw.Exists": "bool", "raw.FSClose": "bool", "raw.IOWrite": "bool", "raw.IsAbs": "bool", "raw.IsDir": "bool", "raw.IsRegular": "bool", "raw.JSONValid": "bool", "raw.Mkdir": "bool", "raw.MkdirAll": "bool", "raw.NativeArgEquals": "bool", "raw.Remove": "bool", "raw.RemoveAll": "bool", "raw.RenameExclusive": "bool", "raw.RenameReplace": "bool", "raw.ReplaceIfUnchanged": "bool", "raw.TestSetWorkspaceMode": "bool", "raw.TestStageFixture": "bool", "raw.TestWorkspaceExists": "bool", "raw.TextContains": "bool", "raw.TextValidUTF8": "bool", "raw.TransportCancelled": "bool", "raw.TransportWait": "bool", "raw.WatchBegin": "bool", "raw.WatchWait": "bool", "raw.WriteExclusive": "bool",
+		"raw.JSONBool": "bool,bool",
+		"native.Arg": "i64", "native.ArgCount": "i64", "native.Call0": "i64", "native.Call1": "i64", "native.Call2": "i64", "native.Call3": "i64", "native.Call4": "i64", "native.Call5": "i64", "native.Call6": "i64", "native.Field": "i64", "native.GlobalLoad": "i64", "native.LoadS32": "i64", "native.LoadSlot": "i64", "native.LoadU16": "i64", "native.LoadU64": "i64", "native.LoadU8": "i64", "native.LoadWord": "i64", "native.Null": "i64", "native.OpenLibrary": "i64", "native.PointerAdd": "i64", "native.RawAdd": "i64", "native.RawAnd": "i64", "native.RawBits": "i64", "native.RawDiv": "i64", "native.RawMul": "i64", "native.RawOr": "i64", "native.RawShiftLeft": "i64", "native.RawShiftRight": "i64", "native.RawSub": "i64", "native.RawXor": "i64", "native.SignedField": "i64", "native.Symbol": "i64", "native.Tag": "i64", "native.Untag": "i64", "raw.ArtifactCall": "text,text,i64", "raw.ArtifactInvoke": "i64", "raw.ArtifactPublishManagedJSON": "i64", "raw.ArtifactRun": "i64", "raw.ArtifactRunConfigured": "i64", "raw.FileModeSet": "i64", "raw.HTTPTransport": "i64", "raw.Mode": "i64", "raw.MonotonicMillis": "i64", "raw.NativeArgCount": "i64", "raw.PublishFile": "i64", "raw.RemoveEntry": "i64", "raw.SQLiteConnectionClose": "i64", "raw.SQLiteStatementExec": "i64", "raw.TextByteLen": "i64", "raw.TraceBegin": "i64",
+		"raw.FSOpen": "i64,bool", "raw.JSONInt": "i64,bool", "raw.TextParseI64": "i64,bool",
+		"raw.AppendBytes": "i64,i64", "raw.SQLiteConnectionOpen": "i64,i64",
+		"raw.FileMetadata": "i64,i64,bool,i64",
+		"raw.ProcessCancel": "i64,text,i64,i64,i64,[]byte,[]byte,[]i64", "raw.ProcessPoll": "i64,text,i64,i64,i64,[]byte,[]byte,[]i64", "raw.ProcessStart": "i64,text,i64,i64,i64,[]byte,[]byte,[]i64", "raw.ProcessWait": "i64,text,i64,i64,i64,[]byte,[]byte,[]i64",
+		"raw.CInvoke": "stdlib.ffi.returned",
+		"raw.ForeignInvoke": "stdlib.host.ForeignResult",
+		"raw.ForeignResourceCounts": "stdlib.host.ResourceStats",
+		"raw.ProcessInvoke": "stdlib.python.ProcessResult",
+		"raw.SQLiteStatementQueryText": "stdlib.sqlite.PrimitiveQueryResult",
+		"raw.SQLiteResourceCounts": "stdlib.sqlite.ResourceStats",
+		"raw.TraceEnd": "stdlib.trace.Report",
+		"raw.ArtifactFingerprint": "text", "raw.CapabilityToken": "text", "raw.Decimal": "text", "raw.Getenv": "text", "raw.Hex": "text", "raw.JSONQuote": "text", "raw.PathClean": "text", "raw.PathDir": "text", "raw.PathJoin": "text", "raw.PathKind": "text", "raw.ProcessMetricsJSON": "text", "raw.TestFixtureRoot": "text",
+		"raw.EmbeddedStandardSource": "text,bool", "raw.JSONCanonical": "text,bool", "raw.JSONString": "text,bool", "raw.PathRelative": "text,bool", "raw.ReadText": "text,bool", "raw.TempDir": "text,bool", "raw.TempFile": "text,bool",
+		"raw.RunExecutable": "text,i32",
+		"raw.PhysicalPath": "text,i64",
+		"raw.CheckI64Constant": "text,text",
+		"raw.ArtifactTestCall": "text,text,i64",
+		"raw.TestRunEv": "text,text,i64,i64", "raw.TestRunEvWith": "text,text,i64,i64", "raw.VerifyRun": "text,text,i64,i64",
+		"raw.TestRunEvPair": "text,text,i64,i64,text,text,i64,i64",
+		"native.GlobalStore": "void", "native.StoreSlot": "void", "native.StoreU16": "void", "native.StoreU32": "void", "native.StoreU64": "void", "native.StoreU8": "void", "native.StoreWord": "void", "raw.CLIErr": "void", "raw.CLIExit": "void", "raw.CLIOut": "void", "raw.TestEqualFailure": "void", "raw.TestFail": "void", "raw.WatchEnd": "void"}
+	return table[name]
+}

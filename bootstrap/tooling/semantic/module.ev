@@ -1536,7 +1536,8 @@ fn packagePath(input SnapshotInput, path text) -> text {
 
 fn relativeInspectionPath(root text, path text) -> text {
 	if root == "." { return raw.PathClean(path)}
-	let relative text = raw.PathRelative(root, path)
+	// A path outside root has no relative form; ownSource refuses "".
+	let relative, _ = raw.PathRelative(root, path)
 	return relative
 }
 

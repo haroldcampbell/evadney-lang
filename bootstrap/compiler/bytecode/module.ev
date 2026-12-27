@@ -2162,51 +2162,110 @@ fn branch(e mut Emitter, node frontend.BodyNode) -> bool {
 	return fail(mut e, node.Token.Start, "branch " + node.Token.Value)
 }
 
+// heldPlace prepares a place that is read and then written, as += and ++ do,
+// so that its calls, indexes and keys run once (M80). It evaluates each slice
+// or map on the path and each index into a register, and returns the place
+// spelled with names for those registers. Inline records and fixed arrays are
+// left to be found again: the right side may replace one before the store.
+// releasePlace drops the names.
+fn heldPlace(e mut Emitter, node frontend.BodyNode) -> (frontend.BodyNode, bool) {
+	if node.Kind == "parentheses" { return heldPlace(mut e, node.Operands[0])}
+	if node.Kind == "name" || node.Kind == "unary" { return node, true}
+	if node.Kind != "select" && node.Kind != "index" { return holdValue(mut e, node)}
+	if len(node.StaticName) > 0 || len(node.Operands) == 0 { return node, true}
+	var place frontend.BodyNode = node
+	let container frontend.BodyNode = node.Operands[0]
+	let type text = known(mut e, container)
+	var holder frontend.BodyNode = container
+	var ok bool = true
+	if node.Kind == "select" || isFixedArray(type) { holder, ok = heldPlace(mut e, container)
+	} else { holder, ok = holdValue(mut e, container)}
+	if ! ok { return place, false}
+	place.Operands = [] frontend.BodyNode{ holder}
+	if node.Kind == "index" {
+		let position, indexed = holdValue(mut e, node.Operands[1])
+		if ! indexed { return place, false}
+		place.Operands = append(place.Operands, position)
+	}
+	return place, true
+}
+
+// holdValue evaluates node into a register and returns a name for it. A
+// local or a constant is returned as it is: nothing in the statement can
+// change which value it gives.
+fn holdValue(e mut Emitter, node frontend.BodyNode) -> (frontend.BodyNode, bool) {
+	if node.Kind == "name" || node.Token.Class == "number" || node.Token.Class == "string" || node.ConstantIntKnown || len(node.Checked.EnumTag) > 0 { return node, true}
+	if node.Kind == "parentheses" { return holdValue(mut e, node.Operands[0])}
+	let type text = known(mut e, node)
+	let register int = temp(mut e)
+	if ! into(mut e, node, register) { return node, false}
+	let name text = "$held" + text(register)
+	bindTyped(mut e, name, register, type)
+	let token frontend.FrontToken = frontend.FrontToken{ Kind: "word", Value: name, Start: node.Token.Start, End: node.Token.End}
+	return frontend.BodyNode{ Kind: "name", Token: token, Checked: frontend.ExpressionInfo{ Type: type}}, true
+}
+
+fn releasePlace(e mut Emitter, names int) {
+	e.Names = e.Names[: names]
+	e.Registers = e.Registers[: names]
+	e.Types = e.Types[: names]
+}
+
+// compoundAssign lowers left += right and the like; left is a held place.
+fn compoundAssign(e mut Emitter, node frontend.BodyNode, left frontend.BodyNode, right frontend.BodyNode) -> bool {
+	let token text = node.Token.Value
+	let operator text = token[: len(token) - 1]
+	let leftKind text = typeKind(left.Checked.Type)
+	let parameter text = left.Checked.IntegerParameter
+	if len(parameter) == 0 && leftKind != "int" && leftKind != "i32" && leftKind != "i64" && leftKind != "text" && leftKind != "byte" {
+		return fail(mut e, node.Token.Start, "compound assignment on " + left.Checked.Type)
+	}
+	let local int = plainLocal(e, left)
+	var width int = 0
+	if leftKind == "i32" { width = 32}
+	if local >= 0 && len(parameter) == 0 && (leftKind == "int" || leftKind == "i32") &&
+	immediateStep(mut e, operator, "", width, leftKind, right, local, local, node.Token.Start) {
+		return true
+	}
+	let current int = temp(mut e)
+	if ! into(mut e, left, current) { return false}
+	var value, ok = operand(mut e, right)
+	if ! ok { return false}
+	var rightKind text = typeKind(known(mut e, right))
+	if boxed(mut e, right) {
+		let concrete int = temp(mut e)
+		if leftKind == "text" {
+			emit(mut e, 110, concrete, value, 0)
+			span(mut e, node.Token.Start)
+		} else { unboxValue(mut e, node.Token.Start, value, leftKind, concrete)}
+		value = concrete
+		rightKind = leftKind
+	}
+	if len(parameter) > 0 {
+		if ! genericArithmetic(mut e, node.Token.Start, operator, parameter, current, current, parameter, value, rightKind) { return false}
+		return store(mut e, left, current)
+	}
+	if leftKind == "i64" && rightKind != "i64" && operator != "<<" && operator != ">>" {
+		let wide int = temp(mut e)
+		emit(mut e, 85, wide, value, 0)
+		value = wide
+	}
+	if leftKind == "text" { value = textOf(mut e, rightKind, value)}
+	if ! arithmetic(mut e, node.Token.Start, operator, leftKind, current, current, value) { return false}
+	return store(mut e, left, current)
+}
+
 fn assign(e mut Emitter, node frontend.BodyNode) -> bool {
 	let left[] frontend.BodyNode = node.Operands[0].Operands
 	let right[] frontend.BodyNode = node.Operands[1].Operands
 	let token text = node.Token.Value
 	if token != "=" {
 		if len(left) != 1 || len(right) != 1 { return fail(mut e, node.Token.Start, "compound assignment shape")}
-		let operator text = token[: len(token) - 1]
-		let leftKind text = typeKind(left[0].Checked.Type)
-		let parameter text = left[0].Checked.IntegerParameter
-		if len(parameter) == 0 && leftKind != "int" && leftKind != "i32" && leftKind != "i64" && leftKind != "text" && leftKind != "byte" {
-			return fail(mut e, node.Token.Start, "compound assignment on " + left[0].Checked.Type)
-		}
-		let local int = plainLocal(e, left[0])
-		var width int = 0
-		if leftKind == "i32" { width = 32}
-		if local >= 0 && len(parameter) == 0 && (leftKind == "int" || leftKind == "i32") &&
-		immediateStep(mut e, operator, "", width, leftKind, right[0], local, local, node.Token.Start) {
-			return true
-		}
-		let current int = temp(mut e)
-		if ! into(mut e, left[0], current) { return false}
-		var value, ok = operand(mut e, right[0])
-		if ! ok { return false}
-		var rightKind text = typeKind(known(mut e, right[0]))
-		if boxed(mut e, right[0]) {
-			let concrete int = temp(mut e)
-			if leftKind == "text" {
-				emit(mut e, 110, concrete, value, 0)
-				span(mut e, node.Token.Start)
-			} else { unboxValue(mut e, node.Token.Start, value, leftKind, concrete)}
-			value = concrete
-			rightKind = leftKind
-		}
-		if len(parameter) > 0 {
-			if ! genericArithmetic(mut e, node.Token.Start, operator, parameter, current, current, parameter, value, rightKind) { return false}
-			return store(mut e, left[0], current)
-		}
-		if leftKind == "i64" && rightKind != "i64" && operator != "<<" && operator != ">>" {
-			let wide int = temp(mut e)
-			emit(mut e, 85, wide, value, 0)
-			value = wide
-		}
-		if leftKind == "text" { value = textOf(mut e, rightKind, value)}
-		if ! arithmetic(mut e, node.Token.Start, operator, leftKind, current, current, value) { return false}
-		return store(mut e, left[0], current)
+		let names int = len(e.Names)
+		let target, held = heldPlace(mut e, left[0])
+		let ok bool = held && compoundAssign(mut e, node, target, right[0])
+		releasePlace(mut e, names)
+		return ok
 	}
 	if len(right) == 1 && len(left) > 1 {
 		if right[0].Kind != "call" && ! commaIndex(right[0]) { return fail(mut e, node.Token.Start, "assignment shape")}
@@ -2303,7 +2362,14 @@ fn store(e mut Emitter, target frontend.BodyNode, value int) -> bool {
 }
 
 fn incdec(e mut Emitter, node frontend.BodyNode) -> bool {
-	var target frontend.BodyNode = node.Operands[0]
+	let names int = len(e.Names)
+	let target, held = heldPlace(mut e, node.Operands[0])
+	let ok bool = held && incdecPlace(mut e, node, target)
+	releasePlace(mut e, names)
+	return ok
+}
+
+fn incdecPlace(e mut Emitter, node frontend.BodyNode, target frontend.BodyNode) -> bool {
 	let kind text = typeKind(target.Checked.Type)
 	var step int = 1
 	if node.Token.Value == "--" { step =-1}

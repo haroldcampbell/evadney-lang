@@ -6,6 +6,16 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M80 · An update evaluates its target once
+
+- **Fixed: `+=`, `-=`, `*=`, `/=`, `%=`, `++` and `--` ran each call in their
+  target twice.** When the second call gave another index or key, the statement
+  read one element and overwrote a different one. `items[next()] += 1` now calls
+  `next` once and stores to the element it read.
+- The target's calls, indexes and keys run before the right-hand value.
+- Targets made only of names, fields and constants behave as before. Artifacts
+  keep generation 7.
+
 ## M79 · Record storage in generic code and unset records
 
 - **Fixed: a store in a generic function copies.** `xs[0] = xs[1]` in

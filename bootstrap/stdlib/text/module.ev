@@ -297,7 +297,7 @@ fn radixOf(base Base) -> i64 {
 
 // writeMagnitude writes the digits of |value| so they end at end and
 // returns where they start. It works on the negative side, so the minimum
-// needs no negation, in int arithmetic, which cannot overflow here.
+// needs no negation, in i64 arithmetic, which cannot overflow here.
 fn writeMagnitude(buffer mut []byte, end i64, value i64, radix i64, upper bool) -> i64 {
 	var digitSet text = "0123456789abcdef"
 	if upper { digitSet = "0123456789ABCDEF"}
@@ -336,7 +336,7 @@ fn digitValue(value byte) -> i64 {
 }
 
 // accumulate reads digits from start, skipping '_' (already validated),
-// on the negative side so the minimum int is reachable.
+// on the negative side so the minimum i64 is reachable.
 fn accumulate(value text, start i64, radix i64, negative bool) -> (i64, ParseIntStatus) {
 	let minimum i64 =-9223372036854775807 - 1
 	var total i64 = 0

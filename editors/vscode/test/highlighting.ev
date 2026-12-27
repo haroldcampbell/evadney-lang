@@ -1,10 +1,7 @@
 module main
 use std.syntax
 from data use db.rows as store
-from auth use {
-	web, // tokens
-	client.linux as native,
-}
+from auth use { client.linux as native, web } // tokens
 /* Nested-looking /* delimiters end here */type Score enum<i32> { Ready: 42}
 // "not text" and quote! { 0 } are inside a comment.
 

@@ -394,7 +394,7 @@ fn checkSliceAssignment(context mut SemanticContext, state mut SlicePermissions,
 	// Evaluate every RHS against the incoming state before any binding changes.
 	for var index = 0; index < len(names); index ++ {
 		var key text = raw.Decimal(names[index].Start)
-		if node.Kind == "assign" && node.Token.Value != ":=" {
+		if node.Kind == "assign" {
 			let target BodyNode = targets[index]
 			if target.Kind != "name" {
 				rejectSliceAccess(mut context, sliceSlotRoots(state, target), target, "cannot write through")
@@ -406,7 +406,7 @@ fn checkSliceAssignment(context mut SemanticContext, state mut SlicePermissions,
 		}
 		var targetType text = ""
 		if node.Kind == "declare" { targetType = node.Declared.Canonical
-		} else if targets[index].Checked != nil && node.Token.Value != ":=" { targetType = targets[index].Checked.Type}
+		} else if targets[index].Checked != nil { targetType = targets[index].Checked.Type}
 		if index < len(origins) {
 			if targetType == "any" || targetType == "interface" {
 				rejectSliceAccess(mut context, origins[index], values[index], "cannot box an alias of")

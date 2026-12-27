@@ -196,7 +196,7 @@ fn recordEffects(audit mut RecordAudit, local RecordLocal, node BodyNode) -> boo
 	}
 	for var index = 0; index < len(names); index ++ {
 		var key text = raw.Decimal(names[index].Start)
-		if node.Kind == "assign" && node.Token.Value != ":=" {
+		if node.Kind == "assign" {
 			let target BodyNode = node.Operands[0].Operands[index]
 			if target.Kind != "name" || target.Checked == nil { continue}
 			key = target.Checked.Binding

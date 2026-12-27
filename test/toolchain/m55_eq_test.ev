@@ -156,7 +156,6 @@ fn TestM55EQ04IntLiteralDiagnostics() {
 		"i64 = 1 << 64", "16: EV102: fixed-width shift count out of range",
 		"i64 = 1 << 64", "16: EV102: fixed-width shift count out of range",
 		"= 1 << 40", "12: EV102: fixed-width shift count out of range",
-		"= i64(1 << 40)", "16: EV102: fixed-width shift count out of range",
 	}
 	for var index = 0; index < len(cases); index += 2 { checkLiteral(index / 2, cases[index], cases[index + 1])}
 }

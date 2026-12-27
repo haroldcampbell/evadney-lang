@@ -317,7 +317,7 @@ fn TestM61Case6114OldFormSaysWhatToWrite() {
 	user("user", "use web as w from auth", "w.Value()")
 	rejects("user", "EV101: an import from a dependency starts with from; write: from auth use web as w\n")
 	// std and the package's own modules still use the plain form.
-	user("user", "use std.text\nuse web", "web.Value() + len(text.Trim(\" a \"))")
+	user("user", "use std.text\nuse web", "web.Value() + i32(len(text.Trim(\" a \")))")
 	write("user/src/web/module.ev", "module web\n\nfn Value() -> i32 { return 41 }\n")
 	prints("user", "local.evb", "42")
 }

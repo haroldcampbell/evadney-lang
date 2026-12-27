@@ -81,35 +81,35 @@ fn run(code i64, regs i64, src i64, cls i64, tok i64, stk i64, calls i64) -> i64
 			if op < 7 {
 				if op == 3 { store(regs, a, load(regs, b) + c)
 				} else { if op == 2 { store(regs, a, load(regs, b))
-				} else { if op == 1 { store(regs, a, b + c * 65536)
-				} else { if op == 5 { store(regs, a, load(regs, b) + load(regs, c))
-				} else { if op == 4 { store(regs, a, load(regs, b) - c)
-				} else { if op == 6 { store(regs, a, load(regs, b) - load(regs, c))
-				} else { running = 0}}}}}}
+					} else { if op == 1 { store(regs, a, b + c * 65536)
+						} else { if op == 5 { store(regs, a, load(regs, b) + load(regs, c))
+							} else { if op == 4 { store(regs, a, load(regs, b) - c)
+								} else { if op == 6 { store(regs, a, load(regs, b) - load(regs, c))
+									} else { running = 0}}}}}}
 			} else {
 				if op == 7 { store(regs, a, native.LoadU8(native.PointerAdd(src, load(regs, b))))
 				} else { if op == 8 { store(regs, a, native.LoadU8(native.PointerAdd(cls, load(regs, b))))
-				} else { if op == 12 { if load(regs, a) < load(regs, b) { pc = c}
-				} else { if op == 9 { pc = c
-				} else { if op == 10 { if load(regs, a) == load(regs, b) { pc = c}
-				} else { if load(regs, a) != load(regs, b) { pc = c}}}}}}
+					} else { if op == 12 { if load(regs, a) < load(regs, b) { pc = c}
+						} else { if op == 9 { pc = c
+							} else { if op == 10 { if load(regs, a) == load(regs, b) { pc = c}
+								} else { if load(regs, a) != load(regs, b) { pc = c}}}}}}
 			}
 		} else {
 			if op < 20 {
 				if op == 14 { if load(regs, a) == b { pc = c}
 				} else { if op == 15 { if load(regs, a) != b { pc = c}
-				} else { if op == 13 { if load(regs, a) >= load(regs, b) { pc = c}
-				} else { if op == 16 { if load(regs, a) < b { pc = c}
-				} else { if op == 17 { if load(regs, a) >= b { pc = c}
-				} else { if op == 18 { store(tok, load(regs, a) * 6 + b, load(regs, c))
-				} else { store(regs, a, load(tok, load(regs, b) * 6 + c))}}}}}}
+					} else { if op == 13 { if load(regs, a) >= load(regs, b) { pc = c}
+						} else { if op == 16 { if load(regs, a) < b { pc = c}
+							} else { if op == 17 { if load(regs, a) >= b { pc = c}
+								} else { if op == 18 { store(tok, load(regs, a) * 6 + b, load(regs, c))
+									} else { store(regs, a, load(tok, load(regs, b) * 6 + c))}}}}}}
 			} else {
 				if op == 24 { if load(regs, a) > b { pc = c}
 				} else { if op == 25 { if load(regs, a) <= b { pc = c}
-				} else { if op == 20 { store(stk, load(regs, a), load(regs, b))
-				} else { if op == 21 { store(regs, a, load(stk, load(regs, b)))
-				} else { if op == 22 { store(calls, depth, pc); depth = depth + 1; pc = c
-				} else { depth = depth - 1; pc = load(calls, depth)}}}}}
+					} else { if op == 20 { store(stk, load(regs, a), load(regs, b))
+						} else { if op == 21 { store(regs, a, load(stk, load(regs, b)))
+							} else { if op == 22 { store(calls, depth, pc); depth = depth + 1; pc = c
+								} else { depth = depth - 1; pc = load(calls, depth)}}}}}
 			}
 		}
 	}

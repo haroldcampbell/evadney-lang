@@ -1,30 +1,30 @@
 module main
 
 type Primary struct {
-    Code i32
+	Code i32
 }
 
 type Secondary struct {
-    Code i32
+	Code i32
 }
 
 fn fail() {
-    throw Secondary{Code: 1}
+	throw Secondary{ Code: 1}
 }
 
 fn descend(depth i64) {
-    if depth == 0 {
-        defer fail()
-        defer fail()
-        defer fail()
-        defer fail()
-        defer fail()
-        throw Primary{Code: 1}
-    }
-    descend(depth - 1)
+	if depth == 0 {
+		defer fail()
+		defer fail()
+		defer fail()
+		defer fail()
+		defer fail()
+		throw Primary{ Code: 1}
+	}
+	descend(depth - 1)
 }
 
 fn main() -> i32 {
-    descend(36)
-    return 0
+	descend(36)
+	return 0
 }

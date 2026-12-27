@@ -31,6 +31,11 @@ async function main() {
   assert.equal(contribution.scopeName, "source.evadney");
   const lines = [
     ...readFileSync(path.join(__dirname, "highlighting.ev"), "utf8").split("\n"),
+    // The formatter would join these on one line.
+    "from auth use {",
+    "  web, // tokens",
+    "  client.linux as native,",
+    "} // end",
     "type Scope enum<text> {}",
     'type Reports enum<authority.Scope> { Write: "reports.write" }',
     "fn write(values mut []i32) { values[0] = 42 }",
@@ -80,7 +85,7 @@ async function main() {
   check("client.linux", "client.linux", "entity.name.namespace.evadney");
   check("client.linux", "as", "keyword.other.module.evadney");
   check("client.linux", "native", "entity.name.namespace.evadney");
-  check("}", "}", "punctuation.section.block.end.evadney");
+  check("} // end", "}", "punctuation.section.block.end.evadney");
   check("let from", "from", "source.evadney");
   check("let as", "as", "source.evadney");
   check("let as", "from", "source.evadney");
@@ -108,6 +113,7 @@ async function main() {
   check("let mask", "0xff_ff", "constant.numeric.integer.evadney");
   check("fn total", "...", "keyword.operator.evadney");
   check("fn total", "i32", "support.type.primitive.evadney");
+  check("fn total", "i64", "support.type.primitive.evadney");
   check("let each", "...", "keyword.operator.evadney");
   check("return len([] i32", "...", "keyword.operator.evadney");
   check("fn write", "mut", "storage.modifier.evadney");
@@ -120,7 +126,7 @@ async function main() {
   check("let shown", ":4", "constant.other.placeholder.evadney");
   check("let shown", '"<3', "constant.other.placeholder.evadney");
   check("let shown", "width", "variable.other.evadney");
-  console.log("47 highlighting checks passed");
+  console.log("48 highlighting checks passed");
 }
 
 main().catch((error) => {

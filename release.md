@@ -6,6 +6,23 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M71 · `int` and `:=` are removed
+
+`int` and `:=` are gone. Both changes break source; the migration release
+below accepts the old and the new forms, so move your code there first.
+
+- **`int` was removed.** Use `i64` for sizes and indexes, or a narrower type.
+  The build error says so where the old name is used.
+- **`:=` was removed.** Write `var i = 0` and `for var i = 0; i < n; i ++`.
+- **An `i64` no longer becomes an `i32` by itself.** Write `i32(x)`, which
+  stops if the value does not fit. `byte` to `i32` to `i64` is still implicit.
+- **A literal local that nothing fixes is an `i32`,** not an `i64`.
+  `var n = 3_000_000_000` with no use as an `i64` is a build error. A later
+  use that needs another type names the use that fixed the first one.
+- **Slices, maps, pointers and function types of different integer types
+  don't mix:** `[]i32` is not a `[]i64`.
+- `i64(1 << 40)` is now accepted: a conversion gives its literals their type.
+
 ## M71 · Explicit integer widths: the migration release
 
 Every program that built with M80 still builds. Later M71 releases remove

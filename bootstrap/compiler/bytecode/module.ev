@@ -59,7 +59,7 @@ use compiler.intrinsics
 //   48 TFROMB a, b       49 BFROMT a, b       50 NEWREC a, fields, type
 //   51 GETF a, record, field                 52 SETF record, field, value
 //   53 HOSTN entry, base (host-call table entry; host type codes: 1
-//      integer, 2 bool, 3 text, 4 []byte, 5 []text, 6 []int, 7 []bool,
+//      integer, 2 bool, 3 text, 4 []byte, 5 []text, 6 []i64, 7 []bool,
 //      8 i64, 256 + k the record or callback descriptor in text k)
 //   54 (unused; was ARGT before generation 2)
 //   55 MAPNEW a, key kind (1 integer, 2 text)    56 MAPGET a, map, key
@@ -73,14 +73,14 @@ use compiler.intrinsics
 //   68 THROW payload, type text, location text (registers)
 //   69 RAISE a (raise the exception in a again)
 //   70 SECOND primary, secondary (note a cleanup exception, M34)
-// i64 values are raw 64-bit slot words like int (M55 S03); these
+// i64 values are raw 64-bit slot words (M55 S03); these
 // instructions check overflow:
 //   71 WK a, text[k] (a literal's spelling; the emitter uses LI and LK
 //      since M55 PERF)
 //   72 WADD a, b, c  73 WSUB  74 WMUL  75 WDIV  76 WMOD  77 WAND  78 WOR
 //   79 WXOR  80 WSHL  81 WSHR (c is an integer count), checked
 //   82 WEQ a, b, c  83 WLT  84 WLE   85 WFROM a, int b (a move)
-//   86 WTO a, b, width (63 for int, which every i64 fits on the VM; 32
+//   86 WTO a, b, width (63 for i64, which every i64 fits on the VM; 32
 //      for i32, checked)
 //   87 WTOA a, b     88 WNEG a, b
 //   89 DEREF a, b (a = field 0 of the cell in b; nil fails "cannot
@@ -149,7 +149,7 @@ use compiler.intrinsics
 //      depth - 1; nil stays nil). b is read before a is written.
 // byte arithmetic is checked (M55 S05 C6, EQ-06): a result outside 0-255
 // fails "byte overflow", and a shift count outside 0-7 fails
-// "fixed-width shift count out of range". / % & | ^ on byte use the int
+// "fixed-width shift count out of range". / % & | ^ on byte use the i64
 // instructions, whose results stay in range.
 //  115 ADDB a, b, c   116 SUBB a, b, c   117 MULB a, b, c
 //  118 SHLB a, b, c   119 SHRB a, b, c
@@ -158,7 +158,7 @@ use compiler.intrinsics
 // 0-255 (M55 S05 C7); byte(n & 255) keeps the low 8 bits.
 // Result values are records: field 0 success, field 1 payload. A generic
 // function gets one hidden parameter per constrained type parameter, after
-// its own: the integer width it is called with (63 int, 32 i32, 64 i64, 0
+// its own: the integer width it is called with (63 or 64 i64, 32 i32, 0
 // unknown). Constrained arithmetic branches on it.
 // HOSTN runs any other raw host function through the runner's host
 // dispatch; its result count is the host function's.
@@ -168,7 +168,7 @@ use compiler.intrinsics
 //
 // Host functions: 1 CLIOut, 2 CLIErr, 3 CLIArgs, 4 ReadBoundedFile,
 // 5 TextValidUTF8.
-// int arithmetic wraps at 64 bits (M55 S03). Integers wider than 32 bits
+// Integers wider than 32 bits
 // load from the int table.
 //
 // The bytes depend only on the program (M55-ABF-03): every table is filled
@@ -674,7 +674,7 @@ fn addressed(node frontend.BodyNode, found map[text] bool, last map[text] i64, r
 		if inLoop { last[key] =-1
 		} else if last[key] >= 0 && node.Token.Start > last[key]{ last[key] = node.Token.Start}
 	}
-	if node.Kind == "assign" && node.Token.Value != ":=" && len(node.Operands) > 0 {
+	if node.Kind == "assign" && len(node.Operands) > 0 {
 		let targets[] frontend.BodyNode = node.Operands[0].Operands
 		for var index = 0; index < len(targets); index ++ {
 			var target frontend.BodyNode = targets[index]
@@ -986,7 +986,6 @@ fn statementNode(e mut Emitter, node frontend.BodyNode) -> bool {
 		return matched
 	}
 	if kind == "throw" { return throwStatement(mut e, node)}
-	if kind == "assign" && node.Token.Value == ":=" { return shortDeclare(mut e, node)}
 	if kind == "return" { ok = returnStatement(mut e, node)
 	} else if kind == "if" { ok = ifStatement(mut e, node)
 	} else if kind == "for" || kind == "for-condition" || kind == "for-clause" { ok = loop(mut e, node)
@@ -1180,16 +1179,6 @@ fn enumMatch(e mut Emitter, node frontend.BodyNode) -> bool {
 	if fallback >= 0 && ! block(mut e, node.Operands[fallback].Operands[0]) { return false}
 	for var index = 0; index < len(exits); index ++ { patch(mut e, exits[index], here(e))}
 	return true
-}
-
-fn shortDeclare(e mut Emitter, node frontend.BodyNode) -> bool {
-	var names[] frontend.FrontToken = [] frontend.FrontToken{}
-	let left[] frontend.BodyNode = node.Operands[0].Operands
-	for var index = 0; index < len(left); index ++ {
-		if left[index].Kind != "name" { return fail(mut e, left[index].Token.Start, "short declaration target")}
-		names = append(names, left[index].Token)
-	}
-	return declareNames(mut e, node, names, mut node.Operands[1].Operands, "")
 }
 
 fn declareNames(e mut Emitter, node frontend.BodyNode, names[] frontend.FrontToken, values mut []frontend.BodyNode, declared text) -> bool {
@@ -1611,8 +1600,8 @@ fn isFixedArray(type text) -> bool {
 	return len(compact) > 2 && compact[0] == '[' && compact[1] >= '0' && compact[1] <= '9'
 }
 
-// arrayDepth is how many fixed-array levels a type nests: [2][3]int is
-// 2, [2][]int is 1, a slice or any other type 0.
+// arrayDepth is how many fixed-array levels a type nests: [2][3]i64 is
+// 2, [2][]i64 is 1, a slice or any other type 0.
 fn arrayDepth(type text) -> i64 {
 	if len(type) < 3 || type[0] != '[' || type[1] < '0' || type[1] > '9' { return 0}
 	var compact text = compactType(type)
@@ -2679,7 +2668,7 @@ fn elementType(type text) -> text {
 }
 
 // anyTypeName is the type name an any box records for a value of type:
-// the scalar kind (an enum is an int), else what typeName reports for a
+// the scalar kind (an enum is an integer), else what typeName reports for a
 // reference (dynamicTypeName), or "" for a type with none.
 fn anyTypeName(e mut Emitter, type text) -> text {
 	let kind text = typeKind(type)
@@ -3098,7 +3087,7 @@ fn plainLocal(e Emitter, node frontend.BodyNode) -> i64 {
 	return-1
 }
 
-// immediateStep lowers left + k or left - k, for an int or i32 operation
+// immediateStep lowers left + k or left - k, for an i64 or i32 operation
 // and a small literal k, as ADDI (ADDI32, checked) into destination.
 fn immediateStep(e mut Emitter, operator text, generic text, width i64, leftType text, right frontend.BodyNode, destination i64, left i64, start i64) -> bool {
 	if generic != "" || operator != "+" && operator != "-" { return false}

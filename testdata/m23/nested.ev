@@ -1,13 +1,13 @@
 module main
 
 @complexity("linear") {
-fn Invalid(limit i32) -> i32 {
-	var total i32 = 0
-	for var outer = i32(0); outer < limit; outer++ {
-		for var inner = i32(0); inner < limit; inner++ { total++ }
+	fn Invalid(limit i32) -> i32 {
+		var total i32 = 0
+		for var outer = i32(0); outer < limit; outer ++ {
+			for var inner = i32(0); inner < limit; inner ++ { total ++}
+		}
+		return total
 	}
-	return total
-}
 }
 
-fn main() -> i32 { return 0 }
+fn main() -> i32 { return 0}

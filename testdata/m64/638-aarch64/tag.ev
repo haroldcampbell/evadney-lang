@@ -1,6 +1,6 @@
 module main
 
 fn main() -> i32 {
-    let encoded i64 = native.Tag(21)
-    return 42
+	let encoded i64 = native.Tag(21)
+	return 42
 }

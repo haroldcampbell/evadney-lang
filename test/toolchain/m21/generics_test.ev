@@ -43,5 +43,5 @@ fn TestGenericDiagnostics() {
 	let body test.CommandResult = run([] text { "check", "m21/unconstrained.ev"}, 1)
 	require(raw.TextContains(body.Stderr, "operator type mismatch"), body.Stderr)
 	let conflict test.CommandResult = run([] text { "check", "m21/conflict.ev"}, 1)
-	require(raw.TextContains(conflict.Stderr, "cannot use text as i32 argument"), conflict.Stderr)
+	require(raw.TextContains(conflict.Stderr, "cannot use number as text argument"), conflict.Stderr)
 }

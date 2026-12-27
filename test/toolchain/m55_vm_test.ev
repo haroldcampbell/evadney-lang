@@ -48,7 +48,7 @@ fn goldenText(golden text) -> text {
 	var source text = "m55/golden/" + golden + ".txt"
 	if golden == "d1_trace" { source = "m73-scope-tracing/adapted/" + source}
 	// These recordings hold token counts or positions of sources M71 rewrote.
-	if golden == "g2_files" || golden == "g6_exceptions" { source = "m71-explicit-integer-widths/adapted/" + source}
+	if golden == "g2_files" || golden == "g6_exceptions" || golden == "3404-metadata-limit" { source = "m71-explicit-integer-widths/adapted/" + source}
 	fixture_support.Stage(source, golden + ".golden")
 	return fixture_support.ReadFixtureText(golden + ".golden")
 }

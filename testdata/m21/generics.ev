@@ -5,20 +5,20 @@ type Endomorphism<T> = Callback<T, T>
 type Transform<C> = fn(C) -> C
 type CallbackTransform<T> = Transform<Endomorphism<T>>
 
-fn AddOne(value i32) -> i32 { return value + 1 }
-fn AppendMark(value text) -> text { return value + "!" }
+fn AddOne(value i32) -> i32 { return value + 1}
+fn AppendMark(value text) -> text { return value + "!"}
 
-fn IdentityCallback<T>(callback Endomorphism<T>) -> Endomorphism<T> { return callback }
+fn IdentityCallback<T>(callback Endomorphism<T>) -> Endomorphism<T> { return callback}
 
 fn Configure<T>(callback Endomorphism<T>, configure CallbackTransform<T>) -> Endomorphism<T> {
 	return configure(callback)
 }
 
-fn Apply<A, R>(value A, callback Callback<A, R>) -> R {
+fn Apply<A, R>(value A, callback Callback<A, R>) -> R{
 	return callback(value)
 }
 
-fn AddX<T: Integer>(value T, callback Endomorphism<T>) -> T {
+fn AddX<T: Integer>(value T, callback Endomorphism<T>) -> T{
 	return value + callback(value)
 }
 
@@ -28,11 +28,11 @@ fn main() -> i32 {
 	let specialized fn(i32, fn(i32) -> i32) -> i32 = Apply<i32, i32>
 	let configured = Configure(AddOne, IdentityCallback<i32>)
 	let textCallback = Configure(AppendMark, IdentityCallback<text>)
-	if textCallback("ok") != "ok!" { return 2 }
-	if configured(1) != 2 { return 3 }
-	if AddX(i32(10), AddOne) != 21 { return 4 }
-	if AddX(i64(10), fn(value i64) -> i64 { return value + 1 }) != 21 { return 5 }
-	if specialized(20, AddOne) != direct || inferred != direct { return 6 }
+	if textCallback("ok") != "ok!" { return 2}
+	if configured(1) != 2 { return 3}
+	if AddX(i32(10), AddOne) != 21 { return 4}
+	if AddX(i64(10), fn(value i64) -> i64 { return value + 1}) != 21 { return 5}
+	if specialized(20, AddOne) != direct || inferred != direct { return 6}
 	raw.CLIOut("m21:42\n")
 	return 0
 }

@@ -6,6 +6,30 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M71 · Explicit integer widths: the migration release
+
+Every program that built with M80 still builds. Later M71 releases remove
+`int` and `:=`, so this one gives you the forms to move to.
+
+- **`int` is another name for `i64`.** They are one type, conversions between
+  them add no code, and messages say `i64`. `len` and `cap` return `i64`.
+- **`int` arithmetic stops on overflow** with `runtime: i64 overflow`, as `i64`
+  already did. It used to wrap. A left shift that loses bits stops too, and a
+  shift by 64 or more stops with `fixed-width shift count out of range`.
+- **`for var i = 0; i < n; i ++`** declares a loop counter, with the same
+  grammar as a `var` statement. `for let` is an error.
+- **A local declared from a bare literal takes its type from its first typed
+  use.** `var i = 0` compared with an `i32` is an `i32`. Without such a use, or
+  when its uses need different types, it is an `i64`.
+- **`byte`, `i32` and `i64` mix.** The narrower operand widens. An `i64` still
+  converts to `i32` where one is needed, checked at run time; that ends in a
+  later M71 release.
+- **Fixed:** `-9223372036854775808` is read correctly everywhere, and an array
+  length that does not fit `i64` is an error instead of a wrong length.
+- **Fixed:** `std.wire` refuses a length or ID that does not fit, instead of
+  stopping the program or returning another number.
+- Artifacts keep generation 7. The compiler builds itself in the same time.
+
 ## M80 · An update evaluates its target once
 
 - **Fixed: `+=`, `-=`, `*=`, `/=`, `%=`, `++` and `--` ran each call in their

@@ -22,7 +22,7 @@ fn policies(wanted bool) -> [] Policy{
 	return[] Policy{ Policy{ Root: "r", Files: [] text { "a.ev", "b.ev"}, Local: true}}
 }
 
-fn uses(plan Plan, index int) -> bool {
+fn uses(plan Plan, index i64) -> bool {
 	return plan.Supported && index < len(plan.Reuse) && plan.Reuse[index]
 }
 
@@ -37,13 +37,13 @@ fn order(left text, right text) -> text {
 
 fn main() -> i32 {
 	cli.Out(order("abc", "abd") + " " + order("abd", "abc") + " " + order("ab", "abc") + " " + order("same", "same") + "\n")
-	var target[] int = make([] int, 3)
-	let copied int = copy(target, [] int { 7, 8, 9, 10})
+	var target[] i64 = make([] i64, 3)
+	let copied i64 = copy(target, [] i64 { 7, 8, 9, 10})
 	cli.Out($"copied=${copied} ${target[0]}${target[1]}${target[2]}\n")
-	var table map[text] int
-	var list[] int
+	var table map[text] i64
+	var list[] i64
 	cli.Out($"nil map=${table == nil} nil list=${list == nil}\n")
-	table = make(map[text] int)
+	table = make(map[text] i64)
 	cli.Out($"made map=${table != nil}\n")
 	let none[] Policy = policies(false)
 	let some[] Policy = policies(true)
@@ -51,8 +51,8 @@ fn main() -> i32 {
 	var plan Plan
 	cli.Out($"unset plan ${uses(plan, 0)}\n")
 	let encoded, parsed = raw.JSONArray("[\"x\", \"yz\"]")
-	var total int = 0
-	for index := 0; index < len(encoded); index ++ {
+	var total i64 = 0
+	for var index = 0; index < len(encoded); index ++ {
 		let value, valid = raw.JSONString(encoded[index])
 		if valid { total = total + len(value)}
 	}

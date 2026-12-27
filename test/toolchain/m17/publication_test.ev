@@ -14,7 +14,7 @@ fn assertSame(left text, right text) {
 	let a, readA = raw.ReadBytes(left, 1048576)
 	let b, readB = raw.ReadBytes(right, 1048576)
 	test.Assert(readA && readB && len(a) == len(b))
-	for i := 0; i < len(a); i ++ {
+	for var i = 0; i < len(a); i ++ {
 		if a[i] != b[i]{
 			raw.TestFail(left + " differs from " + right + " at byte " + raw.Decimal(i))
 		}
@@ -30,7 +30,7 @@ fn projectInventory(root text, ignoreManifest bool) -> text {
 	let files, listed = raw.ListTree(root)
 	test.Assert(listed)
 	var inventory text = ""
-	for i := 0; i < len(files); i ++ {
+	for var i = 0; i < len(files); i ++ {
 		if ! ignoreManifest || files[i] != "ev.json" {
 			let data, read = raw.ReadBytes(root + "/" + files[i], 1048576)
 			test.Assert(read)
@@ -85,7 +85,7 @@ fn TestManifestWriteFailurePreservesFiles() {
 	let originalPaths, originalOK = raw.ListTree("original/src")
 	let readonlyPaths, readonlyOK = raw.ListTree("readonly/src")
 	test.Assert(originalOK && readonlyOK && len(originalPaths) == len(readonlyPaths))
-	for i := 0; i < len(originalPaths); i ++ {
+	for var i = 0; i < len(originalPaths); i ++ {
 		test.Assert(originalPaths[i] == readonlyPaths[i])
 		assertSame("readonly/src/" + readonlyPaths[i], "original/src/" + originalPaths[i])
 	}

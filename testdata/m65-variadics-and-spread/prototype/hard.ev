@@ -6,17 +6,17 @@ fn Mutate(values ...i32) -> [] i32 {
 	return append(values, 7)
 }
 
-fn Rows(rows ...[2] i32) -> int {
+fn Rows(rows ...[2] i32) -> i64 {
 	rows[0][0] = 99
 	return len(rows)
 }
 
-fn Shared(rows ...[] i32) -> int {
+fn Shared(rows ...[] i32) -> i64 {
 	rows[0][0] = 55
 	return len(rows)
 }
 
-fn Count(values ...i32) -> int { return len(values)}
+fn Count(values ...i32) -> i64 { return len(values)}
 
 fn pushed(xs[] i32) -> i32 {
 	let ys = append(xs, 42)
@@ -30,13 +30,13 @@ fn trace(log[] text, name text, value i32) -> i32 {
 
 fn Max<T: Integer>(first T, rest ...T) -> T{
 	var best T = first
-	for i := 0; i < len(rest); i ++ {
+	for var i = 0; i < len(rest); i ++ {
 		if rest[i] > best { best = rest[i]}
 	}
 	return best
 }
 
-fn Forward(values ...i32) -> int { return Count(values...)}
+fn Forward(values ...i32) -> i64 { return Count(values...)}
 
 fn IsNilPack(values ...i32) -> bool { return values == nil}
 

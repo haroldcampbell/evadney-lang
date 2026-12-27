@@ -10,44 +10,44 @@ use std.test
 // no frame for a defer thunk, a deadline failing at its owner's caller,
 // and a failure inside a callback that a host function makes.
 
-fn check(value int) { test.Assert(value == 2)}
+fn check(value i64) { test.Assert(value == 2)}
 
-fn helper(value int) { check(value)}
+fn helper(value i64) { check(value)}
 
 fn TestChain() { helper(1)}
 
-fn index(values[] int, at int) -> int { return values[at]}
+fn index(values[] i64, at i64) -> i64 { return values[at]}
 
 fn TestIndex() {
-	let values[] int = [] int { 1}
+	let values[] i64 = [] i64 { 1}
 	test.Assert(index(values, 3) == 1)
 }
 
 fn TestLiteral() {
-	let run fn(int) -> int = fn(value int) -> int { return 10 / value}
+	let run fn(i64) -> i64 = fn(value i64) -> i64 { return 10 / value}
 	test.Assert(run(0) == 1)
 }
 
-fn later(value int) { test.Assert(value == 0)}
+fn later(value i64) { test.Assert(value == 0)}
 
-fn deferred() -> int {
+fn deferred() -> i64 {
 	defer later(1)
 	return 1
 }
 
 fn TestDefer() { test.Assert(deferred() == 1)}
 
-fn Pick<T>(values mut []T, at int) -> T{ return values[at]}
+fn Pick<T>(values mut []T, at i64) -> T{ return values[at]}
 
-fn TestGeneric() { test.Assert(Pick<int>(mut []int { 1}, 5) == 1)}
+fn TestGeneric() { test.Assert(Pick<i64>(mut []i64 { 1}, 5) == 1)}
 
 fn TestSlice() {
-	let values[] int = [] int { 1, 2}
+	let values[] i64 = [] i64 { 1, 2}
 	test.Assert(len(values[1: 5]) == 1)
 }
 
 fn TestDivide() {
-	var zero int = 0
+	var zero i64 = 0
 	test.Assert(5 / zero == 1)
 }
 
@@ -58,7 +58,7 @@ fn TestOverflow() {
 }
 
 fn TestMapMissing() {
-	let values map[text] int = map[text] int { "a": 1}
+	let values map[text] i64 = map[text] i64 { "a": 1}
 	test.Assert(values["b"] == 0)
 }
 
@@ -73,37 +73,37 @@ fn TestByteIndex() {
 }
 
 fn TestNegative() {
-	let values[] int = [] int { 1}
-	var at int = 0
+	let values[] i64 = [] i64 { 1}
+	var at i64 = 0
 	at = at - 1
 	test.Assert(values[at] == 0)
 }
 
 fn TestStore() {
-	var values[] int = [] int { 1}
+	var values[] i64 = [] i64 { 1}
 	values[3] = 2
 	test.Assert(len(values) == 1)
 }
 
 type Holder struct {
-	Count int
+	Count i64
 }
 
 type Outer struct {
 	Inner Holder
 }
 
-macro Divide(input int) -> int {
+macro Divide(input i64) -> i64 {
 	return quote! { 10 / splice(input)}
 }
 
 fn TestMacro() {
-	var zero int = 0
+	var zero i64 = 0
 	test.Assert(Divide!(zero) == 1)
 }
 
 @deadline(milliseconds: 2)
-fn spin() -> int {
+fn spin() -> i64 {
 	for {}
 	return 0
 }
@@ -111,7 +111,7 @@ fn spin() -> int {
 fn TestDeadline() { test.Assert(spin() == 0)}
 
 fn poll() -> bool {
-	let values[] int = [] int {}
+	let values[] i64 = [] i64 {}
 	return values[2] == 0
 }
 

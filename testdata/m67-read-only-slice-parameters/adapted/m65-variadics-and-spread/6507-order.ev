@@ -29,7 +29,7 @@ fn main() -> i32 {
 	let items[] i32 = [] i32 { 3}
 	let r[] i32 = [] i32 { trace(mut log, "a", 1), source(mut log, mut items)..., trace(mut log, "b", 2)}
 	var order text = ""
-	for i := 0; i < len(log); i ++ { order = order + log[i]}
+	for var i = 0; i < len(log); i ++ { order = order + log[i]}
 	cli.Out($"order: ${order} ${len(r)}\n")
 	return 0
 }

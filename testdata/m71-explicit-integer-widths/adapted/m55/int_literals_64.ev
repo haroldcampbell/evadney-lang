@@ -10,13 +10,13 @@ use std.text
 // expression takes its context's type (int_literals_context.ev).
 
 fn main() -> i32 {
-	let max int = 9223372036854775807
-	let min int =-9223372036854775808
+	let max i64 = 9223372036854775807
+	let min i64 =-9223372036854775808
 	let half = 4611686018427387904
 	let wide i64 =-9223372036854775808
 	cli.Out($"${max} ${min} ${half} " + text.FormatI64(wide) + "\n")
 	cli.Out($"${max + min} ${min / 2 == -half}\n")
-	let one int = 1
+	let one i64 = 1
 	cli.Out($"${min >> 63} ${max >> 62} ${(one << 62) == half}\n")
 	return 0
 }

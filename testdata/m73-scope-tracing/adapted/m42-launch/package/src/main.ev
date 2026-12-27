@@ -16,6 +16,6 @@ fn main() -> i32 {
 	show(trace.SystemScope.Network)
 	show(Reports.Read)
 	let args = cli.Args()
-	for index := 0; index < len(args); index ++ { cli.Out("argument " + args[index] + "\n")}
+	for var index = 0; index < len(args); index ++ { cli.Out("argument " + args[index] + "\n")}
 	return 0
 }

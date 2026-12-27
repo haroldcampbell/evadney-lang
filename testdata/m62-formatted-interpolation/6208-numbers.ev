@@ -1924,8 +1924,8 @@ fn main() -> i32 {
 	cli.Out("[" + text.FormatNumber(small, text.Spec{ Style: text.Style.UpperHex, Plus: true, Prefix: true, Zero: true, Width: 12, Align: text.Align.Left, Fill: "*"}) + "]\n")
 	cli.Out("[" + text.FormatNumber(small, text.Spec{ Style: text.Style.UpperHex, Plus: true, Prefix: true, Zero: true, Width: 12, Align: text.Align.Center, Fill: ""}) + "]\n")
 	cli.Out("[" + text.FormatNumber(small, text.Spec{ Style: text.Style.UpperHex, Plus: true, Prefix: true, Zero: true, Width: 12, Align: text.Align.Right, Fill: "\xc2\xb7"}) + "]\n")
-	let plain int =-42
-	cli.Out(text.FormatNumber(i64(plain), text.Spec{}) + "|" + $"${plain}" + "\n")
+	let plain i64 =-42
+	cli.Out(text.FormatNumber(plain, text.Spec{}) + "|" + $"${plain}" + "\n")
 	cli.Exit(0)
 	return 0
 }

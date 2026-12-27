@@ -17,9 +17,9 @@ fn main() -> i32 {
 	if scopeStatus != task.Status.Ok{ return 1}
 	let queue, queueStatus = channel.NewI32(1)
 	if queueStatus != channel.Status.Ok{ return 2}
-	let producerState[] int = [] int { 1, 0}
-	let workerOneState[] int = [] int { 0}
-	let workerTwoState[] int = [] int { 0}
+	let producerState[] i64 = [] i64 { 1, 0}
+	let workerOneState[] i64 = [] i64 { 0}
+	let workerTwoState[] i64 = [] i64 { 0}
 	let producer fn() -> task.I32Step = fn() -> task.I32Step{
 		if producerState[0] <= 4 {
 			let status channel.Status = channel.Send(queue, i32(producerState[0]))
@@ -41,7 +41,7 @@ fn main() -> i32 {
 			return task.I32Step{ Value: i32(workerOneState[0]), Next: task.Step.Complete}
 		}
 		if status != channel.Status.Ok{ return task.I32Step{ Next: task.Step.Failed}}
-		workerOneState[0] += int(value * value)
+		workerOneState[0] += i64(value * value)
 		return task.I32Step{ Next: task.Step.Yield}
 	}
 	let workerTwo fn() -> task.I32Step = fn() -> task.I32Step{
@@ -51,7 +51,7 @@ fn main() -> i32 {
 			return task.I32Step{ Value: i32(workerTwoState[0]), Next: task.Step.Complete}
 		}
 		if status != channel.Status.Ok{ return task.I32Step{ Next: task.Step.Failed}}
-		workerTwoState[0] += int(value * value)
+		workerTwoState[0] += i64(value * value)
 		return task.I32Step{ Next: task.Step.Yield}
 	}
 	let producerTask, producerStatus = task.StartSteppedI32(scope, producer)

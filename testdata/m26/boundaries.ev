@@ -14,7 +14,7 @@ fn main() -> i32 {
 	let maximum i64 = 9223372036854775807
 	let next fn(i64, i64) -> i64 = Offset<i64>
 	let previous i64 = next(maximum, i64(-1))
-	let small int = Offset<int>(2147483647, 1)
+	let small i64 = Offset<i64>(2147483647, 1)
 	let keys map[i64] text = make(map[i64] text)
 	keys[maximum] = "max"
 	keys[previous] = "previous"

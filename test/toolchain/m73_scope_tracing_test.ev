@@ -164,7 +164,7 @@ fn readEvents(document text, supported text) -> ([] text, bool) {
 	fixture_support.Require(parsed, "invalid report")
 	var events[] text = [] text {}
 	var version text = ""
-	for index := 0; index + 1 < len(fields); index += 2 {
+	for var index = 0; index + 1 < len(fields); index += 2 {
 		if fields[index] == "schemaVersion" { version = fields[index + 1]}
 		if fields[index] == "events" {
 			let rows, ok = raw.JSONArray(fields[index + 1])
@@ -183,8 +183,8 @@ fn TestM73Schema() {
 	fixture_support.Require(!accepted && len(old) == 0, "schema-2 reader accepted the report")
 	let events, valid = readEvents(document, "3")
 	fixture_support.Require(valid, "expected schema 3")
-	var checks int = 0
-	for index := 0; index < len(events); index ++ {
+	var checks i64 = 0
+	for var index = 0; index < len(events); index ++ {
 		if ! raw.TextContains(events[index], "\"event\":\"authorization.check\"") { continue}
 		fixture_support.RequireText(events[index], "\"callPath\"")
 		fixture_support.RequireText(events[index], "\"scope\":\"reports.")
@@ -200,13 +200,13 @@ fn unobservedWork(source text) -> text {
 		Environment: [] text { "EV_VM_HEAP=report", "EV_VM_TRACE=1", "EV_CAPABILITIES=reports.read"}})
 	test.Assert(raw.Remove("counted.evb"))
 	var counts text = ""
-	var instructions int = 0
-	var start int = 0
-	for index := 0; index < len(ran.Stderr); index ++ {
+	var instructions i64 = 0
+	var start i64 = 0
+	for var index = 0; index < len(ran.Stderr); index ++ {
 		if ran.Stderr[index] == '\n' {
 			let line text = ran.Stderr[start: index]
 			if len(line) > 0 && line[0] >= '0' && line[0] <= '9' { instructions ++}
-			var end int = 0
+			var end i64 = 0
 			for end + 6 <= len(line) && line[end: end + 6] != " gc-ms" { end += 1}
 			if end + 6 <= len(line) { counts = counts + line[: end] + "\n"}
 			if len(line) > 22 && line[: 22] == "heap: trace-hook-calls" { counts = counts + line + "\n"}
@@ -250,8 +250,8 @@ fn rootProjection(document text) -> text {
 	let events, valid = readEvents(document, "3")
 	fixture_support.Require(valid, "schema 3 expected")
 	var result text = ""
-	var checks int = 0
-	for index := 0; index < len(events); index ++ {
+	var checks i64 = 0
+	for var index = 0; index < len(events); index ++ {
 		let fields, ok = raw.JSONObject(events[index])
 		test.Assert(ok)
 		if raw.TextContains(events[index], "\"event\":\"authorization.check\"") {
@@ -260,7 +260,7 @@ fn rootProjection(document text) -> text {
 			continue
 		}
 		var row text = "{"
-		for at := 0; at + 1 < len(fields); at += 2 {
+		for var at = 0; at + 1 < len(fields); at += 2 {
 			if fields[at] == "elapsedNS" { continue}
 			if len(row) > 1 { row = row + ","}
 			row = row + raw.JSONQuote(fields[at]) + ":" + fields[at + 1]

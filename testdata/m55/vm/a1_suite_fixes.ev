@@ -24,7 +24,7 @@ fn main() -> i32 {
 	let message text = " a=" + Mark(1) + " b=" + Mark(-2) + "\n"
 	cli.Out(message)
 	var total i32 = 0
-	for index := i32(0); index < i32(3); index ++ { total += index}
+	for var index = i32(0); index < i32(3); index ++ { total += index}
 	cli.Out("total " + total + " negative " + i32(-7) + "\n")
 	let denied store.Status = store.Write(authority.Capability{}, "unused.store", [] byte("value"))
 	if denied == store.Status.Denied && denied != store.Status.OK{

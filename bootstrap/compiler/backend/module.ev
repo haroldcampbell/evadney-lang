@@ -1,7 +1,7 @@
 module compiler.backend
 
-fn PublishManaged(payload text, output text) -> int {
-	let status int = raw.ArtifactPublishManagedJSON(payload, output)
+fn PublishManaged(payload text, output text) -> i64 {
+	let status i64 = raw.ArtifactPublishManagedJSON(payload, output)
 	if status == 3 {
 		raw.CLIErr("publication: output path is occupied or unmanaged: " + output +
 		"; select an Evadney-managed build/ artifact or an unused -o path\n")
@@ -14,12 +14,12 @@ fn PublishManaged(payload text, output text) -> int {
 	return status
 }
 
-fn Publish(payload text, output text) -> int {
+fn Publish(payload text, output text) -> i64 {
 	if raw.Exists(output) {
 		raw.CLIErr("publication: output path is occupied: " + output + "; use an unused -o path\n")
 		return 2
 	}
-	let status int = publishFramed(payload, output)
+	let status i64 = publishFramed(payload, output)
 	if status != 0 {
 		if raw.Exists(output) {
 			raw.CLIErr("publication: output path became occupied: " + output + "; use an unused -o path\n")
@@ -34,13 +34,13 @@ fn Publish(payload text, output text) -> int {
 // header (magic, version 3, host ABI 11, payload length, SHA-256 of the
 // payload). The compiler frames it, not the runner that publishes it, so
 // the bytes depend only on the program (M55-ABF-03).
-fn publishFramed(payload text, output text) -> int {
+fn publishFramed(payload text, output text) -> i64 {
 	var header[] byte = [] byte("EVADNEYB")
 	header = append(header, 3, 0, 11, 0)
-	let length int = len(payload)
-	for index := 0; index < 8; index ++ { header = append(header, byte((length >>(index * 8)) & 255))}
+	let length i64 = len(payload)
+	for var index i64 = 0; index < 8; index ++ { header = append(header, byte((length >>(index * 8)) & 255))}
 	let digest[] byte = raw.SHA256([] byte(payload))
-	for index := 0; index < len(digest); index ++ { header = append(header, digest[index])}
+	for var index = 0; index < len(digest); index ++ { header = append(header, digest[index])}
 	if ! raw.WriteExclusive(output, text(header) + payload, 420) { return 2}
 	return 0
 }

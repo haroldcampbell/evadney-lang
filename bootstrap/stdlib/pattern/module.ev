@@ -8,13 +8,13 @@ type Status enum {
 }
 
 type Part struct {
-	Kind int
+	Kind i64
 	Value byte
 }
 
 fn tokenize(glob text) -> ([] Part, bool) {
 	var parts[] Part = [] Part{}
-	for i := 0; i < len(glob); i ++ {
+	for var i = 0; i < len(glob); i ++ {
 		let value byte = glob[i]
 		if value == '*' {
 			parts = append(parts, Part{ Kind: 1, Value: 0})
@@ -31,16 +31,16 @@ fn tokenize(glob text) -> ([] Part, bool) {
 	return parts, true
 }
 
-fn Match(glob text, value text, maxSteps int) -> Status{
+fn Match(glob text, value text, maxSteps i64) -> Status{
 	if maxSteps < 0 || maxSteps > 1048576 { return Status.Invalid}
 	if len(glob) > 1024 || len(value) > 1048576 { return Status.LimitExceeded}
 	let parts, valid = tokenize(glob)
 	if ! valid { return Status.Invalid}
-	var step int = 0
-	var patternAt int = 0
-	var valueAt int = 0
-	var star int =-1
-	var consumed int = 0
+	var step i64 = 0
+	var patternAt i64 = 0
+	var valueAt i64 = 0
+	var star i64 =-1
+	var consumed i64 = 0
 	for valueAt < len(value) {
 		if step == maxSteps { return Status.LimitExceeded}
 		step ++

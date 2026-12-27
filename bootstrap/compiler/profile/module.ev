@@ -4,12 +4,12 @@ use compiler.frontend
 
 type Times struct {
 	Path text
-	Last int
-	Load int
-	Check int
-	Lower int
-	Lowered int
-	Publish int
+	Last i64
+	Load i64
+	Check i64
+	Lower i64
+	Lowered i64
+	Publish i64
 }
 
 fn Start(path text) -> Times{
@@ -18,21 +18,21 @@ fn Start(path text) -> Times{
 	return times
 }
 
-fn Elapsed(times mut Times) -> int {
+fn Elapsed(times mut Times) -> i64 {
 	if times.Path == "" { return 0}
-	let now int = raw.MonotonicMillis()
-	let elapsed int = now - times.Last
+	let now i64 = raw.MonotonicMillis()
+	let elapsed i64 = now - times.Last
 	times.Last = now
 	return elapsed
 }
 
-fn Write(times Times, program frontend.FrontProgram, plan cache.Plan, status int) {
+fn Write(times Times, program frontend.FrontProgram, plan cache.Plan, status i64) {
 	var result text = ""
-	var checked int = 0
-	var reused int = 0
-	var reverseEdges int = 0
+	var checked i64 = 0
+	var reused i64 = 0
+	var reverseEdges i64 = 0
 	let macroGraph bool = program.MacroCount != 0 || len(program.Expansions) != 0 || frontend.HasMacroInvocations(program)
-	for index := 0; index < len(program.Units); index ++ {
+	for var index = 0; index < len(program.Units); index ++ {
 		let unit frontend.UnitInfo = program.Units[index]
 		reverseEdges += len(program.Parents[unit.Path])
 		var action text = "unvisited"
@@ -59,7 +59,7 @@ fn Write(times Times, program frontend.FrontProgram, plan cache.Plan, status int
 		result += "{\"readKind\":\"local-source\",\"consumer\":" + raw.JSONQuote(unit.Path) +
 		",\"provider\":" + raw.JSONQuote(unit.Path) + ",\"keyCovered\":" + boolJSON(plan.Supported) +
 		",\"fallback\":" + boolJSON(!plan.Supported) + "}\n"
-		for edge := 0; edge < len(unit.Imports); edge ++ {
+		for var edge = 0; edge < len(unit.Imports); edge ++ {
 			let imported frontend.ImportInfo = unit.Imports[edge]
 			if imported.Path != "" {
 				result += "{\"from\":" + raw.JSONQuote(unit.Path) + ",\"to\":" + raw.JSONQuote(imported.Path) + "}\n"

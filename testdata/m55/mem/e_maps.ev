@@ -13,57 +13,57 @@ use std.cli
 //          is one of its integers, written only after its loop, so the
 //          array is reclaimed while count collects at every safepoint
 
-fn sum(rounds int) -> int {
-	var total int = 0
-	for index := 0; index < rounds; index ++ { total += index * 2}
+fn sum(rounds i64) -> i64 {
+	var total i64 = 0
+	for var index = 0; index < rounds; index ++ { total += index * 2}
 	return total
 }
 
-fn label(name text, count int) -> text {
+fn label(name text, count i64) -> text {
 	return name + ":" + $"${count + 1}"
 }
 
-fn fill() -> int {
-	var a[] int = [] int { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
-	let b int = a[0]
-	let c int = a[1]
-	let d int = a[2]
-	let e int = a[3]
-	let f int = a[4]
-	let g int = a[5]
-	let h int = a[6]
-	let i int = a[7]
-	let j int = a[8]
-	let k int = a[9]
-	let l int = a[10]
-	var big[] int = make([] int, 1000000)
+fn fill() -> i64 {
+	var a[] i64 = [] i64 { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
+	let b i64 = a[0]
+	let c i64 = a[1]
+	let d i64 = a[2]
+	let e i64 = a[3]
+	let f i64 = a[4]
+	let g i64 = a[5]
+	let h i64 = a[6]
+	let i i64 = a[7]
+	let j i64 = a[8]
+	let k i64 = a[9]
+	let l i64 = a[10]
+	var big[] i64 = make([] i64, 1000000)
 	big[0] = b + c + d + e + f + g + h + i + j + k + l - 59
 	return len(big) + big[0]
 }
 
-fn count(rounds int) -> int {
-	var total int = 0
-	for index := 0; index < rounds; index ++ { total += len($"${index}")}
-	let a int = total + 1
-	let b int = a + 1
-	let c int = b + 1
-	let d int = c + 1
-	let e int = d + 1
-	let f int = e + 1
-	let g int = f + 1
-	let h int = g + 1
-	let i int = h + 1
-	let j int = i + 1
-	let k int = j + 1
-	let l int = k + 1
-	let m int = l + 1
-	let n int = m + 1
+fn count(rounds i64) -> i64 {
+	var total i64 = 0
+	for var index = 0; index < rounds; index ++ { total += len($"${index}")}
+	let a i64 = total + 1
+	let b i64 = a + 1
+	let c i64 = b + 1
+	let d i64 = c + 1
+	let e i64 = d + 1
+	let f i64 = e + 1
+	let g i64 = f + 1
+	let h i64 = g + 1
+	let i i64 = h + 1
+	let j i64 = i + 1
+	let k i64 = j + 1
+	let l i64 = k + 1
+	let m i64 = l + 1
+	let n i64 = m + 1
 	return n - 14
 }
 
 fn main() -> i32 {
-	let filled int = fill()
-	let counted int = count(1000)
+	let filled i64 = fill()
+	let counted i64 = count(1000)
 	cli.Out($"${sum(100)} ${label("n", 41)} ${filled} ${counted}\n")
 	return 0
 }

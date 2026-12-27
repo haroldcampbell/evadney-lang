@@ -23,7 +23,7 @@ fn spellings() -> [] text {
 fn TestM53PackageRootSpellingsBuild() {
 	test.Assert(test.StageFixture("m46-modules/accepted", "package"))
 	let roots[] text = spellings()
-	for index := 0; index < len(roots); index ++ {
+	for var index = 0; index < len(roots); index ++ {
 		let label text = "valid-" + raw.Decimal(index)
 		build(label, roots[index], 0)
 		let run test.CommandResult = test.RunEv([] text { "run", label + ".evb"})
@@ -39,7 +39,7 @@ fn TestM53PackageDiagnosticsNameSourceFiles() {
 	let invalid, read = raw.ReadBytes("invalid-main.ev", 1048576)
 	require(read && raw.AtomicWrite("package/src/main.ev", invalid), "could not replace package/src/main.ev")
 	let roots[] text = spellings()
-	for index := 0; index < len(roots); index ++ {
+	for var index = 0; index < len(roots); index ++ {
 		let result test.CommandResult = build("invalid-" + raw.Decimal(index), roots[index], 1)
 		require(raw.TextContains(result.Stderr, "package/src/main.ev:4:"), roots[index] + ": diagnostic does not name the source file\n" + result.Stderr)
 		require(!raw.TextContains(result.Stderr, "ev-package-"), roots[index] + ": diagnostic names a staging copy\n" + result.Stderr)

@@ -4,7 +4,7 @@ use std.trace
 use std.cli
 use std.http
 
-fn request(url text, method text, body[] byte, redirects int, timeout int, limit int) -> http.ClientRequest{
+fn request(url text, method text, body[] byte, redirects i64, timeout i64, limit i64) -> http.ClientRequest{
 	return http.ClientRequest{ URL: url, Method: method,
 		Headers: [] http.ClientHeader{ http.ClientHeader{ Name: "Accept", Value: "application/json"},
 			http.ClientHeader{ Name: "Content-Type", Value: "application/json"}},

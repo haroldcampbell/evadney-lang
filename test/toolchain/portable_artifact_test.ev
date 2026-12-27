@@ -42,7 +42,7 @@ fn TestM6PortableLimits() {
 	let handle, open = fs.Open("oversized.evb", true)
 	test.Assert(open)
 	let block[] byte = make([] byte, 1048576)
-	for i := 0; i < 17; i ++ {
+	for var i i64 = 0; i < 17; i ++ {
 		test.Assert(io.Write(handle, block))
 	}
 	test.Assert(fs.Close(handle))

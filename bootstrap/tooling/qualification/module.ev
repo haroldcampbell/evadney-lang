@@ -19,8 +19,8 @@ type Stage struct {
 	Target text
 	Builder text
 	Environment[] text
-	TimeoutMS int
-	MemoryFloorPercent int
+	TimeoutMS i64
+	MemoryFloorPercent i64
 	FailurePolicy text
 	CancellationPolicy text
 	Definition qualificationrecipe.Stage
@@ -30,10 +30,10 @@ type StageResult struct {
 	Name text
 	Status text
 	Cache text
-	StartedMS int
-	EndedMS int
-	ElapsedMS int
-	PeakRSSBytes int
+	StartedMS i64
+	EndedMS i64
+	ElapsedMS i64
+	PeakRSSBytes i64
 	InputSHA256 text
 	OutputSHA256 text
 	StdoutPath text
@@ -62,7 +62,7 @@ type CacheRestore struct {
 
 fn strings(values[] text) -> text {
 	var result text = "["
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		if index > 0 { result += ","}
 		result += json.Quote(values[index])
 	}
@@ -71,7 +71,7 @@ fn strings(values[] text) -> text {
 
 fn fixtureInputsJSON(values[] qualificationrecipe.FixtureInput) -> text {
 	var rows[] text = [] text {}
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		rows = append(rows, json.Quote(values[index].Name) + ":" + strings(values[index].Paths))
 	}
 	return "{" + common.Join(rows, ",") + "}"
@@ -100,13 +100,13 @@ fn stageJSON(value Stage) -> text {
 
 fn recipeStages(graph qualificationrecipe.Graph) -> [] Stage{
 	var stages[] Stage = [] Stage{}
-	for index := 0; index < len(graph.Stages); index ++ {
+	for var index = 0; index < len(graph.Stages); index ++ {
 		let entry qualificationrecipe.Stage = graph.Stages[index]
 		let job localrunner.Job = entry.Job
 		// A copy: appending a stage's entries must not grow the shared list.
 		var environment[] text = [] text {}
-		for at := 0; at < len(graph.Environment); at ++ { environment = append(environment, graph.Environment[at])}
-		for at := 0; at < len(entry.Environment); at ++ { environment = append(environment, entry.Environment[at])}
+		for var at = 0; at < len(graph.Environment); at ++ { environment = append(environment, graph.Environment[at])}
+		for var at = 0; at < len(entry.Environment); at ++ { environment = append(environment, entry.Environment[at])}
 		let item Stage = Stage{ Name: job.ID, Kind: entry.Kind, Inputs: job.Inputs, Predecessors: job.Needs, Outputs: job.Outputs,
 			Target: graph.Target, Builder: entry.Builder, Environment: environment, TimeoutMS: job.TimeoutMS,
 			MemoryFloorPercent: job.MemoryFloorPercent, FailurePolicy: "stop-new-work-and-retain-evidence",
@@ -116,11 +116,11 @@ fn recipeStages(graph qualificationrecipe.Graph) -> [] Stage{
 	return stages
 }
 
-fn configuredPlan(stages mut []Stage, digest text, slots int, target text, config qualificationrecipe.Graph) -> text {
+fn configuredPlan(stages mut []Stage, digest text, slots i64, target text, config qualificationrecipe.Graph) -> text {
 	var rows[] text = [] text {}
-	for index := 0; index < len(stages); index ++ { rows = append(rows, stageJSON(stages[index]))}
+	for var index = 0; index < len(stages); index ++ { rows = append(rows, stageJSON(stages[index]))}
 	var targets[] text = [] text {}
-	for index := 0; index < len(config.TargetNames); index ++ {
+	for var index = 0; index < len(config.TargetNames); index ++ {
 		let name text = config.TargetNames[index]
 		targets = append(targets, json.Quote(name) + ":" + strings(config.Targets[name]))
 	}
@@ -182,7 +182,7 @@ fn boolJSON(value bool) -> text {
 
 fn formatClean(paths[] text) -> (bool, text) {
 	var dirty[] text = [] text {}
-	for index := 0; index < len(paths); index ++ {
+	for var index = 0; index < len(paths); index ++ {
 		let source, status = fs.ReadText(paths[index], 1048576)
 		if status != fs.ReadStatus.Ok{ return false, "cannot read " + paths[index]}
 		let formatted, compatible = format.Canonical(source)
@@ -213,9 +213,9 @@ fn seedLayout(seed text) -> (SeedLayout, bool) {
 	let contents, status = fs.ReadText(raw.PathJoin(seed, "toolchain/active-sources.txt"), 1048576)
 	if status != fs.ReadStatus.Ok{ return layout, false}
 	let rows[] text = splitLines(contents)
-	for index := 0; index < len(rows); index ++ {
+	for var index = 0; index < len(rows); index ++ {
 		let row text = rows[index]
-		let split int = text.Index(row, " -> ")
+		let split i64 = text.Index(row, " -> ")
 		if split <= 10 || row[: 10] != "bootstrap/" || text.Index(row[10: split], "/") >= 0 { continue}
 		let source text = row[: split]
 		let owners[] text = splitComma(row[split + 4:])
@@ -241,14 +241,14 @@ fn activeInventoryAt(root text, manifest text) -> (text, text, bool) {
 	let contents, status = fs.ReadText(manifestPath, 1048576)
 	if status != fs.ReadStatus.Ok{ return "", "", false}
 	var inventory text = ""
-	var start int = 0
-	for offset := 0; offset <= len(contents); offset ++ {
+	var start i64 = 0
+	for var offset = 0; offset <= len(contents); offset ++ {
 		if offset == len(contents) || contents[offset] == '\n' {
 			let row text = contents[start: offset]
 			start = offset + 1
 			if row != "" && row[0] != '#' {
-				var split int =-1
-				for at := 0; at + 4 <= len(row); at ++ {
+				var split i64 =-1
+				for var at = 0; at + 4 <= len(row); at ++ {
 					if row[at: at + 4] == " -> " { split = at; break}
 				}
 				if split <= 0 { return "", "", false}
@@ -262,8 +262,8 @@ fn activeInventoryAt(root text, manifest text) -> (text, text, bool) {
 	return inventory, digestText(inventory), true
 }
 
-fn writePreflightReport(evidence text, generation int, status text, reason text, plan text,
-inventory text, sourceDigest text, focusedPasses int, distributionBuilds int, fullReplays int) -> bool {
+fn writePreflightReport(evidence text, generation i64, status text, reason text, plan text,
+inventory text, sourceDigest text, focusedPasses i64, distributionBuilds i64, fullReplays i64) -> bool {
 	let report text = "{\"schema\":1,\"generation\":" + raw.Decimal(generation) +
 	",\"status\":" + json.Quote(status) + ",\"reason\":" + json.Quote(reason) +
 	",\"sourceSHA256\":" + json.Quote(sourceDigest) +
@@ -276,7 +276,7 @@ inventory text, sourceDigest text, focusedPasses int, distributionBuilds int, fu
 	publishText(evidence + "/preflight-report.json", report)
 }
 
-fn fixturePreflight(root text, manifest text, evidence text, plan text, formatted[] text, timingOutcomes[] text, generation int) -> bool {
+fn fixturePreflight(root text, manifest text, evidence text, plan text, formatted[] text, timingOutcomes[] text, generation i64) -> bool {
 	if fs.MakeDirectories(evidence) != fs.Status.Ok{ return false}
 	let existing, listed = fs.ListTree(evidence, 64)
 	if listed != fs.Status.Ok || len(existing) != 0 { return false}
@@ -284,7 +284,7 @@ fn fixturePreflight(root text, manifest text, evidence text, plan text, formatte
 	if ! clean {
 		return writePreflightReport(evidence, generation, "failed", formatReason, plan, "", "", 0, 0, 0)
 	}
-	for index := 0; index < len(timingOutcomes); index ++ {
+	for var index = 0; index < len(timingOutcomes); index ++ {
 		if timingOutcomes[index] != "pass" {
 			return writePreflightReport(evidence, generation, "failed", "focused repetition failed at pass " + raw.Decimal(index + 1),
 			plan, "", "", index, 0, 0)
@@ -302,7 +302,7 @@ fn preflightInputs(root text) -> (text, bool) {
 	let policy, policyProblem = qualificationrecipe.PreflightInputs(loaded)
 	if policyProblem != "" { return "", false}
 	var inputs text = "m52-focused-preflight-v2\nrecipe " + loaded.SHA256 + "\n"
-	for index := 0; index < len(policy.Groups); index ++ {
+	for var index = 0; index < len(policy.Groups); index ++ {
 		let group text = policy.Groups[index]
 		let digest, ok = treeIdentity(raw.PathJoin(root, group))
 		if ! ok { return "", false}
@@ -312,7 +312,7 @@ fn preflightInputs(root text) -> (text, bool) {
 }
 
 fn inList(values[] text, target text) -> bool {
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		if values[index] == target { return true}
 	}
 	return false
@@ -320,7 +320,7 @@ fn inList(values[] text, target text) -> bool {
 
 fn changedSourcePaths(root text, changed[] text) -> ([] text, bool) {
 	var sources[] text = [] text {}
-	for index := 0; index < len(changed); index ++ {
+	for var index = 0; index < len(changed); index ++ {
 		let relative text = changed[index]
 		if relative == "" || relative == "." || relative == ".." || raw.IsAbs(relative) || raw.PathClean(relative) != relative ||
 		len(relative) > 3 && relative[: 3] == "../" { return sources, false}
@@ -345,7 +345,7 @@ fn fromRecipePath(root text, value text) -> text {
 
 fn recipeFocusedJSON(changed[] text, focus qualificationrecipe.Focus, recipeSHA text) -> text {
 	var selected[] text = [] text {}
-	for index := 0; index < len(focus.Selected); index ++ { selected = append(selected, focus.Selected[index].Label)}
+	for var index = 0; index < len(focus.Selected); index ++ { selected = append(selected, focus.Selected[index].Label)}
 	return "{\"schema\":2,\"recipeSHA256\":" + json.Quote(recipeSHA) + ",\"changed\":" + strings(changed) +
 	",\"selected\":" + strings(selected) + ",\"omitted\":" + strings(focus.Omitted) +
 	",\"mandatory\":" + strings(focus.Mandatory) + ",\"reasons\":" + strings(focus.Reasons) +
@@ -355,7 +355,7 @@ fn recipeFocusedJSON(changed[] text, focus qualificationrecipe.Focus, recipeSHA 
 
 fn recipeSuiteTargets(root text, suite qualificationrecipe.Suite, fallback text) -> [] text {
 	var targets[] text = [] text {}
-	for index := 0; index < len(suite.Targets); index ++ {
+	for var index = 0; index < len(suite.Targets); index ++ {
 		let target text = fromRecipePath(root, suite.Targets[index])
 		if target == "" { return[] text { ""}}
 		if ! raw.IsRegular(target) && ! raw.IsDir(target) { return[] text { fromRecipePath(root, fallback)}}
@@ -368,7 +368,7 @@ fn recipeSuiteArguments(root text, suite qualificationrecipe.Suite, seed text, t
 	let fixtures text = fromRecipePath(root, suite.Fixtures)
 	if fixtures == "" || target == "" { return[] text {}}
 	var arguments[] text = [] text {}
-	for index := 0; index < len(suite.Arguments); index ++ {
+	for var index = 0; index < len(suite.Arguments); index ++ {
 		var value text = suite.Arguments[index]
 		if value == "suite:filter" { value = suite.Filter
 		} else if value == "suite:repeat" { value = raw.Decimal(suite.Repeat)
@@ -380,7 +380,7 @@ fn recipeSuiteArguments(root text, suite qualificationrecipe.Suite, seed text, t
 	return arguments
 }
 
-fn checkedPreflight(root text, runner text, evidence text, changed[] text) -> int {
+fn checkedPreflight(root text, runner text, evidence text, changed[] text) -> i64 {
 	if ! raw.IsAbs(root) || ! raw.IsAbs(runner) || ! raw.IsRegular(runner) || ! raw.IsAbs(evidence) || ! outsideSource(root, evidence) {
 		return common.Operational("qualify", "preflight requires an absolute root and installed runner, and evidence outside the source")
 	}
@@ -410,18 +410,18 @@ fn checkedPreflight(root text, runner text, evidence text, changed[] text) -> in
 	if ! hashed || ! frozen { return common.Operational("qualify", "could not inventory preflight inputs")}
 	cli.Out(plan)
 	if ! inputsPolicy.HygieneFirst{ clean, reason = formatClean(paths)}
-	var passes int = 0
-	var runs int = 0
+	var passes i64 = 0
+	var runs i64 = 0
 	let checkedSuites map[text] bool = make(map[text] bool)
 	let seed text = digestText(common.Join(changed, "\n") + "\n" + before)
-	for index := 0; index < len(focus.Selected) && reason == ""; index ++ {
+	for var index = 0; index < len(focus.Selected) && reason == ""; index ++ {
 		let recipeSuite qualificationrecipe.Suite = focus.Selected[index]
 		let suite text = recipeSuite.Filter
 		if checkedSuites[suite]{ continue}
 		checkedSuites[suite] = true
 		let repeatCount text = raw.Decimal(recipeSuite.Repeat)
 		let targets[] text = recipeSuiteTargets(root, recipeSuite, focus.FallbackTarget)
-		for targetIndex := 0; targetIndex < len(targets) && reason == ""; targetIndex ++ {
+		for var targetIndex = 0; targetIndex < len(targets) && reason == ""; targetIndex ++ {
 			let target text = targets[targetIndex]
 			let args[] text = recipeSuiteArguments(root, recipeSuite, seed, target)
 			if len(args) == 0 { reason = "invalid inputs for focused suite " + suite; continue}
@@ -455,8 +455,8 @@ fn checkedPreflight(root text, runner text, evidence text, changed[] text) -> in
 
 fn splitComma(value text) -> [] text {
 	var result[] text = [] text {}
-	var start int = 0
-	for index := 0; index <= len(value); index ++ {
+	var start i64 = 0
+	for var index = 0; index <= len(value); index ++ {
 		if index == len(value) || value[index] == ',' {
 			result = append(result, value[start: index])
 			start = index + 1
@@ -492,7 +492,7 @@ fn writeCacheFile(root text, name text, value text) -> bool {
 
 fn makeCacheFilesImmutable(root text) -> bool {
 	let names[] text = [] text { "output", "stdout", "stderr", "trace", "manifest"}
-	for index := 0; index < len(names); index ++ {
+	for var index = 0; index < len(names); index ++ {
 		if fs.SetMode(raw.PathJoin(root, names[index]), 292) != fs.Status.Ok{ return false}
 	}
 	return fs.SetMode(root, 365) == fs.Status.Ok
@@ -551,7 +551,7 @@ acceptance text) -> CacheRestore{
 	if ! hasManifest { return CacheRestore{ Hit: false, Reason: "missing manifest", Entry: empty}}
 	let required[] text = [] text { "schema=1\n", "key=" + key + "\n", "source=" + sourceSHA256 + "\n",
 		"predecessor=" + predecessorSHA256 + "\n", "acceptance=" + acceptance + "\n"}
-	for index := 0; index < len(required); index ++ {
+	for var index = 0; index < len(required); index ++ {
 		if ! contains(manifest, required[index]) {
 			return CacheRestore{ Hit: false, Reason: "manifest identity mismatch", Entry: empty}
 		}
@@ -566,7 +566,7 @@ acceptance text) -> CacheRestore{
 	let hashes[] text = [] text { "output.sha256=" + digestText(output) + "\n",
 		"stdout.sha256=" + digestText(stdout) + "\n", "stderr.sha256=" + digestText(stderr) + "\n",
 		"trace.sha256=" + digestText(trace) + "\n"}
-	for index := 0; index < len(hashes); index ++ {
+	for var index = 0; index < len(hashes); index ++ {
 		if ! contains(manifest, hashes[index]) {
 			return CacheRestore{ Hit: false, Reason: "cached output hash mismatch", Entry: empty}
 		}
@@ -580,7 +580,7 @@ fn cacheKeys(root text) -> [] text {
 	let paths, status = fs.ListTree(root, 4096)
 	var keys[] text = [] text {}
 	if status != fs.Status.Ok{ return keys}
-	for index := 0; index < len(paths); index ++ {
+	for var index = 0; index < len(paths); index ++ {
 		let path text = paths[index]
 		if len(path) == 73 && path[64:] == "/manifest" {
 			keys = append(keys, path[: 64])
@@ -601,17 +601,17 @@ fn CacheInspectJSON(cache text) -> text {
 	",\"releaseBundles\":" + strings(releases) + ",\"count\":" + raw.Decimal(len(keys) + len(builds) + len(releases)) + "}\n"
 }
 
-fn CacheEvictTo(cache text, maximum int) -> (int, bool) {
+fn CacheEvictTo(cache text, maximum i64) -> (i64, bool) {
 	if maximum < 0 { return 0, false}
 	let groups[] text = [] text { "entries", "build-stages"}
 	var paths[] text = [] text {}
-	for group := 0; group < len(groups); group ++ {
+	for var group = 0; group < len(groups); group ++ {
 		let root text = raw.PathJoin(cache, groups[group])
 		let keys[] text = cacheKeys(root)
-		for index := 0; index < len(keys); index ++ { paths = append(paths, raw.PathJoin(root, keys[index]))}
+		for var index = 0; index < len(keys); index ++ { paths = append(paths, raw.PathJoin(root, keys[index]))}
 	}
-	var removed int = 0
-	for index := 0; index < len(paths) - maximum; index ++ {
+	var removed i64 = 0
+	for var index = 0; index < len(paths) - maximum; index ++ {
 		let path text = paths[index]
 		if fs.SetMode(path, 448) != fs.Status.Ok || ! raw.RemoveAll(path) { return removed, false}
 		removed ++
@@ -626,7 +626,7 @@ fn recordPrimitive(evidence text, name text, value process.AsyncPrimitive) -> bo
 	"\npeakRSSBytes=" + raw.Decimal(value.PeakRSSBytes) + "\noutcome=" + raw.Decimal(value.Outcome) + "\n")
 }
 
-fn fileSHA256(path text, limit int) -> (text, bool) {
+fn fileSHA256(path text, limit i64) -> (text, bool) {
 	let digest, status = raw.FileSHA256(path, limit)
 	if status != 0 { return "", false}
 	return raw.Hex(digest), true
@@ -635,7 +635,7 @@ fn fileSHA256(path text, limit int) -> (text, bool) {
 type BuildJob struct {
 	Executable text
 	Arguments[] text
-	Expected int
+	Expected i64
 }
 
 type BuildRun struct {
@@ -682,7 +682,7 @@ fn artifact(run BuildRun, name text) -> text {
 fn buildJob(run BuildRun, node Stage) -> BuildJob{
 	let definition qualificationrecipe.Stage = node.Definition
 	var arguments[] text = [] text {}
-	for index := 0; index < len(definition.Arguments); index ++ {
+	for var index = 0; index < len(definition.Arguments); index ++ {
 		arguments = append(arguments, buildReference(run, definition.Arguments[index]))
 	}
 	return BuildJob{ Executable: buildReference(run, definition.Executable), Arguments: arguments, Expected: definition.AcceptedExit}
@@ -690,7 +690,7 @@ fn buildJob(run BuildRun, node Stage) -> BuildJob{
 
 fn compilerReuseEnvironment(run BuildRun, node Stage, logs text) -> [] text {
 	var environment[] text = [] text {}
-	for index := 0; index < len(node.Environment); index ++ {
+	for var index = 0; index < len(node.Environment); index ++ {
 		environment = append(environment, node.Environment[index])
 	}
 	if ! run.NoCache{
@@ -719,7 +719,7 @@ fn buildReference(run BuildRun, value text) -> text {
 	}
 	if len(value) >= 8 && value[: 8] == "fixture:" {
 		let reference text = value[8:]
-		let slash int = text.Index(reference, "/")
+		let slash i64 = text.Index(reference, "/")
 		var name text = reference
 		var relative text = ""
 		if slash >= 0 { name = reference[: slash]; relative = reference[slash + 1:]}
@@ -731,12 +731,12 @@ fn buildReference(run BuildRun, value text) -> text {
 	return value
 }
 
-fn copyFileMode(source text, destination text, mode int) -> bool {
+fn copyFileMode(source text, destination text, mode i64) -> bool {
 	let data, read = raw.ReadBytes(source, 16777216)
 	return read && raw.WriteExclusive(destination, data, mode)
 }
 
-fn outputMode(node Stage, name text) -> int {
+fn outputMode(node Stage, name text) -> i64 {
 	if inList(node.Definition.ExecutableOutputs, name) { return 493}
 	return 420
 }
@@ -770,7 +770,7 @@ fn executePackage(run BuildRun, node Stage) -> StageResult{
 	let key, keyed = buildStageKey(run, node)
 	result.InputSHA256 = key
 	if keyed && fs.MakeDirectories(logs) == fs.Status.Ok{
-		var restored int = 0
+		var restored i64 = 0
 		if run.NoCache{ result.Cache = "bypass"
 		} else { restored = restorePackage(run, node, key, logs)}
 		if restored == 1 {
@@ -804,7 +804,7 @@ fn executePackage(run BuildRun, node Stage) -> StageResult{
 
 fn finalizeBuildStage(run BuildRun, node Stage) -> bool {
 	let pairs[] qualificationrecipe.ArtifactPair = node.Definition.EqualArtifacts
-	for index := 0; index < len(pairs); index ++ {
+	for var index = 0; index < len(pairs); index ++ {
 		let pair qualificationrecipe.ArtifactPair = pairs[index]
 		if ! exactFiles(artifact(run, pair.Left), artifact(run, pair.Right)) {
 			// Name the product and both generations, so a broken fixed point
@@ -822,7 +822,7 @@ fn groupHash(source text, manifestPath text, group text) -> (text, bool) {
 	if read != fs.ReadStatus.Ok{ return "", false}
 	let rows[] text = splitLines(manifest)
 	var inventory text = ""
-	for index := 0; index < len(rows); index ++ {
+	for var index = 0; index < len(rows); index ++ {
 		let path, owners = manifestRow(rows[index])
 		if path == "" { continue}
 		if contains("," + owners + ",", "," + group + ",") {
@@ -836,8 +836,8 @@ fn groupHash(source text, manifestPath text, group text) -> (text, bool) {
 
 fn splitLines(value text) -> [] text {
 	var lines[] text = [] text {}
-	var start int = 0
-	for index := 0; index < len(value); index ++ {
+	var start i64 = 0
+	for var index = 0; index < len(value); index ++ {
 		if value[index] != '\n' { continue}
 		lines = append(lines, value[start: index])
 		start = index + 1
@@ -848,7 +848,7 @@ fn splitLines(value text) -> [] text {
 
 fn manifestRow(row text) -> (text, text) {
 	if row == "" || row[0] == '#' { return "", ""}
-	for index := 0; index + 4 <= len(row); index ++ {
+	for var index = 0; index + 4 <= len(row); index ++ {
 		if row[index: index + 4] == " -> " { return row[: index], row[index + 4:]}
 	}
 	return "", ""
@@ -856,7 +856,7 @@ fn manifestRow(row text) -> (text, text) {
 
 fn buildStageKey(run BuildRun, node Stage) -> (text, bool) {
 	var hashes[] text = [] text {}
-	for index := 0; index < len(node.Inputs); index ++ {
+	for var index = 0; index < len(node.Inputs); index ++ {
 		let name text = node.Inputs[index]
 		let group text = run.SourceGroups[name]
 		var hash text = ""
@@ -880,7 +880,7 @@ fn buildStageKey(run BuildRun, node Stage) -> (text, bool) {
 	let builderSHA, available = fileSHA256(executable, 16777216)
 	if ! available { return "", false}
 	let definition qualificationrecipe.Stage = node.Definition
-	for index := 0; index < len(definition.Arguments); index ++ {
+	for var index = 0; index < len(definition.Arguments); index ++ {
 		let input text = definition.Arguments[index]
 		if len(input) <= 7 || input[: 7] != "source:" && (len(input) <= 8 || input[: 8] != "fixture:") { continue}
 		let resolved text = buildReference(run, input)
@@ -896,7 +896,7 @@ fn buildStageKey(run BuildRun, node Stage) -> (text, bool) {
 	"\n" + raw.Decimal(definition.AcceptedExit) + "\n" + definition.ReceiptFile + "\n" + definition.ReceiptText +
 	"\n" + definition.AssemblerRunner + "\n" + definition.AssemblerCompiler + "\n" + strings(definition.ExecutableOutputs)
 	var compared[] text = [] text {}
-	for index := 0; index < len(definition.EqualArtifacts); index ++ {
+	for var index = 0; index < len(definition.EqualArtifacts); index ++ {
 		let pair qualificationrecipe.ArtifactPair = definition.EqualArtifacts[index]
 		compared = append(compared, strings([] text { pair.Left, pair.Right}))
 	}
@@ -906,14 +906,14 @@ fn buildStageKey(run BuildRun, node Stage) -> (text, bool) {
 
 fn buildCacheInventory(node Stage, key text, outputs text, logs text) -> (text, bool) {
 	var manifest text = "schema=1\nstage=" + node.Name + "\nkey=" + key + "\nacceptance=bootstrap-stage-v1\n"
-	for index := 0; index < len(node.Outputs); index ++ {
+	for var index = 0; index < len(node.Outputs); index ++ {
 		let name text = node.Outputs[index]
 		let hash, valid = fileSHA256(raw.PathJoin(outputs, name), 16777216)
 		if ! valid { return "", false}
 		manifest += hash + "  " + name + "\n"
 	}
 	let names[] text = [] text { "stdout", "stderr", "trace"}
-	for index := 0; index < len(names); index ++ {
+	for var index = 0; index < len(names); index ++ {
 		let hash, valid = fileSHA256(raw.PathJoin(logs, names[index]), 1048576)
 		if ! valid { return "", false}
 		manifest += hash + "  " + names[index] + "\n"
@@ -922,7 +922,7 @@ fn buildCacheInventory(node Stage, key text, outputs text, logs text) -> (text, 
 }
 
 fn copyStageFiles(node Stage, fromOutputs text, fromLogs text, toOutputs text, toLogs text) -> bool {
-	for index := 0; index < len(node.Outputs); index ++ {
+	for var index = 0; index < len(node.Outputs); index ++ {
 		let name text = node.Outputs[index]
 		if ! copyFileMode(raw.PathJoin(fromOutputs, name), raw.PathJoin(toOutputs, name), outputMode(node, name)) {
 			return false
@@ -933,7 +933,7 @@ fn copyStageFiles(node Stage, fromOutputs text, fromLogs text, toOutputs text, t
 
 fn copyStageLogs(fromLogs text, toLogs text) -> bool {
 	let names[] text = [] text { "stdout", "stderr", "trace"}
-	for index := 0; index < len(names); index ++ {
+	for var index = 0; index < len(names); index ++ {
 		let name text = names[index]
 		if ! copyFileMode(raw.PathJoin(fromLogs, name), raw.PathJoin(toLogs, name), 420) { return false}
 	}
@@ -943,7 +943,7 @@ fn copyStageLogs(fromLogs text, toLogs text) -> bool {
 fn sealAndPublishCache(pending text, path text) -> bool {
 	let files, listed = fs.ListTree(pending, 32)
 	if listed != fs.Status.Ok{ return false}
-	for index := 0; index < len(files); index ++ {
+	for var index = 0; index < len(files); index ++ {
 		if fs.SetMode(raw.PathJoin(pending, files[index]), 292) != fs.Status.Ok{ return false}
 	}
 	if fs.Rename(pending, path) != fs.Status.Ok{ return false}
@@ -973,7 +973,7 @@ fn buildCachePath(run BuildRun, key text) -> text {
 	return raw.PathJoin(raw.PathJoin(run.Cache, "build-stages"), key)
 }
 
-fn restoreBuildStage(run BuildRun, node Stage, key text, logs text) -> int {
+fn restoreBuildStage(run BuildRun, node Stage, key text, logs text) -> i64 {
 	let source text = buildCachePath(run, key)
 	let manifest, read = fs.ReadText(raw.PathJoin(source, "manifest"), 1048576)
 	if read != fs.ReadStatus.Ok{ return 0}
@@ -1010,7 +1010,7 @@ fn packageArchiveNode(node Stage) -> Stage{
 	return Stage{ Name: node.Name, Outputs: [] text { "distribution.tar", "distribution.sha256"}}
 }
 
-fn restorePackage(run BuildRun, node Stage, key text, logs text) -> int {
+fn restorePackage(run BuildRun, node Stage, key text, logs text) -> i64 {
 	let path text = buildCachePath(run, key)
 	let expected, read = fs.ReadText(raw.PathJoin(path, "manifest"), 1048576)
 	if read != fs.ReadStatus.Ok{ return 0}
@@ -1106,7 +1106,7 @@ fn startBuildStage(run BuildRun, node Stage) -> BuildWork{
 	if run.NoCache{
 		work.Result.Cache = "bypass"
 	} else {
-		let restored int = restoreBuildStage(run, node, key, logs)
+		let restored i64 = restoreBuildStage(run, node, key, logs)
 		if restored == 1 { work.Result.Cache = "hit"; return work}
 		if restored < 0 { work.Result.Reason = "validated cache entry could not be restored"; return work}
 	}
@@ -1118,20 +1118,20 @@ fn startBuildStage(run BuildRun, node Stage) -> BuildWork{
 	return work
 }
 
-fn freeMemoryPercent(run BuildRun) -> int {
+fn freeMemoryPercent(run BuildRun) -> i64 {
 	let sampled process.AsyncPrimitive = qualificationRun(run.Token, "/usr/bin/memory_pressure", run.Source, mut []text { "-Q"}, 4000)
 	if sampled.Outcome != 3 || sampled.Status != 0 { return 0}
 	let report text = text(sampled.Stdout)
 	let marker text = "free percentage: "
-	for index := 0; index + len(marker) < len(report); index ++ {
-		let start int = index + len(marker)
+	for var index = 0; index + len(marker) < len(report); index ++ {
+		let start i64 = index + len(marker)
 		if report[index: start] != marker { continue}
-		var value int = 0
-		for digit := start; digit < len(report); digit ++ {
+		var value i64 = 0
+		for var digit = start; digit < len(report); digit ++ {
 			let symbol byte = report[digit]
 			if symbol == '%' { return value}
 			if symbol < '0' || symbol > '9' { return 0}
-			value = value * 10 + int(symbol - '0')
+			value = value * 10 + i64(symbol - '0')
 			if value > 100 { return 0}
 		}
 	}
@@ -1144,7 +1144,7 @@ fn snapshotBuildSource(root text, destination text, manifestPath text) -> (text,
 	let baselineInventory, baseline, inventoried = activeInventoryAt(root, manifestPath)
 	if ! inventoried { return "", false}
 	let rows[] text = splitLines(manifest)
-	for index := 0; index < len(rows); index ++ {
+	for var index = 0; index < len(rows); index ++ {
 		let relative, _ = manifestRow(rows[index])
 		if relative == "" { continue}
 		if raw.IsAbs(relative) || raw.PathClean(relative) != relative || relative == ".." ||
@@ -1168,9 +1168,9 @@ type FixtureSelection struct {
 fn selectedFixtureInputs(nodes[] Stage) -> FixtureSelection{
 	var selected FixtureSelection = FixtureSelection{ Names: [] text {}, Paths: make(map[text][] text)}
 	let named map[text] bool = make(map[text] bool)
-	for nodeIndex := 0; nodeIndex < len(nodes); nodeIndex ++ {
+	for var nodeIndex = 0; nodeIndex < len(nodes); nodeIndex ++ {
 		let fixtures[] qualificationrecipe.FixtureInput = nodes[nodeIndex].Definition.FixtureInputs
-		for fixtureIndex := 0; fixtureIndex < len(fixtures); fixtureIndex ++ {
+		for var fixtureIndex = 0; fixtureIndex < len(fixtures); fixtureIndex ++ {
 			let fixture qualificationrecipe.FixtureInput = fixtures[fixtureIndex]
 			if ! named[fixture.Name]{
 				selected.Names = append(selected.Names, fixture.Name)
@@ -1178,7 +1178,7 @@ fn selectedFixtureInputs(nodes[] Stage) -> FixtureSelection{
 				selected.Paths[fixture.Name] = [] text {}
 			}
 			var existing[] text = selected.Paths[fixture.Name]
-			for pathIndex := 0; pathIndex < len(fixture.Paths); pathIndex ++ {
+			for var pathIndex = 0; pathIndex < len(fixture.Paths); pathIndex ++ {
 				if ! inList(existing, fixture.Paths[pathIndex]) { existing = append(existing, fixture.Paths[pathIndex])}
 			}
 			selected.Paths[fixture.Name] = existing
@@ -1189,7 +1189,7 @@ fn selectedFixtureInputs(nodes[] Stage) -> FixtureSelection{
 
 fn fixtureInventory(root text, paths[] text) -> (text, bool) {
 	var inventory text = ""
-	for index := 0; index < len(paths); index ++ {
+	for var index = 0; index < len(paths); index ++ {
 		let relative text = paths[index]
 		let resolved, status = fs.ResolvePath(raw.PathJoin(root, relative))
 		let info, read = fs.Metadata(resolved)
@@ -1201,7 +1201,7 @@ fn fixtureInventory(root text, paths[] text) -> (text, bool) {
 		} else if info.Kind == fs.Kind.Directory{
 			let files, listed = fs.ListTree(resolved, 4096)
 			if listed != fs.Status.Ok{ return "", false}
-			for fileIndex := 0; fileIndex < len(files); fileIndex ++ {
+			for var fileIndex = 0; fileIndex < len(files); fileIndex ++ {
 				let file text = raw.PathJoin(resolved, files[fileIndex])
 				let hash, hashed = fileSHA256(file, 16777216)
 				if ! hashed { return "", false}
@@ -1213,7 +1213,7 @@ fn fixtureInventory(root text, paths[] text) -> (text, bool) {
 }
 
 fn copyFixturePaths(root text, destination text, paths[] text) -> bool {
-	for index := 0; index < len(paths); index ++ {
+	for var index = 0; index < len(paths); index ++ {
 		let relative text = paths[index]
 		let source, status = fs.ResolvePath(raw.PathJoin(root, relative))
 		let info, read = fs.Metadata(source)
@@ -1224,7 +1224,7 @@ fn copyFixturePaths(root text, destination text, paths[] text) -> bool {
 		} else if info.Kind == fs.Kind.Directory{
 			let files, listed = fs.ListTree(source, 4096)
 			if listed != fs.Status.Ok{ return false}
-			for fileIndex := 0; fileIndex < len(files); fileIndex ++ {
+			for var fileIndex = 0; fileIndex < len(files); fileIndex ++ {
 				let target text = raw.PathJoin(destination, raw.PathJoin(relative, files[fileIndex]))
 				if fs.MakeDirectories(raw.PathDir(target)) != fs.Status.Ok ||
 				! copyFileMode(raw.PathJoin(source, files[fileIndex]), target, 420) { return false}
@@ -1238,7 +1238,7 @@ fn snapshotFixtureInputs(destination text, bindings map[text] text,
 selection FixtureSelection) -> (map[text] text, text, bool) {
 	let roots map[text] text = make(map[text] text)
 	var inventories text = ""
-	for index := 0; index < len(selection.Names); index ++ {
+	for var index = 0; index < len(selection.Names); index ++ {
 		let name text = selection.Names[index]
 		let bound text = bindings[name]
 		let root, resolved = fs.ResolvePath(bound)
@@ -1263,7 +1263,7 @@ selection FixtureSelection) -> (map[text] text, text, bool) {
 
 fn writeBuildReport(run BuildRun, generation text, results mut []StageResult, failed text) -> bool {
 	var rows[] text = [] text {}
-	for index := 0; index < len(results); index ++ { rows = append(rows, resultJSON(results[index]))}
+	for var index = 0; index < len(results); index ++ { rows = append(rows, resultJSON(results[index]))}
 	let report text = "{\"schema\":2,\"planSHA256\":" + json.Quote(run.PlanSHA) + ",\"generation\":" + json.Quote(generation) +
 	",\"firstFailingStage\":" + json.Quote(failed) + ",\"stages\":[" + common.Join(rows, ",") + "]}\n"
 	return fs.Publish(raw.PathJoin(run.Evidence, "build-report.json"), [] byte(report), true) == fs.Status.Ok
@@ -1305,16 +1305,16 @@ config qualificationrecipe.Graph, nodes[] Stage, bindings map[text] text) -> (Bu
 
 fn stageClosure(graph mut []Stage, roots[] text) -> [] Stage{
 	let selected map[text] bool = make(map[text] bool)
-	for index := 0; index < len(roots); index ++ { selected[roots[index]] = true}
-	for index := len(graph) - 1; index >= 0; index -- {
+	for var index = 0; index < len(roots); index ++ { selected[roots[index]] = true}
+	for var index = len(graph) - 1; index >= 0; index -- {
 		let node Stage = graph[index]
 		if ! selected[node.Name]{ continue}
-		for predecessor := 0; predecessor < len(node.Predecessors); predecessor ++ {
+		for var predecessor = 0; predecessor < len(node.Predecessors); predecessor ++ {
 			selected[node.Predecessors[predecessor]] = true
 		}
 	}
 	var stages[] Stage = [] Stage{}
-	for index := 0; index < len(graph); index ++ {
+	for var index = 0; index < len(graph); index ++ {
 		if selected[graph[index].Name]{ stages = append(stages, graph[index])}
 	}
 	return stages
@@ -1322,8 +1322,8 @@ fn stageClosure(graph mut []Stage, roots[] text) -> [] Stage{
 
 // The scheduler callbacks share one cached sample per run.
 type MemorySample struct {
-	CheckedMS int
-	Percent int
+	CheckedMS i64
+	Percent i64
 }
 
 type RecipeExecution struct {
@@ -1336,9 +1336,9 @@ type RecipeExecution struct {
 	Memory[] MemorySample
 }
 
-fn admitRecipeStage(execution RecipeExecution, job localrunner.Job, active int) -> bool {
+fn admitRecipeStage(execution RecipeExecution, job localrunner.Job, active i64) -> bool {
 	if active == 0 { return true}
-	let now int = raw.MonotonicMillis()
+	let now i64 = raw.MonotonicMillis()
 	if execution.Memory[0].CheckedMS == 0 || now - execution.Memory[0].CheckedMS >= 1000 {
 		execution.Memory[0].Percent = localrunner.FreeMemoryPercent(execution.Run.Token, execution.Run.Source)
 		execution.Memory[0].CheckedMS = now
@@ -1376,7 +1376,7 @@ fn checkpointRecipeStages(execution RecipeExecution, report localrunner.Report) 
 	var preflight StageResult = buildResult(execution.Run.Barrier, "completed", "not-applicable")
 	preflight.OutputSHA256 = execution.Generation
 	var results[] StageResult = [] StageResult{ preflight}
-	for index := 0; index < len(report.Results); index ++ {
+	for var index = 0; index < len(report.Results); index ++ {
 		let lane localrunner.JobResult = report.Results[index]
 		if execution.Terminal[lane.ID]{ results = append(results, execution.Results[lane.ID])
 		} else if lane.State == localrunner.JobState.Skipped{
@@ -1388,26 +1388,26 @@ fn checkpointRecipeStages(execution RecipeExecution, report localrunner.Report) 
 	return writeBuildReport(execution.Run, execution.Generation, mut results, report.FirstFailure)
 }
 
-fn executeRecipeSchedule(run BuildRun, generation text, nodes mut []Stage, slots int) -> int {
+fn executeRecipeSchedule(run BuildRun, generation text, nodes mut []Stage, slots i64) -> i64 {
 	let execution RecipeExecution = RecipeExecution{ Memory: [] MemorySample{ MemorySample{}}, Run: run, Generation: generation, Nodes: make(map[text] Stage),
 		Work: make(map[text] BuildWork), Results: make(map[text] StageResult), Terminal: make(map[text] bool)}
 	var jobs[] localrunner.Job = [] localrunner.Job{}
-	for index := 0; index < len(nodes); index ++ {
+	for var index = 0; index < len(nodes); index ++ {
 		let node Stage = nodes[index]
 		var job localrunner.Job = node.Definition.Job
 		var dependencies[] text = [] text {}
-		for predecessor := 0; predecessor < len(job.Needs); predecessor ++ {
+		for var predecessor = 0; predecessor < len(job.Needs); predecessor ++ {
 			if job.Needs[predecessor] != run.Barrier{ dependencies = append(dependencies, job.Needs[predecessor])}
 		}
 		job.Needs = dependencies
-		job.AcceptedExit = [] int { node.Definition.AcceptedExit}
+		job.AcceptedExit = [] i64 { node.Definition.AcceptedExit}
 		jobs = append(jobs, job)
 		execution.Nodes[job.ID] = node
 	}
 	let plan, invalid = localrunner.PlanJobs(mut jobs, slots)
 	if invalid != "" { return common.Operational("qualify", invalid)}
 	let adapter localrunner.Adapter = localrunner.Adapter{
-		Admit: fn(job localrunner.Job, active int) -> bool { return admitRecipeStage(execution, job, active)},
+		Admit: fn(job localrunner.Job, active i64) -> bool { return admitRecipeStage(execution, job, active)},
 		Start: fn(job localrunner.Job) -> localrunner.Launch{ return startRecipeStage(execution, job)},
 		Poll: process.Poll, Cancel: process.Cancel,
 		Finalize: fn(job localrunner.Job, state localrunner.JobResult) -> text { return finishRecipeStage(execution, job, state)},
@@ -1415,7 +1415,7 @@ fn executeRecipeSchedule(run BuildRun, generation text, nodes mut []Stage, slots
 	}
 	let report localrunner.Report = localrunner.Run(plan, adapter)
 	var events[] text = [] text {}
-	for index := 0; index < len(report.Events); index ++ {
+	for var index = 0; index < len(report.Events); index ++ {
 		let event localrunner.Event = report.Events[index]
 		var transition text = "finish"
 		if event.Transition == localrunner.Transition.Started{ transition = "start"}
@@ -1433,7 +1433,7 @@ fn executeRecipeSchedule(run BuildRun, generation text, nodes mut []Stage, slots
 }
 
 fn runBuildGraph(root text, seed text, evidence text, cache text, noCache bool, resume text,
-target text, through text, fixtureBindings map[text] text) -> int {
+target text, through text, fixtureBindings map[text] text) -> i64 {
 	if ! raw.IsAbs(root) || seed != "" && ! raw.IsAbs(seed) || ! raw.IsAbs(evidence) || ! raw.IsAbs(cache) {
 		return common.Operational("qualify", "build paths must be absolute")
 	}
@@ -1447,7 +1447,7 @@ target text, through text, fixtureBindings map[text] text) -> int {
 	if len(config.Targets[target]) == 0 { return common.Operational("qualify", "unknown qualification target " + target)}
 	let closure[] Stage = stageClosure(mut recipeStages(config), config.Targets[target])
 	var all[] Stage = [] Stage{}
-	for index := 0; index < len(closure); index ++ {
+	for var index = 0; index < len(closure); index ++ {
 		if target != "release" || closure[index].Kind != "release" { all = append(all, closure[index])}
 	}
 	var selected[] Stage = all
@@ -1460,7 +1460,7 @@ target text, through text, fixtureBindings map[text] text) -> int {
 	}
 	var nodes[] Stage = [] Stage{}
 	var barrier text = ""
-	for index := 0; index < len(selected); index ++ {
+	for var index = 0; index < len(selected); index ++ {
 		let node Stage = selected[index]
 		if node.Kind == "preflight" && barrier == "" && len(node.Predecessors) == 0 {
 			barrier = node.Name
@@ -1472,7 +1472,7 @@ target text, through text, fixtureBindings map[text] text) -> int {
 	}
 	if barrier == "" { return common.Operational("qualify", "build requires a source freeze stage")}
 	let fixtureSelection FixtureSelection = selectedFixtureInputs(nodes)
-	for index := 0; index < len(fixtureSelection.Names); index ++ {
+	for var index = 0; index < len(fixtureSelection.Names); index ++ {
 		let name text = fixtureSelection.Names[index]
 		if fixtureBindings[name] == "" { return common.Operational("qualify", "target requires --fixture-root " + name + "=/absolute/path")}
 	}
@@ -1512,7 +1512,7 @@ fn treeIdentity(root text) -> (text, bool) {
 	let paths, listed = fs.ListTree(root, 4096)
 	if listed != fs.Status.Ok{ return "", false}
 	var rows[] text = [] text {}
-	for index := 0; index < len(paths); index ++ {
+	for var index = 0; index < len(paths); index ++ {
 		let path text = raw.PathJoin(root, paths[index])
 		let info, read = fs.Metadata(path)
 		let hash, hashed = fileSHA256(path, 16777216)
@@ -1527,7 +1527,7 @@ fn releaseInputIdentity(root text, sourceSHA text, checkoutStock bool) -> (text,
 	var groups[] text = [] text { "scripts", "test", "testdata", "lang-examples", "products"}
 	if checkoutStock { groups = append(groups, "release/darwin-arm64")}
 	var inputs[] text = [] text { sourceSHA}
-	for index := 0; index < len(groups); index ++ {
+	for var index = 0; index < len(groups); index ++ {
 		let directory text = raw.PathJoin(root, groups[index])
 		let hash, valid = treeIdentity(directory)
 		if ! valid { return "", false}
@@ -1536,14 +1536,14 @@ fn releaseInputIdentity(root text, sourceSHA text, checkoutStock bool) -> (text,
 	return digestText(common.Join(inputs, "\n")), true
 }
 
-fn qualificationRequest(executable text, directory text, arguments mut []text, timeout int) -> process.Request{
+fn qualificationRequest(executable text, directory text, arguments mut []text, timeout i64) -> process.Request{
 	return process.Request{ Executable: executable, Directory: directory, Args: arguments,
 		Environment: [] text { "LC_ALL=C", "LANG=C", "COPYFILE_DISABLE=1"}, TimeoutMS: timeout,
 		Stdout: process.StreamMode.Capture, Stderr: process.StreamMode.Capture,
 		StdoutBytes: 1048576, StderrBytes: 1048576}
 }
 
-fn qualificationRun(token text, executable text, directory text, arguments mut []text, timeout int) -> process.AsyncPrimitive{
+fn qualificationRun(token text, executable text, directory text, arguments mut []text, timeout i64) -> process.AsyncPrimitive{
 	let started process.AsyncPrimitive = process.Start(token, qualificationRequest(executable, directory, mut arguments, timeout))
 	if started.State != 0 { return started}
 	return process.Wait(started)
@@ -1564,7 +1564,7 @@ fn releaseBundleMatches(root text, key text, source text, distribution text) -> 
 	if manifestRead != fs.ReadStatus.Ok{ return false}
 	let required[] text = [] text { "schema=1\n", "key=" + key + "\n", "source=" + source + "\n",
 		"distribution=" + distribution + "\n", "acceptance=M18-release\n"}
-	for index := 0; index < len(required); index ++ {
+	for var index = 0; index < len(required); index ++ {
 		if ! contains(manifest, required[index]) { return false}
 	}
 	let archive text = raw.PathJoin(root, "evidence.tar")
@@ -1619,7 +1619,7 @@ fn storeReleaseBundle(token text, cache text, key text, source text, distributio
 	return releaseBundleMatches(finalPath, key, source, distribution)
 }
 
-fn QualifyRelease(root text, executable text, evidence text, cache text, noCache bool, input verify.ReleaseInput, receiptFields text, resume text) -> int {
+fn QualifyRelease(root text, executable text, evidence text, cache text, noCache bool, input verify.ReleaseInput, receiptFields text, resume text) -> i64 {
 	if ! raw.CapabilityGranted("process.exec") { return common.Operational("qualify", "process.exec capability is required")}
 	let recipe, readProblem = qualificationrecipe.Read(root)
 	if readProblem != "" { return common.Operational("qualify", readProblem)}
@@ -1703,7 +1703,7 @@ fn QualifyRelease(root text, executable text, evidence text, cache text, noCache
 fn releasePreparation(token text, root text, evidence text, name text, executable text,
 arguments mut []text, additions[] text) -> bool {
 	var request process.Request = qualificationRequest(executable, root, mut arguments, 120000)
-	for index := 0; index < len(additions); index ++ {
+	for var index = 0; index < len(additions); index ++ {
 		request.Environment = append(request.Environment, additions[index])
 	}
 	let handle process.AsyncPrimitive = process.Start(token, request)
@@ -1729,7 +1729,7 @@ fn matchesPreflight(root text, evidence text) -> bool {
 	reportRead == fs.ReadStatus.Ok && fieldValue(report, "status") == "\"passed\"" && fieldValue(report, "sourceFrozen") == "true"
 }
 
-fn runReleaseGraph(root text, seed text, evidence text, cache text, noCache bool, resume text, preflight text) -> int {
+fn runReleaseGraph(root text, seed text, evidence text, cache text, noCache bool, resume text, preflight text) -> i64 {
 	if ! raw.IsAbs(root) || ! raw.IsAbs(seed) || ! raw.IsAbs(evidence) || ! raw.IsAbs(cache) ||
 	! outsideSource(root, evidence) || ! outsideSource(root, cache) {
 		return common.Operational("qualify", "release requires absolute paths with evidence and cache outside the source root")
@@ -1766,7 +1766,7 @@ fn runReleaseGraph(root text, seed text, evidence text, cache text, noCache bool
 	if dirty != "" { return common.Operational("qualify", dirty)}
 	// Anchor exclusions to keep nested release metadata and test fixtures.
 	var archived[] text = [] text { "-cf", archive}
-	for index := 0; index < len(releaseConfig.SourceExclusions); index ++ {
+	for var index = 0; index < len(releaseConfig.SourceExclusions); index ++ {
 		let path text = releaseConfig.SourceExclusions[index]
 		if ! localrunner.RelativeFile(path) || contains(path, "/") { return common.Operational("qualify", "invalid source exclusion " + path)}
 		archived = append(archived, "--exclude=^./" + path)
@@ -1809,7 +1809,7 @@ fn runReleaseGraph(root text, seed text, evidence text, cache text, noCache bool
 		priorBuild = raw.PathJoin(resume, "build")
 	}
 	let seedCheck SeedCheck = startSeedCheck(token, seed, cache, raw.PathJoin(evidence, "seed-check"), noCache, mut graph.Environment)
-	let status int = runBuildGraph(checkout, seed, buildEvidence, cache, noCache, priorBuild, "release", "", make(map[text] text))
+	let status i64 = runBuildGraph(checkout, seed, buildEvidence, cache, noCache, priorBuild, "release", "", make(map[text] text))
 	let seedResult text = finishSeedCheck(token, seedCheck)
 	if status != 0 { return status}
 	if seedResult == "" { return common.Operational("qualify", "seed self-reproduction failed. See " + raw.PathJoin(evidence, "seed-check"))}
@@ -1850,21 +1850,21 @@ fn runReleaseGraph(root text, seed text, evidence text, cache text, noCache bool
 // The fixed point is proved once, by the build graph. The receipt records
 // the digests of the two compared generations for every product
 // (M54-FIX-06): bootstrap.fixedPoint and the one it builds.
-fn fixedPointReceipt(buildEvidence text, generation int) -> (text, bool) {
+fn fixedPointReceipt(buildEvidence text, generation i64) -> (text, bool) {
 	let left text = "-g" + raw.Decimal(generation)
 	let right text = "-g" + raw.Decimal(generation + 1)
 	let artifacts text = raw.PathJoin(buildEvidence, "artifacts")
 	let products[] text = [] text { "runner", "linker", "runner-payload", "compiler", "toolchain"}
 	let files[] text = [] text { "ev", "linker", "runner", "compiler", "toolchain"}
 	var rows[] text = [] text {}
-	for index := 0; index < len(products); index ++ {
+	for var index = 0; index < len(products); index ++ {
 		var extension text = ".evb"
 		if index == 0 { extension = ""}
 		let a, aOK = fileSHA256(raw.PathJoin(artifacts, files[index] + left + extension), 16777216)
 		let b, bOK = fileSHA256(raw.PathJoin(artifacts, files[index] + right + extension), 16777216)
 		// The stage key is derived from the frozen inputs (M54-FIX-03).
 		let trace, traced = fs.ReadText(raw.PathJoin(raw.PathJoin(buildEvidence, products[index] + left), "trace"), 4096)
-		let at int = text.Index(trace, "\nkey=")
+		let at i64 = text.Index(trace, "\nkey=")
 		if ! aOK || ! bOK || a != b || traced != fs.ReadStatus.Ok || at < 0 || len(trace) < at + 69 { return "", false}
 		rows = append(rows, json.Quote(products[index]) + ":{\"generations\":[" + raw.Decimal(generation) + "," + raw.Decimal(generation + 1) + "],\"sha256\":" + json.Quote(a) +
 		",\"stageKey\":" + json.Quote(trace[at + 5: at + 69]) + "}")
@@ -1915,7 +1915,7 @@ fn startSeedCheck(token text, seed text, cache text, work text, noCache bool, en
 	let compilerPath text = raw.PathJoin(seed, layout.Compiler)
 	let outputs[] text = [] text { "runner.payload", "linker.payload", layout.Compiler, layout.Toolchain}
 	let inputs[] text = [] text { layout.RunnerSource, layout.LinkerSource, layout.CompilerSource, layout.ToolchainSource}
-	for index := 0; index < len(outputs); index ++ {
+	for var index = 0; index < len(outputs); index ++ {
 		var request process.Request = qualificationRequest(raw.PathJoin(seed, layout.Runner), seed,
 		mut []text { "run", compilerPath, "--", "build", "-o", raw.PathJoin(work, outputs[index]), inputs[index]}, 900000)
 		request.Environment = environment
@@ -1940,7 +1940,7 @@ fn finishSeedCheck(token text, check SeedCheck) -> text {
 	if check.Key == "" || check.Failed{ return ""}
 	if check.Reused{ return "{\"key\":" + json.Quote(check.Key) + ",\"result\":\"reused\"}"}
 	var passed bool = len(check.Handles) == 4
-	for index := 0; index < len(check.Handles); index ++ {
+	for var index = 0; index < len(check.Handles); index ++ {
 		var terminal process.AsyncPrimitive = check.Handles[index]
 		if terminal.State == 0 { terminal = process.Wait(terminal)}
 		if ! seedStep(check, check.Names[index], terminal) { passed = false}
@@ -1951,7 +1951,7 @@ fn finishSeedCheck(token text, check SeedCheck) -> text {
 	mut []text { "run", raw.PathJoin(check.Work, "linker.payload"), "--", "build", "-o", raw.PathJoin(check.Work, layout.Runner), raw.PathJoin(check.Work, "runner.payload")}, 900000)
 	if ! seedStep(check, layout.Runner, linked) { return ""}
 	let names[] text = [] text { layout.Runner, layout.Compiler, layout.Toolchain}
-	for index := 0; index < len(names); index ++ {
+	for var index = 0; index < len(names); index ++ {
 		if ! exactFiles(raw.PathJoin(check.Seed, names[index]), raw.PathJoin(check.Work, names[index])) {
 			publishText(raw.PathJoin(check.Work, "mismatch"), names[index] + " differs from the seed\n")
 			return ""
@@ -1971,7 +1971,7 @@ fn rootHygiene(token text, root text, evidence text) -> text {
 		mut []text { "-C", root, "status", "--porcelain", "--ignored", "--untracked-files=all"}, 60000)
 		if status.Outcome != 3 || status.Status != 0 { return "could not read git status for the release root"}
 		let lines[] text = splitLines(text(status.Stdout))
-		for index := 0; index < len(lines); index ++ {
+		for var index = 0; index < len(lines); index ++ {
 			let line text = lines[index]
 			if len(line) > 3 && (line[: 3] == "?? " || line[: 3] == "!! ") {
 				var kind text = "untracked"
@@ -2009,10 +2009,10 @@ fn resumeReceipt(evidence text, resume text) -> text {
 fn resumeJobs(evidence text, suffix text) -> text {
 	let files[] text = raw.ListFiles(evidence, suffix)
 	var names[] text = [] text {}
-	for index := 0; index < len(files); index ++ {
+	for var index = 0; index < len(files); index ++ {
 		let path text = files[index]
 		var leaf text = path
-		for at := 0; at < len(path); at ++ {
+		for var at = 0; at < len(path); at ++ {
 			if path[at] == '/' { leaf = path[at + 1:]}
 		}
 		if len(leaf) > len("resume-") + len(suffix) && leaf[: 7] == "resume-" {
@@ -2027,7 +2027,7 @@ fn resumeJobs(evidence text, suffix text) -> text {
 // in lanes with the isolated files in their own chain. Isolated files named
 // in --changed repeat as many times as the recipe says. Nothing is frozen
 // or packaged, so it is a gate before a release, not a release.
-fn qualifyChange(requestedRoot text, runner text, evidence text, cache text, changed[] text) -> int {
+fn qualifyChange(requestedRoot text, runner text, evidence text, cache text, changed[] text) -> i64 {
 	let root, resolved = fs.ResolvePath(requestedRoot)
 	if resolved != fs.Status.Ok || ! raw.IsAbs(runner) || ! raw.IsAbs(evidence) || ! raw.IsAbs(cache) ||
 	! outsideSource(root, evidence) || ! outsideSource(root, cache) {
@@ -2052,7 +2052,7 @@ fn qualifyChange(requestedRoot text, runner text, evidence text, cache text, cha
 	let products[] text = [] text { "compiler", "toolchain", "native.runner", "native.backend"}
 	let names[] text = [] text { "compiler", "toolchain", "runner", "linker"}
 	var jobs[] verify.ReleaseJob = [] verify.ReleaseJob{}
-	for index := 0; index < len(products); index ++ {
+	for var index = 0; index < len(products); index ++ {
 		jobs = append(jobs, verify.ReleaseJob{ Name: "compile-" + names[index], Executable: runner,
 			Arguments: [] text { "build", "-o", raw.PathJoin(scratch, products[index] + ".evb"), raw.PathJoin(root, "bootstrap/" + products[index] + ".ev")},
 			Environment: environment, TimeoutMS: 600000})
@@ -2060,7 +2060,7 @@ fn qualifyChange(requestedRoot text, runner text, evidence text, cache text, cha
 	// Formatting the whole tree takes minutes, so the tier checks the
 	// changed Evadney sources only, in process like preflight.
 	var sources[] text = [] text {}
-	for index := 0; index < len(changed); index ++ {
+	for var index = 0; index < len(changed); index ++ {
 		let path text = changed[index]
 		if common.IsSource(path) && raw.Exists(raw.PathJoin(root, path)) {
 			sources = append(sources, raw.PathJoin(root, path))
@@ -2080,9 +2080,9 @@ fn qualifyChange(requestedRoot text, runner text, evidence text, cache text, cha
 	let durations text = raw.PathJoin(cache, "test-durations.tsv")
 	let files, prepared = verify.RegressionFileJobs(suite, scratch, suiteSettings.Isolated, durations)
 	if ! prepared { return common.Operational("qualify", "could not plan the regression lanes")}
-	for index := 0; index < len(files.Schedule); index ++ { jobs = append(jobs, files.Schedule[index])}
+	for var index = 0; index < len(files.Schedule); index ++ { jobs = append(jobs, files.Schedule[index])}
 	var previous text = ""
-	for index := 0; index < len(suiteSettings.Isolated); index ++ {
+	for var index = 0; index < len(suiteSettings.Isolated); index ++ {
 		let file text = suiteSettings.Isolated[index]
 		if suiteSettings.IsolatedRepeat[index] < 2 || ! listed(changed, raw.PathJoin(suiteSettings.Target, file)) { continue}
 		var after[] text = [] text {}
@@ -2094,12 +2094,12 @@ fn qualifyChange(requestedRoot text, runner text, evidence text, cache text, cha
 				raw.PathJoin(root, suiteSettings.Fixtures), "--file", file, raw.PathJoin(root, suiteSettings.Target)}})
 		previous = name
 	}
-	let cores int = localrunner.HostCores(token, root)
+	let cores i64 = localrunner.HostCores(token, root)
 	let report verify.Evidence = verify.Evidence{ Root: evidence, MemoryFloor: 25, Lanes: localrunner.AutoLanes(cores), Durations: durations, Resume: ""}
-	let began int = raw.MonotonicMillis()
+	let began i64 = raw.MonotonicMillis()
 	let passed bool = verify.RunReleaseJobs(root, report, mut jobs, true) &&
 	verify.MergeRegressionEvidence(report, suite, files.ByPath) && verify.RecordDurations(report, files)
-	let elapsed int = raw.MonotonicMillis() - began
+	let elapsed i64 = raw.MonotonicMillis() - began
 	raw.RemoveAll(scratch)
 	if ! passed {
 		cli.Err("qualify: change tier failed. See " + evidence + "\n")
@@ -2110,14 +2110,14 @@ fn qualifyChange(requestedRoot text, runner text, evidence text, cache text, cha
 }
 
 fn listed(values[] text, wanted text) -> bool {
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		if values[index] == wanted { return true}
 	}
 	return false
 }
 
 fn isolatedJob(files verify.FileJobs, file text) -> text {
-	for index := 0; index < len(files.Files); index ++ {
+	for var index = 0; index < len(files.Files); index ++ {
 		if files.Files[index] == file { return files.ByPath[index].Name}
 	}
 	return ""
@@ -2127,7 +2127,7 @@ fn exactTree(left text, right text) -> bool {
 	let a, aOK = fs.ListTree(left, 4096)
 	let b, bOK = fs.ListTree(right, 4096)
 	if aOK != fs.Status.Ok || bOK != fs.Status.Ok || len(a) == 0 || len(a) != len(b) { return false}
-	for index := 0; index < len(a); index ++ {
+	for var index = 0; index < len(a); index ++ {
 		if a[index] != b[index] || ! exactFiles(raw.PathJoin(left, a[index]), raw.PathJoin(right, b[index])) {
 			return false
 		}
@@ -2167,7 +2167,7 @@ fn cacheScenario(definition text, steps[] text, directory text) -> (text, text) 
 	var fields[] text = [] text { "\"interruptedAfter\":" + json.Quote(stage),
 		"\"artifactSHA256\":" + json.Quote(digestText(entry.Output)),
 		"\"evidenceSHA256\":" + json.Quote(digestText(entry.Stdout + entry.Stderr + entry.Trace))}
-	for index := 0; index < len(steps); index ++ {
+	for var index = 0; index < len(steps); index ++ {
 		let step text = steps[index]
 		let operation text = caseText(step, "op")
 		let field text = caseText(step, "field")
@@ -2214,7 +2214,7 @@ fn cacheScenario(definition text, steps[] text, directory text) -> (text, text) 
 }
 
 fn terminateScenario(ids[] text, active map[text] bool, processes map[text] process.AsyncPrimitive) {
-	for index := 0; index < len(ids); index ++ {
+	for var index = 0; index < len(ids); index ++ {
 		let id text = ids[index]
 		if active[id]{ let terminated process.AsyncPrimitive = process.Cancel(processes[id])}
 	}
@@ -2227,7 +2227,7 @@ fn processScenario(definition text, steps[] text, evidence text, token text) -> 
 	let processes map[text] process.AsyncPrimitive = make(map[text] process.AsyncPrimitive)
 	var rows[] text = [] text {}
 	var firstFailure text = ""
-	for index := 0; index < len(steps); index ++ {
+	for var index = 0; index < len(steps); index ++ {
 		let step text = steps[index]
 		let id text = caseText(step, "id")
 		let operation text = caseText(step, "op")
@@ -2275,7 +2275,7 @@ fn processScenario(definition text, steps[] text, evidence text, token text) -> 
 		rows = append(rows, "{\"id\":" + json.Quote(id) + ",\"outcome\":" + raw.Decimal(observed.Outcome) +
 		",\"exit\":" + raw.Decimal(observed.Status) + ",\"elapsedMs\":" + raw.Decimal(observed.ElapsedMS) + "}")
 	}
-	for index := 0; index < len(ids); index ++ {
+	for var index = 0; index < len(ids); index ++ {
 		if ! active[ids[index]]{ continue}
 		terminateScenario(ids, active, processes)
 		return "", "conformance recipe left a process active"
@@ -2297,7 +2297,7 @@ fn graphScenario(definition text, steps[] text, evidence text, token text) -> (t
 	if ! slotsOK { return "", "invalid fixture job limit"}
 	let expectations map[text] text = make(map[text] text)
 	var jobs[] localrunner.Job = [] localrunner.Job{}
-	for index := 0; index < len(steps); index ++ {
+	for var index = 0; index < len(steps); index ++ {
 		let step text = steps[index]
 		let id text = caseText(step, "id")
 		let needs, needsOK = json.StringArray(fieldValue(step, "needs"))
@@ -2309,12 +2309,12 @@ fn graphScenario(definition text, steps[] text, evidence text, token text) -> (t
 		expectations[id] = step
 		jobs = append(jobs, localrunner.Job{ ID: id, Needs: needs, Inputs: [] text {}, Outputs: [] text {},
 			Action: localrunner.Action{ Kind: localrunner.ActionKind.LocalTool, Binding: "fixture",
-				Executable: caseText(step, "executable"), Arguments: args}, AcceptedExit: [] int { 0}, TimeoutMS: timeout})
+				Executable: caseText(step, "executable"), Arguments: args}, AcceptedExit: [] i64 { 0}, TimeoutMS: timeout})
 	}
 	let plan, invalid = localrunner.PlanJobs(mut jobs, slots)
 	if invalid != "" { return "", invalid}
 	let adapter localrunner.Adapter = localrunner.Adapter{
-		Admit: fn(job localrunner.Job, active int) -> bool { return true},
+		Admit: fn(job localrunner.Job, active i64) -> bool { return true},
 		Start: fn(job localrunner.Job) -> localrunner.Launch{
 			let child process.AsyncPrimitive = process.Start(token, qualificationRequest(job.Action.Executable, evidence,
 			mut job.Action.Arguments, job.TimeoutMS))
@@ -2332,7 +2332,7 @@ fn graphScenario(definition text, steps[] text, evidence text, token text) -> (t
 		return "", "unexpected first fixture job failure " + report.FirstFailure
 	}
 	var rows[] text = [] text {}
-	for index := 0; index < len(report.Results); index ++ {
+	for var index = 0; index < len(report.Results); index ++ {
 		let result localrunner.JobResult = report.Results[index]
 		let state text = fixtureState(result.State)
 		let step text = expectations[result.ID]
@@ -2350,7 +2350,7 @@ fn graphScenario(definition text, steps[] text, evidence text, token text) -> (t
 	return "\"firstFailingStage\":" + json.Quote(report.FirstFailure) + ",\"results\":[" + common.Join(rows, ",") + "]", ""
 }
 
-fn recipeConformance(requestedRoot text, selected text, evidence text) -> int {
+fn recipeConformance(requestedRoot text, selected text, evidence text) -> i64 {
 	let root, resolved = fs.ResolvePath(requestedRoot)
 	if resolved != fs.Status.Ok || ! raw.IsAbs(evidence) || ! outsideSource(root, evidence) {
 		return common.Operational("qualify", "conformance requires a checkout root and separate absolute evidence directory")
@@ -2399,14 +2399,14 @@ fn recipeConformance(requestedRoot text, selected text, evidence text) -> int {
 fn matchingPathRunner() -> text {
 	let directories, parsed = text.Split(raw.Getenv("PATH"), ":", 1024)
 	if parsed != text.EditStatus.Ok{ return ""}
-	for index := 0; index < len(directories); index ++ {
+	for var index = 0; index < len(directories); index ++ {
 		let file text = raw.PathJoin(directories[index], "ev")
 		let executable, resolved = fs.ResolvePath(file)
 		let info, read = fs.Metadata(executable)
 		if resolved != fs.Status.Ok || read != fs.Status.Ok || info.Kind != fs.Kind.Regular || ! info.Executable{ continue}
 		let bin text = raw.PathDir(executable)
 		let sidecars[] text = [] text { raw.PathJoin(bin, "toolchain.evb"), raw.PathJoin(raw.PathDir(bin), "lib/ev/toolchain.evb")}
-		for candidate := 0; candidate < len(sidecars); candidate ++ {
+		for var candidate = 0; candidate < len(sidecars); candidate ++ {
 			let data, loaded = raw.ReadBytes(sidecars[candidate], 16777216)
 			if loaded && len(data) >= 52 && raw.Hex(data[20: 52]) == raw.ArtifactFingerprint() { return executable}
 		}
@@ -2438,13 +2438,13 @@ fn matchingPathSeed(config qualificationrecipe.Graph) -> text {
 	return root
 }
 
-fn configuredPreflight(args[] text) -> int {
+fn configuredPreflight(args[] text) -> i64 {
 	var root text = ""
 	var runner text = ""
 	var evidence text = ""
 	var changed text = ""
 	if len(args) % 2 != 0 { return common.Operational("usage", "preflight options require a value")}
-	for index := 0; index < len(args); index += 2 {
+	for var index = 0; index < len(args); index += 2 {
 		let key text = args[index]
 		let value text = args[index + 1]
 		if value == "" { return common.Operational("usage", "missing value for " + key)}
@@ -2468,7 +2468,7 @@ fn observedBuildStages(report text) -> (map[text] text, bool) {
 	let rows, parsed = json.Array(fieldValue(report, "stages"))
 	let stages map[text] text = make(map[text] text)
 	if ! parsed || fieldValue(report, "firstFailingStage") != "\"\"" { return stages, false}
-	for index := 0; index < len(rows); index ++ {
+	for var index = 0; index < len(rows); index ++ {
 		let row text = rows[index]
 		let id text = caseText(row, "name")
 		if ! localrunner.ValidName(id) || stages[id] != "" || caseText(row, "status") != "completed" { return stages, false}
@@ -2503,13 +2503,13 @@ fn compareBuildEvidence(cached text, uncached text) -> text {
 	var through text = ""
 	if selection == "release-build" { target = "release"
 	} else {
-		let delimiter int = text.Index(selection, ":")
+		let delimiter i64 = text.Index(selection, ":")
 		if delimiter > 0 { target = selection[: delimiter]; through = selection[delimiter + 1:]}
 	}
 	if len(config.Targets[target]) == 0 { return "invalid frozen build target"}
 	let closure[] Stage = stageClosure(mut recipeStages(config), config.Targets[target])
 	var nodes[] Stage = [] Stage{}
-	for index := 0; index < len(closure); index ++ {
+	for var index = 0; index < len(closure); index ++ {
 		if target != "release" || closure[index].Kind != "release" { nodes = append(nodes, closure[index])}
 	}
 	if through != "" { nodes = stageClosure(mut nodes, [] text { through})}
@@ -2521,7 +2521,7 @@ fn compareBuildEvidence(cached text, uncached text) -> text {
 	if ! repairedOK || ! cleanOK { return "invalid or failed build report"}
 	let leftArtifacts text = raw.PathJoin(cached, "artifacts")
 	let rightArtifacts text = raw.PathJoin(uncached, "artifacts")
-	for index := 0; index < len(nodes); index ++ {
+	for var index = 0; index < len(nodes); index ++ {
 		let node Stage = nodes[index]
 		let left text = repaired[node.Name]
 		let right text = clean[node.Name]
@@ -2556,7 +2556,7 @@ fn compareBuildEvidence(cached text, uncached text) -> text {
 	return ""
 }
 
-fn Command(args[] text) -> int {
+fn Command(args[] text) -> i64 {
 	if len(args) == 7 && args[0] == "conformance" && args[1] == "--root" && args[3] == "--case" && args[5] == "--evidence" {
 		return recipeConformance(args[2], args[4], args[6])
 	}
@@ -2564,7 +2564,7 @@ fn Command(args[] text) -> int {
 		var requested text = "."
 		var target text = ""
 		var rootSet bool = false
-		for index := 1; index < len(args); index += 2 {
+		for var index = 1; index < len(args); index += 2 {
 			if index + 1 == len(args) || args[index + 1] == "" { return common.Operational("usage", "qualify plan [--root ROOT] [--target TARGET]")}
 			if args[index] == "--root" && ! rootSet {
 				requested = args[index + 1]
@@ -2598,7 +2598,7 @@ fn Command(args[] text) -> int {
 		var evidence text = ""
 		var cache text = ""
 		let fixtureBindings map[text] text = make(map[text] text)
-		for index := 1; index < len(args); index ++ {
+		for var index = 1; index < len(args); index ++ {
 			if args[index] == "--no-cache" && ! noCache { noCache = true
 			} else if args[index] == "--root" && root == "" && index + 1 < len(args) && args[index + 1] != "" {
 				index ++
@@ -2625,7 +2625,7 @@ fn Command(args[] text) -> int {
 			} else if args[index] == "--fixture-root" && index + 1 < len(args) {
 				index ++
 				let binding text = args[index]
-				let equal int = text.Index(binding, "=")
+				let equal i64 = text.Index(binding, "=")
 				if equal <= 0 || equal + 1 == len(binding) { return common.Operational("usage", "fixture root binding must be NAME=/absolute/path")}
 				let name text = binding[: equal]
 				let path text = binding[equal + 1:]
@@ -2655,7 +2655,7 @@ fn Command(args[] text) -> int {
 		var noCache bool = false
 		var resume text = ""
 		var preflight text = ""
-		for index := 9; index < len(args); index ++ {
+		for var index = 9; index < len(args); index ++ {
 			if args[index] == "--no-cache" && ! noCache {
 				noCache = true
 			} else if args[index] == "--resume" && resume == "" && index + 1 < len(args) && raw.IsAbs(args[index + 1]) {

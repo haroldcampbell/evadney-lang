@@ -15,8 +15,8 @@ fn read(path text) -> text {
 
 fn lines(input text) -> [] text {
 	var result[] text = [] text {}
-	var start int = 0
-	for i := 0; i < len(input); i ++ {
+	var start i64 = 0
+	for var i = 0; i < len(input); i ++ {
 		if input[i] == '\n' {
 			if i > start {
 				result = append(result, input[start: i])
@@ -36,9 +36,9 @@ fn identifier(value byte) -> bool {
 }
 
 fn operations(source text, uses map[text] bool, declared map[text] bool, lowered map[text] bool, path text) {
-	for i := 0; i + 4 < len(source); i ++ {
+	for var i = 0; i + 4 < len(source); i ++ {
 		if source[i] == 'r' && source[i: i + 4] == "raw." {
-			var end int = i + 4
+			var end i64 = i + 4
 			for end < len(source) && identifier(source[end]) {
 				end ++
 			}
@@ -66,29 +66,29 @@ fn TestHostABIActiveUseInventory() {
 	let backend text = read("bootstrap/native.backend.ev")
 	let nativeOps[] text = [] text { "NativeArgCount", "NativeArgEquals"}
 	let lowered map[text] bool = make(map[text] bool)
-	for i := 0; i < len(nativeOps); i ++ {
+	for var i = 0; i < len(nativeOps); i ++ {
 		let name text = nativeOps[i]
 		require(raw.TextContains(backend, "targetName == \"" + name + "\""), "native backend does not lower " + name)
 		lowered["raw." + name] = true
 	}
 	let declared map[text] bool = make(map[text] bool)
-	for i := 0; i < len(dispatch); i ++ {
+	for var i = 0; i < len(dispatch); i ++ {
 		declared[dispatch[i]] = true
 	}
 	let uses map[text] bool = make(map[text] bool)
 	let sources[] text = raw.ListFiles("bootstrap", ".ev")
 	require(len(sources) != 0, "no active bootstrap sources")
-	for i := 0; i < len(sources); i ++ {
+	for var i = 0; i < len(sources); i ++ {
 		let path text = sources[i]
 		let source text = read(path)
-		for j := 0; j < len(forbidden); j ++ {
+		for var j = 0; j < len(forbidden); j ++ {
 			require(!raw.TextContains(source, forbidden[j]), path + " still uses " + forbidden[j])
 		}
 		if raw.TextContains(source, "raw.") {
 			operations(source, uses, declared, lowered, path)
 		}
 	}
-	for i := 0; i < len(dispatch); i ++ {
+	for var i = 0; i < len(dispatch); i ++ {
 		require(uses[dispatch[i]], "declared ABI operation is absent from active sources: " + dispatch[i])
 	}
 }

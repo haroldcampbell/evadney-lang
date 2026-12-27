@@ -9,13 +9,13 @@ use std.cli
 
 type Holder struct {
 	Name text
-	Grid[2][3] int
+	Grid[2][3] i64
 	Words[2] text
 }
 
 fn main() -> i32 {
-	var numbers[3] int
-	var grid[2][3] int
+	var numbers[3] i64
+	var grid[2][3] i64
 	var words[2] text
 	var flags[2] bool
 	var h Holder = Holder{ Name: "h"}

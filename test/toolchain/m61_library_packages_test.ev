@@ -150,7 +150,7 @@ fn TestM61Case6108ManifestFolderChecks() {
 	let cases[] text = [] text { "\"test\": \"/tmp/x\"", "\"test\": \"../x\"", "\"build\": \".\"", "\"test\": \"checks\", \"build\": \"checks\""}
 	let messages[] text = [] text { "manifest test must be a folder inside the package", "manifest test must be a folder inside the package",
 		"manifest build can't be the source folder", "manifest test and build name the same folder checks"}
-	for index := 0; index < len(cases); index ++ {
+	for var index = 0; index < len(cases); index ++ {
 		rootLibrary("auth", "  " + cases[index] + ",\n", "")
 		fixture_support.RequireText(command([] text { "pkg", "manifest", "validate", "--workspace", "auth"}, 1).Stderr, messages[index])
 	}
@@ -371,7 +371,7 @@ fn TestM61Case6118RepeatedFromIsAdvice() {
 
 fn TestM61Case6119CheckHints() {
 	repeated()
-	for index := 0; index < 2; index ++ {
+	for var index i64 = 0; index < 2; index ++ {
 		var input text = "user"
 		if index == 1 { input = "user/src/main.ev"}
 		fixture_support.RequireText(advice([] text { "check", input}, "text"), "advice.repeated-from: second \"from auth\"")
@@ -390,7 +390,7 @@ fn TestM61Case6120WatchPrintsAdviceOnce() {
 	let watched test.CommandResult = test.RunEvWith(test.Command{
 		Args: [] text { "build", "--watch", "-o", "watched.evb", "watched"}, Environment: [] text { "EV_WATCH_TEST_MODE=1"}})
 	fixture_support.Require(watched.ExitStatus == 0, watched.Stderr)
-	let first int = text.Index(watched.Stderr, "advice.interpolation-prefix")
+	let first i64 = text.Index(watched.Stderr, "advice.interpolation-prefix")
 	fixture_support.Require(first >= 0, watched.Stderr)
 	fixture_support.Require(text.Index(watched.Stderr[first + 1:], "advice.interpolation-prefix") < 0, watched.Stderr)
 }

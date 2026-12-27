@@ -1,20 +1,20 @@
 module main
 
-fn symbol(name text) -> int { return native.Symbol(name)}
-fn call0(function int) -> int { return native.Call0(function)}
-fn call1(function int, a any) -> int { return native.Call1(function, a)}
-fn call2(function int, a any, b any) -> int { return native.Call2(function, a, b)}
-fn call3(function int, a any, b any, c any) -> int { return native.Call3(function, a, b, c)}
-fn call6(function int, a any, b any, c any, d any, e any, f any) -> int {
+fn symbol(name text) -> i64 { return native.Symbol(name)}
+fn call0(function i64) -> i64 { return native.Call0(function)}
+fn call1(function i64, a any) -> i64 { return native.Call1(function, a)}
+fn call2(function i64, a any, b any) -> i64 { return native.Call2(function, a, b)}
+fn call3(function i64, a any, b any, c any) -> i64 { return native.Call3(function, a, b, c)}
+fn call6(function i64, a any, b any, c any, d any, e any, f any) -> i64 {
 	return native.Call6(function, a, b, c, d, e, f)
 }
 
 fn diagnostic(message any) {
-	let length int = call1(symbol("strlen"), message)
+	let length i64 = call1(symbol("strlen"), message)
 	call3(symbol("write"), native.Untag(2), message, length)
 }
 
-fn loopbackAddress(address int, port int) {
+fn loopbackAddress(address i64, port i64) {
 	native.StoreU8(address, 16)
 	native.StoreU8(native.PointerAdd(address, 1), 2)
 	native.StoreU16(native.PointerAdd(address, 2), native.Tag(call1(symbol("htons"), native.Untag(port))))
@@ -22,61 +22,61 @@ fn loopbackAddress(address int, port int) {
 	native.StoreU8(native.PointerAdd(address, 7), 1)
 }
 
-fn endpoint(address int, numericPort int) {
+fn endpoint(address i64, numericPort i64) {
 	call2(symbol("strcpy"), address, "127.0.0.1:00000")
-	var port int = numericPort
-	for i := 14; i >= 10; i -- {
-		let quotient int = port / 10
+	var port i64 = numericPort
+	for var i i64 = 14; i >= 10; i -- {
+		let quotient i64 = port / 10
 		native.StoreU8(native.PointerAdd(address, i), 48 + port - quotient * 10)
 		port = quotient
 	}
 }
 
-fn startServer(processID int, address int) -> bool {
-	let args int = call2(symbol("calloc"), native.Untag(6), native.Untag(8))
+fn startServer(processID i64, address i64) -> bool {
+	let args i64 = call2(symbol("calloc"), native.Untag(6), native.Untag(8))
 	if args == native.Null() { return false}
 	native.StoreU64(args, native.Tag(native.Arg(1)))
 	native.StoreU64(native.PointerAdd(args, 8), native.Tag("run"))
 	native.StoreU64(native.PointerAdd(args, 16), native.Tag(native.Arg(2)))
 	native.StoreU64(native.PointerAdd(args, 24), native.Tag("--"))
 	native.StoreU64(native.PointerAdd(args, 32), native.Tag(address))
-	let environment int = native.Untag(native.LoadU64(call0(symbol("_NSGetEnviron"))))
-	let status int = call6(symbol("posix_spawn"), processID, native.Arg(1), native.Null(), native.Null(), args, environment)
+	let environment i64 = native.Untag(native.LoadU64(call0(symbol("_NSGetEnviron"))))
+	let status i64 = call6(symbol("posix_spawn"), processID, native.Arg(1), native.Null(), native.Null(), args, environment)
 	call1(symbol("free"), args)
 	return native.Tag(status) == 0
 }
 
-fn matches(buffer int, count int, status any, body any) -> bool {
+fn matches(buffer i64, count i64, status any, body any) -> bool {
 	if count < 12 { return false}
 	if count == 4095 { return false}
 	if call3(symbol("memcmp"), buffer, status, native.Untag(12)) != native.Null() { return false}
-	let separator int = call2(symbol("strstr"), buffer, "\r\n\r\n")
+	let separator i64 = call2(symbol("strstr"), buffer, "\r\n\r\n")
 	if separator == native.Null() { return false}
 	return call2(symbol("strcmp"), native.PointerAdd(separator, 4), body) == native.Null()
 }
 
-fn exchange(address int, request any, status any, expectedBody any) -> int {
-	let descriptor int = call3(symbol("socket"), native.Untag(2), native.Untag(1), native.Untag(0))
+fn exchange(address i64, request any, status any, expectedBody any) -> i64 {
+	let descriptor i64 = call3(symbol("socket"), native.Untag(2), native.Untag(1), native.Untag(0))
 	if native.Tag(descriptor) < 0 { return 0 - 1}
 	if native.Tag(call3(symbol("connect"), descriptor, address, native.Untag(16))) != 0 {
 		call1(symbol("close"), descriptor)
 		return 0
 	}
-	let buffer int = call2(symbol("calloc"), native.Untag(1), native.Untag(4096))
+	let buffer i64 = call2(symbol("calloc"), native.Untag(1), native.Untag(4096))
 	if buffer == native.Null() {
 		call1(symbol("close"), descriptor)
 		return 0 - 1
 	}
-	let requestLength int = call1(symbol("strlen"), request)
-	let written int = call3(symbol("write"), descriptor, request, requestLength)
-	var count int = 0
+	let requestLength i64 = call1(symbol("strlen"), request)
+	let written i64 = call3(symbol("write"), descriptor, request, requestLength)
+	var count i64 = 0
 	var reading bool = native.Tag(written) == native.Tag(requestLength)
 	for reading {
-		let received int = native.Tag(call3(symbol("read"), descriptor, native.PointerAdd(buffer, count), native.Untag(4095 - count)))
+		let received i64 = native.Tag(call3(symbol("read"), descriptor, native.PointerAdd(buffer, count), native.Untag(4095 - count)))
 		if received <= 0 { reading = false} else { count = count + received}
 	}
 	call1(symbol("close"), descriptor)
-	var matching int = 0 - 1
+	var matching i64 = 0 - 1
 	if matches(buffer, count, status, expectedBody) {
 		matching = 1
 	}
@@ -84,10 +84,10 @@ fn exchange(address int, request any, status any, expectedBody any) -> int {
 	return matching
 }
 
-fn checkRequests(address int) -> bool {
+fn checkRequests(address i64) -> bool {
 	let post text = "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 12\r\nConnection: close\r\n\r\n{\"value\":42}"
-	var ready int = 0
-	for attempt := 0; attempt < 100; attempt ++ {
+	var ready i64 = 0
+	for var attempt i64 = 0; attempt < 100; attempt ++ {
 		if ready == 0 {
 			ready = exchange(address, post, "HTTP/1.1 200", "{\"value\":42}")
 			if ready == 0 { call1(symbol("usleep"), native.Untag(50000))}
@@ -112,22 +112,22 @@ fn checkRequests(address int) -> bool {
 
 fn main() -> i32 {
 	if native.ArgCount() != 3 { return 2}
-	let work int = call2(symbol("calloc"), native.Untag(1), native.Untag(48))
+	let work i64 = call2(symbol("calloc"), native.Untag(1), native.Untag(48))
 	if work == native.Null() { return 2}
-	let self int = native.Tag(call0(symbol("getpid")))
-	let port int = 42000 + self - (self / 10000) * 10000
-	let display int = native.PointerAdd(work, 16)
-	let processID int = native.PointerAdd(work, 32)
-	let waitStatus int = native.PointerAdd(work, 40)
+	let self i64 = native.Tag(call0(symbol("getpid")))
+	let port i64 = 42000 + self - (self / 10000) * 10000
+	let display i64 = native.PointerAdd(work, 16)
+	let processID i64 = native.PointerAdd(work, 32)
+	let waitStatus i64 = native.PointerAdd(work, 40)
 	loopbackAddress(work, port)
 	endpoint(display, port)
 	call2(symbol("signal"), native.Untag(13), native.Untag(1))
 	var passed bool = false
 	if startServer(processID, display) {
-		let pid int = native.LoadU64(processID)
+		let pid i64 = native.LoadU64(processID)
 		passed = checkRequests(work)
 		call2(symbol("kill"), native.Untag(pid), native.Untag(15))
-		let waited int = native.Tag(call3(symbol("waitpid"), native.Untag(pid), waitStatus, native.Null()))
+		let waited i64 = native.Tag(call3(symbol("waitpid"), native.Untag(pid), waitStatus, native.Null()))
 		if waited != pid {
 			diagnostic("loopback probe could not reap the service\n")
 			passed = false

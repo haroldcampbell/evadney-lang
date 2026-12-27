@@ -10,7 +10,7 @@ use std.trace
 // call path deeper than 16 is cut to 16 and marked partial.
 fn show(event trace.Event) {
 	var line text = event.Operation
-	for index := 0; index < len(event.CallPath); index ++ {
+	for var index = 0; index < len(event.CallPath); index ++ {
 		line = line + " " + event.CallPath[index]
 	}
 	cli.Out($"${line} status=${event.Status} partial=${event.PartialPath} length=${len(event.CallPath)}\n")

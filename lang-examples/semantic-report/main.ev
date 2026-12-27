@@ -6,7 +6,7 @@ use std.json
 
 fn hasKey(value json.Value, key[] text) -> bool {
 	if value.Kind != json.Kind.Array || len(value.Values) != len(key) { return false}
-	for index := 0; index < len(key); index ++ {
+	for var index = 0; index < len(key); index ++ {
 		let member json.Value = value.Values[index]
 		if member.Kind != json.Kind.String || member.Scalar != key[index]{ return false}
 	}
@@ -15,7 +15,7 @@ fn hasKey(value json.Value, key[] text) -> bool {
 
 fn validKey(value json.Value) -> bool {
 	if value.Kind != json.Kind.Array || len(value.Values) != 4 { return false}
-	for index := 0; index < 4; index ++ {
+	for var index i64 = 0; index < 4; index ++ {
 		if value.Values[index].Kind != json.Kind.String{ return false}
 	}
 	return true
@@ -42,10 +42,10 @@ fn selection(report json.Value, item json.Value) -> json.Value{
 	let impact json.Value = field(item, "impact", json.Kind.String)
 	let api json.Value = apiStatus(report)
 	let values[] json.Value = [] json.Value{ change, body, signature, callers, impact, api}
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		if values[index].Kind == json.Kind.Invalid{ return json.Value{ Kind: json.Kind.Invalid}}
 	}
-	for index := 0; index < len(callers.Values); index ++ {
+	for var index = 0; index < len(callers.Values); index ++ {
 		if ! validKey(callers.Values[index]) { return json.Value{ Kind: json.Kind.Invalid}}
 	}
 	return json.Value{ Kind: json.Kind.Object, Values: values,
@@ -73,7 +73,7 @@ fn main() -> i32 {
 	let changes json.Value = field(report, "changes", json.Kind.Array)
 	if changes.Kind == json.Kind.Invalid{ return failure("invalid report fields", 6)}
 	let key[] text = args[1:]
-	for index := 0; index < len(changes.Values); index ++ {
+	for var index = 0; index < len(changes.Values); index ++ {
 		let item json.Value = changes.Values[index]
 		let after, status = json.Field(item, "after")
 		if status != json.Status.Ok || after.Kind != json.Kind.Null && ! validKey(after) {

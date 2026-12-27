@@ -6,7 +6,7 @@ use semantic_fixture
 
 fn edit(project text, arguments[] text, expected i32) -> test.CommandResult{
 	var args[] text = [] text { "pkg", "manifest"}
-	for i := 0; i < len(arguments); i ++ {
+	for var i = 0; i < len(arguments); i ++ {
 		args = append(args, arguments[i])
 	}
 	if project != "" {
@@ -38,7 +38,7 @@ fn TestM13ManifestDiscoveryAndValidation() {
 	let values[] text = [] text { "\"schema\": 9", "\"source\": \"lib\"", "\"schema\": 1, \"schema\": 1",
 		"\"schema\": 1, \"maintainer\": \"someone\""}
 	let diagnostics[] text = [] text { "schema must be 1", "source must be \".\" or \"src\"", "duplicate JSON field", "unknown manifest field maintainer"}
-	for i := 0; i < len(values); i ++ {
+	for var i = 0; i < len(values); i ++ {
 		var target text = "\"schema\": 1"
 		if i == 1 {
 			target = "\"source\": \"src\""
@@ -53,7 +53,7 @@ fn TestM13ManifestDiscoveryAndValidation() {
 fn jsonObjectField(source text, field text) -> text {
 	let fields, parsed = raw.JSONObject(source)
 	fixture_support.Require(parsed, "invalid object: " + source)
-	for i := 0; i + 1 < len(fields); i += 2 {
+	for var i = 0; i + 1 < len(fields); i += 2 {
 		if fields[i] == field {
 			return fields[i + 1]
 		}
@@ -68,7 +68,7 @@ fn TestM13ManifestPreviewAndCanonicalEdits() {
 	stageProducer("equivalent")
 	stageProducer("original")
 	fixture_support.WriteText("equivalent/ev.json", show("original"))
-	let mode int = raw.Mode("edit/ev.json")
+	let mode i64 = raw.Mode("edit/ev.json")
 	let preview text = edit("edit", [] text { "set", "--release", "2.0.1", "--dry-run", "--format", "json"}, 0).Stdout
 	fixture_support.EqualFiles("edit/ev.json", "original/ev.json")
 	fixture_support.Require(fixture_support.JSONTextField(preview, "status") == "preview", "wrong preview status")
@@ -187,7 +187,7 @@ fn TestM13ManifestAPIViewChanges() {
 		[] text { "view", "create", "3", "--export", "answer.Missing"},
 		[] text { "view", "remove-export", "1", "answer.Double"},
 	}
-	for i := 0; i < len(invalid); i ++ {
+	for var i = 0; i < len(invalid); i ++ {
 		edit("producer", invalid[i], 1)
 	}
 	fixture_support.Require(fixture_support.ReadFixtureText("producer/ev.json") == before, "rejected view edit changed manifest")

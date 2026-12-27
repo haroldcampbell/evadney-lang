@@ -328,11 +328,11 @@ fn main() -> i32 {
 		-7176996088433524803,
 		-7208905512268892024,
 	}
-	var trips int = 0
-	for index := 0; index < len(values); index ++ {
+	var trips i64 = 0
+	for var index = 0; index < len(values); index ++ {
 		let hex, hs = text.ParseIntBase(text.FormatI64Base(values[index], text.Base.Hex), text.Base.Hex)
 		let bin, bs = text.ParseIntBase(text.FormatI64Base(values[index], text.Base.Binary), text.Base.Binary)
-		if i64(hex) == values[index] && i64(bin) == values[index] && hs == text.ParseIntStatus.Ok && bs == text.ParseIntStatus.Ok{ trips ++}
+		if hex == values[index] && bin == values[index] && hs == text.ParseIntStatus.Ok && bs == text.ParseIntStatus.Ok{ trips ++}
 	}
 	cli.Out($"round trips ${trips}\n")
 	cli.Exit(0)

@@ -69,9 +69,9 @@ fn TestM52QualificationResolvesNamedTargetInDependencyOrder() {
 	fixture_support.Stage("m54/recipe-v3", "checkout")
 	let plan test.CommandResult = fixture_support.Run([] text { "qualify", "plan", "--target", "build", "--root", "checkout"}, 0)
 	fixture_support.RequireText(plan.Stdout, "\"target\":\"build\"")
-	let preflight int = text.Index(plan.Stdout, "\"name\":\"preflight\"")
-	let first int = text.Index(plan.Stdout, "\"name\":\"runner-g1\"")
-	let package int = text.Index(plan.Stdout, "\"name\":\"package\"")
+	let preflight i64 = text.Index(plan.Stdout, "\"name\":\"preflight\"")
+	let first i64 = text.Index(plan.Stdout, "\"name\":\"runner-g1\"")
+	let package i64 = text.Index(plan.Stdout, "\"name\":\"package\"")
 	fixture_support.Require(preflight >= 0 && first > preflight && package > first &&
 	! text.Contains(plan.Stdout, "\"name\":\"products\"") && ! text.Contains(plan.Stdout, "\"name\":\"release-verification\""),
 	"plan did not select only the build dependency closure")

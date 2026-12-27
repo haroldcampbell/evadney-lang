@@ -5,7 +5,7 @@ use fixture_support
 fn member(source text, wanted text) -> text {
 	let fields, ok = raw.JSONObject(source)
 	fixture_support.Require(ok, "invalid JSON object: " + source)
-	for index := 0; index + 1 < len(fields); index += 2 {
+	for var index = 0; index + 1 < len(fields); index += 2 {
 		if fields[index] == wanted { return fields[index + 1]}
 	}
 	raw.TestFail("missing JSON field " + wanted)
@@ -15,7 +15,7 @@ fn member(source text, wanted text) -> text {
 fn hasMember(source text, wanted text) -> bool {
 	let fields, ok = raw.JSONObject(source)
 	fixture_support.Require(ok, "invalid JSON object: " + source)
-	for index := 0; index + 1 < len(fields); index += 2 {
+	for var index = 0; index + 1 < len(fields); index += 2 {
 		if fields[index] == wanted { return true}
 	}
 	return false
@@ -27,7 +27,7 @@ fn stringMember(source text, wanted text) -> text {
 	return value
 }
 
-fn integerMember(source text, wanted text) -> int {
+fn integerMember(source text, wanted text) -> i64 {
 	let value, ok = raw.JSONInt(member(source, wanted))
 	fixture_support.Require(ok, "expected integer field " + wanted)
 	return value
@@ -42,7 +42,7 @@ fn build(source text, artifact text) {
 	fixture_support.Run([] text { "build", "-o", artifact, source}, 0)
 }
 
-fn config(path text, scopes text, maximum int, output text) {
+fn config(path text, scopes text, maximum i64, output text) {
 	fixture_support.WriteText(path, "{\"scopes\":" + scopes +
 	",\"maxEvents\":" + raw.Decimal(maximum) + ",\"output\":\"" + output + "\"}")
 }
@@ -83,7 +83,7 @@ fn TestM64AdapterMetadataInventory() {
 	fixture_support.RequireText(inspected.Stdout, "adapters 45")
 	let expected[] text = expectedInventory()
 	fixture_support.Require(len(expected) == 45, "inventory case must name 45 function/scope pairs")
-	for index := 0; index < len(expected); index ++ {
+	for var index = 0; index < len(expected); index ++ {
 		fixture_support.RequireText(inspected.Stdout, "  " + expected[index] + " result ")
 	}
 	fixture_support.RequireText(inspected.Stdout, "stdlib.process.Start process.exec result 1 depth 2 denied 1")
@@ -108,15 +108,15 @@ fn TestM64TraceSchemaAndMatrix() {
 	fixture_support.Require(member(report, "complete") == "true" && integerMember(report, "dropped") == 0, "incomplete trace")
 	let events, parsed = raw.JSONArray(member(report, "events"))
 	fixture_support.Require(parsed && len(events) >= 100, "expected 49 operation pairs and one region pair")
-	var attempts map[int] text = make(map[int] text)
-	var authorizations int = 0
-	var attemptCount int = 0
-	var resultCount int = 0
-	var withoutStatus int = 0
-	var previous int = 0
-	var fetchScope int = 0
-	for index := 0; index < len(events); index ++ {
-		let elapsed int = integerMember(events[index], "elapsedNS")
+	var attempts map[i64] text = make(map[i64] text)
+	var authorizations i64 = 0
+	var attemptCount i64 = 0
+	var resultCount i64 = 0
+	var withoutStatus i64 = 0
+	var previous i64 = 0
+	var fetchScope i64 = 0
+	for var index = 0; index < len(events); index ++ {
+		let elapsed i64 = integerMember(events[index], "elapsedNS")
 		fixture_support.Require(elapsed >= previous, "elapsed time moved backward")
 		previous = elapsed
 		let event text = stringMember(events[index], "event")
@@ -125,7 +125,7 @@ fn TestM64TraceSchemaAndMatrix() {
 			fixture_support.Require(!hasMember(events[index], "status"), "authorization exposed status")
 		} else if event == "operation.attempt" {
 			attemptCount ++
-			let id int = integerMember(events[index], "attemptId")
+			let id i64 = integerMember(events[index], "attemptId")
 			let operation text = stringMember(events[index], "operation")
 			let scope text = stringMember(events[index], "scope")
 			attempts[id] = operation + "\x00" + scope
@@ -136,7 +136,7 @@ fn TestM64TraceSchemaAndMatrix() {
 			}
 		} else if event == "operation.result" {
 			resultCount ++
-			let id int = integerMember(events[index], "attemptId")
+			let id i64 = integerMember(events[index], "attemptId")
 			let paired, found = attempts[id]
 			fixture_support.Require(found && paired == stringMember(events[index], "operation") + "\x00" + stringMember(events[index], "scope"),
 			"operation result did not match its attempt")
@@ -149,7 +149,7 @@ fn TestM64TraceSchemaAndMatrix() {
 	fixture_support.RequireText(report, "\"outcome\":\"denied\"")
 	fixture_support.RequireText(report, "[\"main.Root\",\"stdlib.fs.ReadText\",\"stdlib.fs.ReadBytes\"]")
 	let forbidden[] text = [] text { "m64-private", "private-store-value", "private-payload", "private sql", "private-stdin"}
-	for index := 0; index < len(forbidden); index ++ {
+	for var index = 0; index < len(forbidden); index ++ {
 		fixture_support.Require(!raw.TextContains(report, forbidden[index]), "trace leaked " + forbidden[index])
 	}
 }
@@ -178,14 +178,14 @@ fn TestM64TraceConfigurationAndCapacity() {
 	"limited trace did not report a dropped suffix")
 }
 
-fn u32(bytes[] byte, at int) -> int {
-	return int(bytes[at]) | int(bytes[at + 1]) << 8 | int(bytes[at + 2]) << 16 | int(bytes[at + 3]) << 24
+fn u32(bytes[] byte, at i64) -> i64 {
+	return i64(bytes[at]) | i64(bytes[at + 1]) << 8 | i64(bytes[at + 2]) << 16 | i64(bytes[at + 3]) << 24
 }
 
 fn resealed(bytes mut []byte) -> [] byte {
 	var result[] byte = bytes
 	let digest[] byte = raw.SHA256(result[52:])
-	for index := 0; index < 32; index ++ { result[20 + index] = digest[index]}
+	for var index i64 = 0; index < 32; index ++ { result[20 + index] = digest[index]}
 	return result
 }
 
@@ -195,13 +195,13 @@ fn TestM64MalformedMetadataAndErrorResult() {
 	stage()
 	build("m64/inventory.ev", "inventory.evb")
 	var bytes[] byte = fixture_support.ReadBytes("inventory.evb")
-	let adapterOffset int = 52 + u32(bytes, 52 + 20 + 10 * 16 + 4)
+	let adapterOffset i64 = 52 + u32(bytes, 52 + 20 + 10 * 16 + 4)
 	bytes[adapterOffset + 4] = 9
 	fixture_support.WriteText("malformed.evb", text(resealed(mut bytes)))
 	let malformed test.CommandResult = fixture_support.Run([] text { "run", "malformed.evb"}, 2)
 	fixture_support.RequireText(malformed.Stderr, "invalid ABF v3 adapter table")
 	bytes = fixture_support.ReadBytes("inventory.evb")
-	for index := 0; index < 4; index ++ { bytes[adapterOffset + 24 + index] = 255}
+	for var index = 0; index < 4; index ++ { bytes[adapterOffset + 24 + index] = 255}
 	fixture_support.WriteText("denial.evb", text(resealed(mut bytes)))
 	let denial test.CommandResult = fixture_support.Run([] text { "run", "denial.evb"}, 2)
 	fixture_support.RequireText(denial.Stderr, "invalid ABF v3 adapter table")

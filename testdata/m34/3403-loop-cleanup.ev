@@ -3,7 +3,7 @@ use std.cli
 
 fn step() -> i32 {
     try {
-        for i := 0; i < 3; i++ {
+        for var i i64 = 0; i < 3; i++ {
             try {
                 if i == 0 { continue }
                 if i == 1 { break }

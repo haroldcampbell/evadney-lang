@@ -14,8 +14,8 @@ type RecordCall struct {
 	Slot text
 	Effect text
 	Path text
-	Start int
-	End int
+	Start i64
+	End i64
 	Reason text
 	Message text
 }
@@ -25,17 +25,17 @@ type RecordLocal struct {
 	Parameters map[text] text
 	Immutable map[text] bool
 	Aliases map[text] text
-	LastRead map[text] int
+	LastRead map[text] i64
 }
 
 fn AuditRecords(program mut FrontProgram) {
 	var audit RecordAudit = RecordAudit{ Program: program, Writes: make(map[text] bool), Calls: [] RecordCall{}}
-	for index := 0; index < len(program.Units); index ++ {
+	for var index = 0; index < len(program.Units); index ++ {
 		let unit UnitInfo = program.Units[index]
-		for at := 0; at < len(unit.Records); at ++ {
+		for var at = 0; at < len(unit.Records); at ++ {
 			let record RecordInfo = unit.Records[at]
 			let key text = NominalTypeKey(mut program, record.Path, record.Module, record.Name)
-			for fieldIndex := 0; fieldIndex < len(record.Fields); fieldIndex ++ {
+			for var fieldIndex = 0; fieldIndex < len(record.Fields); fieldIndex ++ {
 				let field FieldInfo = record.Fields[fieldIndex]
 				let cycle text = recordCycle(program, key, field.Type, make(map[text] bool))
 				if cycle != "" {
@@ -43,12 +43,12 @@ fn AuditRecords(program mut FrontProgram) {
 				}
 			}
 		}
-		for at := 0; at < len(unit.Functions); at ++ {
+		for var at = 0; at < len(unit.Functions); at ++ {
 			let function FunctionInfo = unit.Functions[at]
 			if function.Body == nil { continue}
 			let local RecordLocal = RecordLocal{ Function: function, Parameters: make(map[text] text),
-				Immutable: make(map[text] bool), Aliases: make(map[text] text), LastRead: make(map[text] int)}
-			for param := 0; param < len(function.Params); param ++ {
+				Immutable: make(map[text] bool), Aliases: make(map[text] text), LastRead: make(map[text] i64)}
+			for var param = 0; param < len(function.Params); param ++ {
 				let parameter ParameterInfo = function.Params[param]
 				// A declared grant already makes this effect explicit at the call site.
 				if ! parameter.WriteGrant && program.Records[parameter.Type]{
@@ -62,7 +62,7 @@ fn AuditRecords(program mut FrontProgram) {
 	var changed bool = true
 	for changed {
 		changed = false
-		for index := 0; index < len(audit.Calls); index ++ {
+		for var index = 0; index < len(audit.Calls); index ++ {
 			let call RecordCall = audit.Calls[index]
 			if call.Slot != "" && ! audit.Writes[call.Slot] && audit.Writes[call.Effect]{
 				audit.Writes[call.Slot] = true
@@ -70,7 +70,7 @@ fn AuditRecords(program mut FrontProgram) {
 			}
 		}
 	}
-	for index := 0; index < len(audit.Calls); index ++ {
+	for var index = 0; index < len(audit.Calls); index ++ {
 		let call RecordCall = audit.Calls[index]
 		if call.Effect == "" || audit.Writes[call.Effect]{
 			diagnostics.RecordAdvice(call.Path, call.Start, call.End, call.Reason, call.Message)
@@ -81,15 +81,15 @@ fn AuditRecords(program mut FrontProgram) {
 // Only inline storage contributes to a cycle. Each branch of the search
 // visits a declaration once, even for a diamond or an unrelated cycle.
 fn checkRecordLayout(program mut FrontProgram) -> bool {
-	for at := 0; at < len(program.Units); at ++ {
+	for var at = 0; at < len(program.Units); at ++ {
 		let unit UnitInfo = program.Units[at]
-		for index := 0; index < len(unit.Records); index ++ {
+		for var index = 0; index < len(unit.Records); index ++ {
 			let record RecordInfo = unit.Records[index]
 			let root text = NominalTypeKey(mut program, record.Path, record.Module, record.Name)
 			if ! checkRecordCycle(mut program, root, record) { return false}
 		}
 	}
-	for index := 0; index < len(program.Instances); index ++ {
+	for var index = 0; index < len(program.Instances); index ++ {
 		let key text = program.Instances[index]
 		if ! checkRecordCycle(mut program, key, program.RecordDecls[key]) { return false}
 	}
@@ -98,7 +98,7 @@ fn checkRecordLayout(program mut FrontProgram) -> bool {
 
 fn checkRecordCycle(program mut FrontProgram, root text, record RecordInfo) -> bool {
 	let seen map[text] bool = make(map[text] bool)
-	for slot := 0; slot < len(record.Fields); slot ++ {
+	for var slot = 0; slot < len(record.Fields); slot ++ {
 		let field FieldInfo = record.Fields[slot]
 		let cycle text = recordCycle(program, root, field.Type, seen)
 		if cycle != "" {
@@ -120,7 +120,7 @@ fn recordCycle(program FrontProgram, root text, value text, seen map[text] bool)
 	if ! program.Records[key] || seen[key]{ return ""}
 	seen[key] = true
 	let fields[] FieldInfo = program.RecordDecls[key].Fields
-	for index := 0; index < len(fields); index ++ {
+	for var index = 0; index < len(fields); index ++ {
 		let cycle text = recordCycle(program, root, fields[index].Type, seen)
 		if cycle != "" { return key + "." + fields[index].Name + " -> " + cycle}
 	}
@@ -131,7 +131,7 @@ fn recordReads(local RecordLocal, node BodyNode) {
 	if node.Kind == "name" && node.Checked != nil && node.Token.Start > local.LastRead[node.Checked.Binding]{
 		local.LastRead[node.Checked.Binding] = node.Token.Start
 	}
-	for index := 0; index < len(node.Operands); index ++ { recordReads(local, node.Operands[index])}
+	for var index = 0; index < len(node.Operands); index ++ { recordReads(local, node.Operands[index])}
 }
 
 // The nearest record binding owns a field write. Crossing a slice, map
@@ -169,12 +169,12 @@ fn recordWrite(audit mut RecordAudit, local RecordLocal, target BodyNode, effect
 }
 
 fn recordEffects(audit mut RecordAudit, local RecordLocal, node BodyNode) -> bool {
-	for index := 0; index < len(node.Operands); index ++ { recordEffects(mut audit, local, node.Operands[index])}
+	for var index = 0; index < len(node.Operands); index ++ { recordEffects(mut audit, local, node.Operands[index])}
 	if node.Kind == "incdec" { recordWrite(mut audit, local, node.Operands[0], ""); return false}
 	if node.Kind == "call" && len(node.Operands) > 1 {
 		let callee BodyNode = node.Operands[0]
 		if callee.Checked == nil || callee.Checked.RuntimeBinding == "" { return false}
-		for index := 1; index < len(node.Operands); index ++ {
+		for var index = 1; index < len(node.Operands); index ++ {
 			let argument BodyNode = node.Operands[index]
 			if argument.Checked != nil && audit.Program.Records[argument.Checked.Type]{
 				recordWrite(mut audit, local, argument, callee.Checked.RuntimeBinding + "#" + raw.Decimal(index - 1))
@@ -188,13 +188,13 @@ fn recordEffects(audit mut RecordAudit, local RecordLocal, node BodyNode) -> boo
 		let targets[] BodyNode = node.Operands[0].Operands
 		values = node.Operands[1].Operands
 		names = [] FrontToken{}
-		for index := 0; index < len(targets); index ++ {
+		for var index = 0; index < len(targets); index ++ {
 			let target BodyNode = targets[index]
 			recordWrite(mut audit, local, target, "")
 			names = append(names, target.Token)
 		}
 	}
-	for index := 0; index < len(names); index ++ {
+	for var index = 0; index < len(names); index ++ {
 		var key text = raw.Decimal(names[index].Start)
 		if node.Kind == "assign" && node.Token.Value != ":=" {
 			let target BodyNode = node.Operands[0].Operands[index]

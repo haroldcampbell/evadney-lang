@@ -17,8 +17,8 @@ fn main() -> i32 {
 	let c byte = b - b
 	let d byte = byte(15) * byte(17)
 	let s byte = byte(1) << 7
-	cli.Out($"${int(b)} ${int(c)} ${int(d)} ${int(s)} ${int(b >> 4)} ${int(a / byte(3))} ${int(a % byte(3))}\n")
-	cli.Out($"${int(byte(12) & byte(10))} ${int(byte(12) | byte(10))} ${int(byte(12) ^ byte(10))}\n")
+	cli.Out($"${i64(b)} ${i64(c)} ${i64(d)} ${i64(s)} ${i64(b >> 4)} ${i64(a / byte(3))} ${i64(a % byte(3))}\n")
+	cli.Out($"${i64(byte(12) & byte(10))} ${i64(byte(12) | byte(10))} ${i64(byte(12) ^ byte(10))}\n")
 	var x byte = byte(250)
 	x += byte(4)
 	x ++
@@ -29,21 +29,21 @@ fn main() -> i32 {
 	bytes[1] *= byte(100)
 	let boxed any = byte(250)
 	let y byte = boxed + byte(5)
-	let wide int = int(x) + 1
-	cli.Out($"${int(x)} ${int(bytes[0])} ${int(bytes[1])} ${int(y)} ${int(byte(wide & 255))} ${int(byte(int(x)))}\n")
+	let wide i64 = i64(x) + 1
+	cli.Out($"${i64(x)} ${i64(bytes[0])} ${i64(bytes[1])} ${i64(y)} ${i64(byte(wide & 255))} ${i64(byte(i64(x)))}\n")
 	var step byte = byte(1)
-	var count int = 0
+	var count i64 = 0
 	var low byte = c
 	if mode == "add" { step = x}
-	if mode == "subtract" { cli.Out($"${int(c - step)}\n")}
+	if mode == "subtract" { cli.Out($"${i64(c - step)}\n")}
 	if mode == "multiply" { step = byte(2)}
 	if mode == "increment" { x ++}
 	if mode == "decrement" { low --}
 	if mode == "shift" { count = 1}
 	if mode == "count" { count = 8}
-	if mode == "convert" { cli.Out($"${int(byte(wide))}\n")}
-	if mode == "negative" { cli.Out($"${int(byte(0 - wide))}\n")}
-	if mode == "any" { cli.Out($"${int(boxed + byte(6))}\n")}
-	cli.Out($"${int(x - byte(1) + step)} ${int(d * step)} ${int(s << count)} ${int(byte(1) >> count)}\n")
+	if mode == "convert" { cli.Out($"${i64(byte(wide))}\n")}
+	if mode == "negative" { cli.Out($"${i64(byte(0 - wide))}\n")}
+	if mode == "any" { cli.Out($"${i64(boxed + byte(6))}\n")}
+	cli.Out($"${i64(x - byte(1) + step)} ${i64(d * step)} ${i64(s << count)} ${i64(byte(1) >> count)}\n")
 	return 0
 }

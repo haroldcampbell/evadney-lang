@@ -2,28 +2,28 @@ module main
 use std.cli
 
 type Fault struct {
-	Code int
+	Code i64
 }
 
 type Minor struct {
-	Code int
+	Code i64
 }
 
 fn note(label text) {
 	cli.Out(label + "\n")
 }
 
-fn fault(code int) {
+fn fault(code i64) {
 	throw Fault{ Code: code}
 }
 
-fn minor(code int) {
+fn minor(code i64) {
 	throw Minor{ Code: code}
 }
 
 // A deferred call that throws on a normal return turns the return into an
 // exception; later defers still run.
-fn deferOnReturn() -> int {
+fn deferOnReturn() -> i64 {
 	defer note("last defer")
 	defer minor(1)
 	defer note("first defer")
@@ -40,7 +40,7 @@ fn manyCleanups() {
 	fault(1)
 }
 
-fn recurse(depth int) {
+fn recurse(depth i64) {
 	if depth == 0 { fault(depth)}
 	recurse(depth - 1)
 }
@@ -64,9 +64,9 @@ fn nested() -> text {
 	return trace
 }
 
-fn armExits() -> int {
-	var total int = 0
-	for index := 0; index < 6; index ++ {
+fn armExits() -> i64 {
+	var total i64 = 0
+	for var index = 0; index < 6; index ++ {
 		try {
 			if index % 2 == 0 { fault(index)}
 			total = total + 100
@@ -81,7 +81,7 @@ fn armExits() -> int {
 	return total
 }
 
-fn returnFromCatch() -> (int, text) {
+fn returnFromCatch() -> (i64, text) {
 	defer note("defer after return")
 	try {
 		fault(9)

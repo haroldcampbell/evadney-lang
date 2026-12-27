@@ -2,7 +2,7 @@ module main
 use std.cli
 
 type Abort struct {
-	Code int
+	Code i64
 }
 
 type Other struct {
@@ -13,13 +13,13 @@ fn note(label text) {
 	cli.Out(label + "\n")
 }
 
-fn deep(depth int) {
+fn deep(depth i64) {
 	defer note($"defer ${depth}")
 	if depth == 0 { throw Abort{ Code: 7}}
 	deep(depth - 1)
 }
 
-fn withFinally(flag int) -> int {
+fn withFinally(flag i64) -> i64 {
 	try {
 		if flag == 1 { return 10}
 		if flag == 2 { throw Other{ Reason: "two"}}
@@ -30,9 +30,9 @@ fn withFinally(flag int) -> int {
 	return 20
 }
 
-fn loopFinally() -> int {
-	var count int = 0
-	for index := 0; index < 5; index ++ {
+fn loopFinally() -> i64 {
+	var count i64 = 0
+	for var index i64 = 0; index < 5; index ++ {
 		try {
 			if index == 1 { continue}
 			if index == 3 { break}

@@ -4,7 +4,7 @@ use std.ffi
 
 fn RunFixtureCall(grant authority.Capability) -> ffi.Result {
     return ffi.Invoke(grant, ffi.Binding{Library: "fixture", ABI: "1.0.0",
-        Symbol: "unsigned_max", Signature: "()->u32"}, []int{})
+        Symbol: "unsigned_max", Signature: "()->u32"}, []i64{})
 }
 
 @permitted_scopes("memory") {

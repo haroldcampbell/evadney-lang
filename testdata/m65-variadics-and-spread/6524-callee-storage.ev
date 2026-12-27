@@ -9,21 +9,21 @@ fn Mutate(values ...i32) -> [] i32 {
 
 fn IsNil(values ...i32) -> bool { return values == nil}
 
-fn Rows(rows ...[2] i32) -> int {
+fn Rows(rows ...[2] i32) -> i64 {
 	rows[0][0] = 99
 	return len(rows)
 }
 
-fn Shared(rows ...[] i32) -> int {
+fn Shared(rows ...[] i32) -> i64 {
 	rows[0][0] = 55
 	return len(rows)
 }
 
-fn Log(values ...any) -> int { return len(values)}
+fn Log(values ...any) -> i64 { return len(values)}
 
-fn Count(values ...i32) -> int { return len(values)}
+fn Count(values ...i32) -> i64 { return len(values)}
 
-fn Forward(values ...i32) -> int {
+fn Forward(values ...i32) -> i64 {
 	values[0] = 0
 	return Count(values...) + Count(values[0], 9)
 }

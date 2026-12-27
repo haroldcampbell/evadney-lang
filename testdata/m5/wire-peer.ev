@@ -34,7 +34,7 @@ fn main() -> i32 {
 		if !ok {
 			return 4
 		}
-		var handle int = 0
+		var handle i64 = 0
 		handle, ok = fs.Open(args[2], true)
 		if !ok || !io.Write(handle, encoded) || !fs.Close(handle) {
 			return 5
@@ -42,7 +42,7 @@ fn main() -> i32 {
 		return 0
 	}
 	if args[0] == "decode" {
-		var handle int = 0
+		var handle i64 = 0
 		var ok bool = false
 		handle, ok = fs.Open(args[2], false)
 		if !ok {

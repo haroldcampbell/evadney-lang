@@ -7,8 +7,8 @@ use std.cli
 // which reports allocations by kind.
 
 type Point struct {
-	X int
-	Y int
+	X i64
+	Y i64
 	Z i32
 	Name text
 }
@@ -18,11 +18,11 @@ fn main() -> i32 {
 	values[999999] = 2147483647
 	values[0] =-2147483648
 	let points[] Point = make([] Point, 1000)
-	for index := 0; index < len(points); index ++ {
+	for var index = 0; index < len(points); index ++ {
 		points[index] = Point{ X: index, Y: 0 - index, Z: i32(index), Name: "p"}
 	}
-	var sum int = 0
-	for index := 0; index < len(points); index ++ { sum += points[index].X + points[index].Y + int(points[index].Z)}
+	var sum i64 = 0
+	for var index = 0; index < len(points); index ++ { sum += points[index].X + points[index].Y + i64(points[index].Z)}
 	cli.Out($"${values[0]} ${values[999999]} ${values[1]} ${len(values)} ${sum}\n")
 	return 0
 }

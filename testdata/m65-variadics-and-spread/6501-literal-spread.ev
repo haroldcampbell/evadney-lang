@@ -4,7 +4,7 @@ use std.cli
 // Cases 6501-6503 and 6508: spreads in slice and array literals and in append.
 fn show(name text, values[] i32) {
 	var line text = name + ":"
-	for i := 0; i < len(values); i ++ { line = line + " " + text(values[i])}
+	for var i = 0; i < len(values); i ++ { line = line + " " + text(values[i])}
 	cli.Out(line + "\n")
 }
 

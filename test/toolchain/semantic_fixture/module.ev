@@ -50,10 +50,10 @@ fn Digest(value text) -> text {
 fn Replace(source text, from text, to text) -> text {
 	fixture_support.Require(from != "", "mutation needs a nonempty match")
 	var bytes[] byte = [] byte {}
-	var matches int = 0
-	for i := 0; i < len(source); i ++ {
+	var matches i64 = 0
+	for var i = 0; i < len(source); i ++ {
 		if i + len(from) <= len(source) && source[i: i + len(from)] == from {
-			for j := 0; j < len(to); j ++ {
+			for var j = 0; j < len(to); j ++ {
 				bytes = append(bytes, to[j])
 			}
 			i += len(from) - 1

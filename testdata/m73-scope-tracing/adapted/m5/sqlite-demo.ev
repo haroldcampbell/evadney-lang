@@ -15,7 +15,7 @@ fn main() -> i32 {
 	if ! allowed {
 		return 3
 	}
-	var handle int = 0
+	var handle i64 = 0
 	var status sqlite.Status = sqlite.Status.OK
 	handle, status = sqlite.Open(database, args[0])
 	if status != sqlite.Status.OK{

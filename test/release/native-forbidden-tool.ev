@@ -2,17 +2,17 @@ module main
 
 // Linked under each forbidden tool name in the verifier's private PATH.
 fn main() -> i32 {
-	let path int = native.Call1(native.Symbol("getenv"), "EV_VERIFY_SENTINEL_LOG")
+	let path i64 = native.Call1(native.Symbol("getenv"), "EV_VERIFY_SENTINEL_LOG")
 	if path == native.Null() {
 		return 98
 	}
-	let stream int = native.Call2(native.Symbol("fopen"), path, "a")
+	let stream i64 = native.Call2(native.Symbol("fopen"), path, "a")
 	if stream == native.Null() {
 		return 98
 	}
-	let named int = native.Tag(native.Call2(native.Symbol("fputs"), native.Arg(0), stream))
-	let terminated int = native.Tag(native.Call2(native.Symbol("fputc"), native.Untag(10), stream))
-	let closed int = native.Tag(native.Call1(native.Symbol("fclose"), stream))
+	let named i64 = native.Tag(native.Call2(native.Symbol("fputs"), native.Arg(0), stream))
+	let terminated i64 = native.Tag(native.Call2(native.Symbol("fputc"), native.Untag(10), stream))
+	let closed i64 = native.Tag(native.Call1(native.Symbol("fclose"), stream))
 	if named < 0 {
 		return 98
 	}

@@ -32,7 +32,7 @@ fn TestFixedIntegerRuntimeChecks() {
 	// i32 conversion.
 	let diagnostics[] text = [] text { "i64 overflow", "shift count out of range", "i64 overflow",
 		"i32 overflow", "i32 overflow", "i32 overflow"}
-	for index := 0; index < len(cases); index ++ {
+	for var index = 0; index < len(cases); index ++ {
 		let outcome test.CommandResult = run([] text { "run", "runtime.evb", "--", cases[index]}, 2)
 		test.Assert(raw.TextContains(outcome.Stderr, diagnostics[index]))
 	}

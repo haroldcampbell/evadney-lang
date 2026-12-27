@@ -5,7 +5,7 @@ use fixture_support
 fn stageRates() {
 	fixture_support.Stage("m27/rates", "rates")
 	let names[] text = [] text { "audit.ev", "protected.ev", "rejected.ev", "unknown-native.ev", "runtime-error.ev", "seed.ev", "allow-store.json", "deny-store.json"}
-	for index := 0; index < len(names); index ++ {
+	for var index = 0; index < len(names); index ++ {
 		let name text = names[index]
 		var path text = "m27/" + name
 		if name == "audit.ev" || name == "rejected.ev" || name == "seed.ev" { path = "m73-scope-tracing/adapted/" + path}
@@ -23,7 +23,7 @@ fn command(args[] text, environment[] text, status i32) -> test.CommandResult{
 fn field(source text, wanted text) -> text {
 	let fields, ok = raw.JSONObject(source)
 	test.Assert(ok)
-	for index := 0; index + 1 < len(fields); index += 2 {
+	for var index = 0; index + 1 < len(fields); index += 2 {
 		if fields[index] == wanted { return fields[index + 1]}
 	}
 	raw.TestFail("missing JSON field " + wanted)
@@ -116,8 +116,8 @@ fn TestM27ScopeTrace() {
 	fixture_support.RequireText(twice, "\"artifactSHA256\":")
 	let events, eventsOK = raw.JSONArray(field(twice, "events"))
 	test.Assert(eventsOK && len(events) == 14)
-	var previous int = 0
-	for index := 0; index < len(events); index ++ {
+	var previous i64 = 0
+	for var index = 0; index < len(events); index ++ {
 		let elapsed, ok = raw.JSONInt(field(events[index], "elapsedNS"))
 		test.Assert(ok && elapsed >= previous)
 		previous = elapsed

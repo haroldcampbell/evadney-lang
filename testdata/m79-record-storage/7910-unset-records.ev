@@ -64,7 +64,7 @@ fn main() -> i32 {
 	arrays[1][1] = 4
 	cli.Out($"entries ${entries["a"].N} ${arrays[1][0]}${arrays[1][1]} ${len(arrays[0])}\n")
 	var u = P{ N: 1}
-	for round := 0; round < 2; round ++ {
+	for var round i64 = 0; round < 2; round ++ {
 		u.N += 1
 		if round == 0 { u = blank}
 	}
@@ -72,7 +72,7 @@ fn main() -> i32 {
 	// A write on one path creates nothing on another.
 	var w P
 	var x P
-	for round := 0; round < 0; x.N ++ { w.N = 1}
+	for var round i64 = 0; round < 0; x.N ++ { w.N = 1}
 	if len(v) == 0 { w.N = 1}
 	w.N = 2
 	x.N = 2

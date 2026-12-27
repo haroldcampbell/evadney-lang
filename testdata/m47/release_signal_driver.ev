@@ -3,11 +3,11 @@ module main
 use stdlib.cli
 use tooling.process
 
-fn build(path text, output text) -> int {
+fn build(path text, output text) -> i64 {
 	return 2
 }
 
-fn command(args[] text) -> int {
+fn command(args[] text) -> i64 {
 	if len(args) != 2 || args[0] != "verify" || args[1] != "release" { return 2}
 	let token text = raw.CapabilityToken("process.exec")
 	let request process.Request = process.Request{ Executable: "/bin/sh", Directory: "/private/tmp",

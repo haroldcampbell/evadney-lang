@@ -17,10 +17,10 @@ fn check(name text, passed bool) -> bool {
 fn job(id text) -> localrunner.Job{
 	return localrunner.Job{ ID: id, Needs: [] text {}, Inputs: [] text {}, Outputs: [] text {},
 		Action: localrunner.Action{ Kind: localrunner.ActionKind.InstalledAdapter, Binding: "fixture", Arguments: [] text {}},
-		AcceptedExit: [] int {}, TimeoutMS: 1000, MemoryFloorPercent: 0}
+		AcceptedExit: [] i64 {}, TimeoutMS: 1000, MemoryFloorPercent: 0}
 }
 
-fn accepts(slots int) -> bool {
+fn accepts(slots i64) -> bool {
 	let plan, problem = localrunner.PlanJobs([] localrunner.Job{ job("only")}, slots)
 	return problem == "" && plan.Slots == slots
 }
@@ -30,7 +30,7 @@ fn planChecks() -> bool {
 	passed = check("plan-caps-reject-0-65", !accepts(0) && ! accepts(65)) && passed
 	passed = check("auto-lanes", localrunner.AutoLanes(12) == 8 && localrunner.AutoLanes(4) == 2 &&
 	localrunner.AutoLanes(2) == 1 && localrunner.AutoLanes(1) == 1 && localrunner.AutoLanes(64) == 8) && passed
-	let durations map[text] int = make(map[text] int)
+	let durations map[text] i64 = make(map[text] i64)
 	let recorded map[text] bool = make(map[text] bool)
 	let none[] text = localrunner.OrderByDuration([] text { "c_test.ev", "a_test.ev", "b_test.ev"}, durations, recorded)
 	passed = check("order-without-record-is-path", none[0] == "a_test.ev" && none[1] == "b_test.ev" && none[2] == "c_test.ev") && passed
@@ -43,12 +43,12 @@ fn planChecks() -> bool {
 	return passed
 }
 
-fn count(value text) -> int {
+fn count(value text) -> i64 {
 	if value == "" || len(value) > 2 { return 0}
-	var parsed int = 0
-	for index := 0; index < len(value); index ++ {
+	var parsed i64 = 0
+	for var index = 0; index < len(value); index ++ {
 		if value[index] < '0' || value[index] > '9' { return 0}
-		parsed = parsed * 10 + int(value[index] - '0')
+		parsed = parsed * 10 + i64(value[index] - '0')
 	}
 	return parsed
 }
@@ -63,13 +63,13 @@ fn main() -> i32 {
 	if len(args) != 7 || args[0] != "lanes" { return 2}
 	let root text = args[1]
 	let prefix text = args[2]
-	let lanes int = count(args[5])
+	let lanes i64 = count(args[5])
 	if lanes < 1 { return 2}
 	let evidence verify.Evidence = verify.Evidence{ Root: args[3], MemoryFloor: 1, Lanes: lanes, Durations: args[3] + "/durations.tsv"}
 	var isolated[] text = [] text {}
 	if args[6] != "-" {
 		var current text = ""
-		for index := 0; index < len(args[6]); index ++ {
+		for var index = 0; index < len(args[6]); index ++ {
 			if args[6][index] == ',' {
 				isolated = append(isolated, current)
 				current = ""

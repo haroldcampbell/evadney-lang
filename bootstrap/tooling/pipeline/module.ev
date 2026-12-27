@@ -14,7 +14,7 @@ type Options struct {
 	Recipe text
 	Root text
 	Evidence text
-	Slots int
+	Slots i64
 	Tools map[text] Tool
 	Bound map[text] bool
 }
@@ -27,7 +27,7 @@ type Tool struct {
 type Input struct {
 	Path text
 	Digest text
-	Mode int
+	Mode i64
 }
 
 type Prepared struct {
@@ -41,11 +41,11 @@ type Prepared struct {
 }
 
 fn digest(value text) -> text { return raw.Hex(raw.SHA256([] byte(value)))}
-fn fileLimit() -> int { return 1048576}
-fn executableLimit() -> int { return 16777216}
-fn streamLimit() -> int { return 1048576}
+fn fileLimit() -> i64 { return 1048576}
+fn executableLimit() -> i64 { return 16777216}
+fn streamLimit() -> i64 { return 1048576}
 
-fn fileDigest(path text, limit int) -> text {
+fn fileDigest(path text, limit i64) -> text {
 	let hashed, status = raw.FileSHA256(path, limit)
 	if status != 0 { return ""}
 	return raw.Hex(hashed)
@@ -64,7 +64,7 @@ fn parseOptions(args[] text) -> (Options, text) {
 	}
 	options.Command = args[0]
 	var slotsSet bool = false
-	for index := 1; index < len(args); index += 2 {
+	for var index = 1; index < len(args); index += 2 {
 		let key text = args[index]
 		let value text = args[index + 1]
 		if value == "" { return options, "missing value for " + key}
@@ -75,7 +75,7 @@ fn parseOptions(args[] text) -> (Options, text) {
 			slotsSet = true
 			if value == "2" { options.Slots = 2}
 		} else if key == "--tool" {
-			let equal int = text.Index(value, "=")
+			let equal i64 = text.Index(value, "=")
 			if equal <= 0 || equal + 1 == len(value) { return options, "tool binding must be NAME=/absolute/path"}
 			let name text = value[: equal]
 			let path text = value[equal + 1:]
@@ -100,10 +100,10 @@ fn parseOptions(args[] text) -> (Options, text) {
 
 fn keys(value json.Value, permitted[] text, path text) -> text {
 	if value.Kind != json.Kind.Object{ return path + " must be a mapping"}
-	for index := 0; index < len(value.Names); index ++ {
+	for var index = 0; index < len(value.Names); index ++ {
 		let name text = value.Names[index]
 		var found bool = false
-		for item := 0; item < len(permitted); item ++ { if permitted[item] == name { found = true; break}}
+		for var item = 0; item < len(permitted); item ++ { if permitted[item] == name { found = true; break}}
 		if ! found { return path + "." + name + " is unknown"}
 	}
 	return ""
@@ -115,7 +115,7 @@ fn list(value json.Value, key text, path text) -> ([] text, text) {
 	if status == json.Status.Missing{ return values, ""}
 	let prefix text = path + "." + key
 	if status != json.Status.Ok || field.Kind != json.Kind.Array{ return values, prefix + " must be a list"}
-	for index := 0; index < len(field.Values); index ++ {
+	for var index = 0; index < len(field.Values); index ++ {
 		if field.Values[index].Kind != json.Kind.String{ return values, prefix + "[" + raw.Decimal(index) + "] must be a string"}
 		values = append(values, field.Values[index].Scalar)
 	}
@@ -144,7 +144,7 @@ fn readJob(value json.Value, path text, options Options) -> (localrunner.Job, te
 	let outputs, outputsError = list(value, "outputs", path)
 	if outputsError != "" { return localrunner.Job{}, outputsError}
 	let timeout, timeoutStatus = json.Field(value, "timeoutMs")
-	var milliseconds int = 300000
+	var milliseconds i64 = 300000
 	if timeoutStatus != json.Status.Missing{
 		let number, valid = raw.JSONInt(timeout.Scalar)
 		if timeoutStatus != json.Status.Ok || timeout.Kind != json.Kind.Number || ! valid || number < 1 || number > localrunner.MaximumTimeoutMS() {
@@ -153,7 +153,7 @@ fn readJob(value json.Value, path text, options Options) -> (localrunner.Job, te
 		milliseconds = number
 	}
 	let tool Tool = options.Tools[binding]
-	return localrunner.Job{ ID: id, Needs: needs, Inputs: inputs, Outputs: outputs, AcceptedExit: [] int { 0}, TimeoutMS: milliseconds,
+	return localrunner.Job{ ID: id, Needs: needs, Inputs: inputs, Outputs: outputs, AcceptedExit: [] i64 { 0}, TimeoutMS: milliseconds,
 		MemoryFloorPercent: 25, Action: localrunner.Action{ Kind: localrunner.ActionKind.LocalTool, Binding: binding,
 			Executable: tool.Path, Digest: tool.Digest, Arguments: arguments}}, ""
 }
@@ -169,13 +169,13 @@ fn recipeStatus(value yaml.Diagnostic) -> text {
 
 fn stringList(values[] text) -> text {
 	var quoted[] text = [] text {}
-	for index := 0; index < len(values); index ++ { quoted = append(quoted, raw.JSONQuote(values[index]))}
+	for var index = 0; index < len(values); index ++ { quoted = append(quoted, raw.JSONQuote(values[index]))}
 	return "[" + common.Join(quoted, ",") + "]"
 }
 
 fn planJSON(plan localrunner.Plan, inputs[] Input) -> text {
 	var jobs[] text = [] text {}
-	for index := 0; index < len(plan.Jobs); index ++ {
+	for var index = 0; index < len(plan.Jobs); index ++ {
 		let job localrunner.Job = plan.Jobs[index]
 		let action localrunner.Action = job.Action
 		jobs = append(jobs, "{\"id\":" + raw.JSONQuote(job.ID) + ",\"tool\":" + raw.JSONQuote(action.Binding) +
@@ -185,7 +185,7 @@ fn planJSON(plan localrunner.Plan, inputs[] Input) -> text {
 		",\"memoryFloorPercent\":" + raw.Decimal(job.MemoryFloorPercent) + ",\"timeoutMs\":" + raw.Decimal(job.TimeoutMS) + "}")
 	}
 	var sources[] text = [] text {}
-	for index := 0; index < len(inputs); index ++ {
+	for var index = 0; index < len(inputs); index ++ {
 		let input Input = inputs[index]
 		sources = append(sources, "{\"path\":" + raw.JSONQuote(input.Path) + ",\"sha256\":" + raw.JSONQuote(input.Digest) + ",\"mode\":" + raw.Decimal(input.Mode) + "}")
 	}
@@ -214,7 +214,7 @@ fn prepare(options Options) -> (Prepared, text) {
 	let declared, status = json.Field(document, "jobs")
 	if status != json.Status.Ok || declared.Kind != json.Kind.Array{ return Prepared{}, "recipe.jobs must be a list"}
 	var jobs[] localrunner.Job = [] localrunner.Job{}
-	for index := 0; index < len(declared.Values); index ++ {
+	for var index = 0; index < len(declared.Values); index ++ {
 		let job, issue = readJob(declared.Values[index], "recipe.jobs[" + raw.Decimal(index) + "]", options)
 		if issue != "" { return Prepared{}, issue}
 		jobs = append(jobs, job)
@@ -225,15 +225,15 @@ fn prepare(options Options) -> (Prepared, text) {
 	let metadata, rootRead = fs.Metadata(root)
 	if resolved != fs.Status.Ok || rootRead != fs.Status.Ok || metadata.Kind != fs.Kind.Directory{ return Prepared{}, "--root must name a directory"}
 	let owners map[text] text = make(map[text] text)
-	for index := 0; index < len(plan.Jobs); index ++ {
+	for var index = 0; index < len(plan.Jobs); index ++ {
 		let job localrunner.Job = plan.Jobs[index]
-		for item := 0; item < len(job.Outputs); item ++ { owners[job.Outputs[item]] = job.ID}
+		for var item = 0; item < len(job.Outputs); item ++ { owners[job.Outputs[item]] = job.ID}
 	}
 	let seen map[text] bool = make(map[text] bool)
 	var inputs[] Input = [] Input{}
-	for index := 0; index < len(plan.Jobs); index ++ {
+	for var index = 0; index < len(plan.Jobs); index ++ {
 		let job localrunner.Job = plan.Jobs[index]
-		for item := 0; item < len(job.Inputs); item ++ {
+		for var item = 0; item < len(job.Inputs); item ++ {
 			let path text = job.Inputs[item]
 			if seen[path] || owners[path] != "" { continue}
 			let identity, valid = sourceIdentity(root, path)
@@ -254,8 +254,8 @@ fn envelope(prepared Prepared) -> text {
 
 // The scheduler callbacks share one cached sample per run.
 type MemorySample struct {
-	CheckedMS int
-	Percent int
+	CheckedMS i64
+	Percent i64
 }
 
 type RunState struct {
@@ -298,7 +298,7 @@ fn reserveEvidence(requested text, root text) -> text {
 		cursor = raw.PathDir(cursor)
 	}
 	if destination == "" { return ""}
-	for index := len(suffix) - 1; index >= 0; index -- { destination = raw.PathJoin(destination, suffix[index])}
+	for var index = len(suffix) - 1; index >= 0; index -- { destination = raw.PathJoin(destination, suffix[index])}
 	if destination == root || inside(root, destination) { return ""}
 	if fs.MakeDirectories(destination) != fs.Status.Ok{ return ""}
 	let physical, resolved = fs.ResolvePath(destination)
@@ -317,7 +317,7 @@ fn copyExact(from text, destination text, identity Input) -> bool {
 
 fn freezeInputs(state RunState) -> bool {
 	let inputs[] Input = state.Prepared.Inputs
-	for index := 0; index < len(inputs); index ++ {
+	for var index = 0; index < len(inputs); index ++ {
 		let input Input = inputs[index]
 		let original, valid = sourceIdentity(state.Prepared.Root, input.Path)
 		if ! valid || original.Digest != input.Digest || original.Mode != input.Mode{ return false}
@@ -332,9 +332,9 @@ fn freezeInputs(state RunState) -> bool {
 fn validateOutputOwnership(state RunState) -> bool {
 	let probe text = raw.PathJoin(state.Private, "output-ownership")
 	let jobs[] localrunner.Job = state.Prepared.Plan.Jobs
-	for index := 0; index < len(jobs); index ++ {
+	for var index = 0; index < len(jobs); index ++ {
 		let job localrunner.Job = jobs[index]
-		for output := 0; output < len(job.Outputs); output ++ {
+		for var output = 0; output < len(job.Outputs); output ++ {
 			let target text = raw.PathJoin(probe, job.Outputs[output])
 			if fs.MakeDirectories(raw.PathDir(target)) != fs.Status.Ok || ! raw.WriteExclusive(target, [] byte {}, 384) { return false}
 		}
@@ -348,7 +348,7 @@ fn artifactDirectory(state RunState, id text) -> text { return raw.PathJoin(stat
 
 fn stageJob(state RunState, job localrunner.Job, directory text) -> text {
 	if fs.MakeDirectories(directory) != fs.Status.Ok{ return "could not create the private job directory"}
-	for index := 0; index < len(job.Inputs); index ++ {
+	for var index = 0; index < len(job.Inputs); index ++ {
 		let relative text = job.Inputs[index]
 		let owner text = state.Prepared.Owners[relative]
 		var source text = raw.PathJoin(state.Private, "source/" + relative)
@@ -361,7 +361,7 @@ fn stageJob(state RunState, job localrunner.Job, directory text) -> text {
 			return "could not stage verified input " + relative
 		}
 	}
-	for index := 0; index < len(job.Outputs); index ++ {
+	for var index = 0; index < len(job.Outputs); index ++ {
 		if fs.MakeDirectories(raw.PathDir(raw.PathJoin(directory, job.Outputs[index]))) != fs.Status.Ok{
 			return "could not prepare the output path " + job.Outputs[index]
 		}
@@ -391,17 +391,17 @@ fn launch(state RunState, job localrunner.Job) -> localrunner.Launch{
 fn publishOutputs(state RunState, job localrunner.Job) -> text {
 	let work text = jobDirectory(state, job)
 	let allowed map[text] bool = make(map[text] bool)
-	for index := 0; index < len(job.Inputs); index ++ { allowed[job.Inputs[index]] = true}
-	for index := 0; index < len(job.Outputs); index ++ { allowed[job.Outputs[index]] = true}
+	for var index = 0; index < len(job.Inputs); index ++ { allowed[job.Inputs[index]] = true}
+	for var index = 0; index < len(job.Outputs); index ++ { allowed[job.Outputs[index]] = true}
 	let staged, listed = fs.ListTree(work, len(job.Inputs) + len(job.Outputs) + 1)
 	if listed != fs.Status.Ok{ return "could not validate the job file inventory"}
-	for index := 0; index < len(staged); index ++ {
+	for var index = 0; index < len(staged); index ++ {
 		if ! allowed[staged[index]]{ return "undeclared file in the job directory: " + staged[index]}
 	}
 	let pending text = raw.PathJoin(state.Private, "publish/" + job.ID)
 	if fs.MakeDirectories(pending) != fs.Status.Ok{ return "could not reserve staged publication"}
 	var identities[] Input = [] Input{}
-	for index := 0; index < len(job.Outputs); index ++ {
+	for var index = 0; index < len(job.Outputs); index ++ {
 		let relative text = job.Outputs[index]
 		let source text = raw.PathJoin(work, relative)
 		let physical, resolved = fs.ResolvePath(source)
@@ -413,7 +413,7 @@ fn publishOutputs(state RunState, job localrunner.Job) -> text {
 		identities = append(identities, identity)
 	}
 	if fs.Rename(pending, artifactDirectory(state, job.ID)) != fs.Status.Ok{ return "could not publish job outputs"}
-	for index := 0; index < len(identities); index ++ {
+	for var index = 0; index < len(identities); index ++ {
 		let output Input = identities[index]
 		state.Outputs[output.Path] = output
 		state.Published[output.Path] = true
@@ -441,11 +441,11 @@ fn statusName(state localrunner.JobState) -> text {
 
 fn reportJSON(state RunState, report localrunner.Report) -> text {
 	var results[] text = [] text {}
-	for index := 0; index < len(report.Results); index ++ {
+	for var index = 0; index < len(report.Results); index ++ {
 		let value localrunner.JobResult = report.Results[index]
 		let job localrunner.Job = state.Prepared.Plan.Jobs[index]
 		var outputs[] text = [] text {}
-		for output := 0; output < len(job.Outputs); output ++ {
+		for var output = 0; output < len(job.Outputs); output ++ {
 			let path text = job.Outputs[output]
 			if ! state.Published[path]{ continue}
 			let identity Input = state.Outputs[path]
@@ -457,7 +457,7 @@ fn reportJSON(state RunState, report localrunner.Report) -> text {
 		",\"peakRSSBytes\":" + raw.Decimal(value.Process.PeakRSSBytes) + ",\"outputs\":[" + common.Join(outputs, ",") + "]}")
 	}
 	var events[] text = [] text {}
-	for index := 0; index < len(report.Events); index ++ {
+	for var index = 0; index < len(report.Events); index ++ {
 		let event localrunner.Event = report.Events[index]
 		var name text = "finish"
 		if event.Transition == localrunner.Transition.Started{ name = "start"}
@@ -468,7 +468,7 @@ fn reportJSON(state RunState, report localrunner.Report) -> text {
 	",\"results\":[" + common.Join(results, ",") + "],\"events\":[" + common.Join(events, ",") + "]}\n"
 }
 
-fn run(prepared Prepared, requested text) -> int {
+fn run(prepared Prepared, requested text) -> i64 {
 	let token text = raw.CapabilityToken("process.exec")
 	if token == "" { return common.Operational("pipeline", "process.exec capability is required")}
 	let evidence text = reserveEvidence(requested, prepared.Root)
@@ -483,7 +483,7 @@ fn run(prepared Prepared, requested text) -> int {
 		return common.Operational("pipeline", "could not freeze the declared inputs")
 	}
 	let adapter localrunner.Adapter = localrunner.Adapter{
-		Admit: fn(job localrunner.Job, active int) -> bool { return admit(state, job, active)},
+		Admit: fn(job localrunner.Job, active i64) -> bool { return admit(state, job, active)},
 		Start: fn(job localrunner.Job) -> localrunner.Launch{ return launch(state, job)},
 		Poll: process.Poll, Cancel: process.Cancel,
 		Finalize: fn(job localrunner.Job, result localrunner.JobResult) -> text { return finalize(state, job, result)},
@@ -494,7 +494,7 @@ fn run(prepared Prepared, requested text) -> int {
 	let report localrunner.Report = localrunner.Run(prepared.Plan, adapter)
 	if report.FirstFailure == "" { return 0}
 	cli.Err("pipeline: " + report.FirstFailure + ": " + report.Reason + "\n")
-	for index := 0; index < len(report.Results); index ++ {
+	for var index = 0; index < len(report.Results); index ++ {
 		if report.Results[index].ID == report.FirstFailure && report.Results[index].State == localrunner.JobState.Cancelled{ return 130}
 	}
 	return 1
@@ -502,9 +502,9 @@ fn run(prepared Prepared, requested text) -> int {
 
 fn clean(directory text) { let removed bool = raw.RemoveAll(directory)}
 
-fn admit(state RunState, job localrunner.Job, active int) -> bool {
+fn admit(state RunState, job localrunner.Job, active i64) -> bool {
 	if active == 0 { return true}
-	let now int = raw.MonotonicMillis()
+	let now i64 = raw.MonotonicMillis()
 	if state.Memory[0].CheckedMS == 0 || now - state.Memory[0].CheckedMS >= 1000 {
 		state.Memory[0].Percent = localrunner.FreeMemoryPercent(state.Token, state.Evidence)
 		state.Memory[0].CheckedMS = now
@@ -512,7 +512,7 @@ fn admit(state RunState, job localrunner.Job, active int) -> bool {
 	return state.Memory[0].Percent >= job.MemoryFloorPercent
 }
 
-fn Command(args[] text) -> int {
+fn Command(args[] text) -> i64 {
 	let options, parsed = parseOptions(args)
 	if parsed != "" { return common.Operational("pipeline", parsed)}
 	let prepared, problem = prepare(options)

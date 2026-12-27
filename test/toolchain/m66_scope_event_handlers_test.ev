@@ -45,7 +45,7 @@ fn TestM66Case6601Types() {
 		"(event text) {}",
 		"(event trace.Event, extra i32) {}",
 	}
-	for index := 0; index < len(signatures); index ++ {
+	for var index = 0; index < len(signatures); index ++ {
 		let path text = "wrong-handler-" + raw.Decimal(index) + ".ev"
 		wrongHandler(path, signatures[index])
 		let rejected test.CommandResult = fixture_support.Run([] text { "check", path}, 1)
@@ -76,7 +76,7 @@ fn TestM66Case6602HandlerEffects() {
 fn TestM66Case6603UnresolvedHandler() {
 	stage()
 	let sources[] text = [] text { "m66/6603-field-handler.ev", "m66/6603-returned-handler.ev"}
-	for index := 0; index < len(sources); index ++ {
+	for var index = 0; index < len(sources); index ++ {
 		let rejected test.CommandResult = jsonCheck([] text { "check", "--scope-policy", "m66/6603-policy.json", sources[index]}, 1)
 		fixture_support.RequireText(rejected.Stderr, "\"code\":\"EV106\"")
 		fixture_support.RequireText(rejected.Stderr, "\"reason\":\"unresolvedCallback\"")
@@ -136,7 +136,7 @@ fn TestM66Case6620StandardLibraryFieldCallback() {
 fn member(source text, wanted text) -> text {
 	let fields, ok = raw.JSONObject(source)
 	fixture_support.Require(ok, "invalid JSON object: " + source)
-	for index := 0; index + 1 < len(fields); index += 2 {
+	for var index = 0; index + 1 < len(fields); index += 2 {
 		if fields[index] == wanted { return fields[index + 1]}
 	}
 	return ""
@@ -168,7 +168,7 @@ fn traceEvents(output text) -> [] text {
 	let events, ok = raw.JSONArray(member(document, "events"))
 	fixture_support.Require(ok, "trace without events: " + document)
 	var operations[] text = [] text {}
-	for index := 0; index < len(events); index ++ {
+	for var index = 0; index < len(events); index ++ {
 		if member(events[index], "operation") != "" { operations = append(operations, events[index])}
 	}
 	return operations
@@ -190,11 +190,11 @@ fn traceLine(event text) -> text {
 // events.
 fn withoutIds(output text) -> [] text {
 	var lines[] text = [] text {}
-	var start int = 0
-	for index := 0; index < len(output); index ++ {
+	var start i64 = 0
+	for var index = 0; index < len(output); index ++ {
 		if output[index] == '\n' {
 			let line text = output[start: index]
-			var space int = 0
+			var space i64 = 0
 			for space < len(line) && line[space] != ' ' { space += 1}
 			if space < len(line) && line[0] >= '0' && line[0] <= '9' { lines = append(lines, line[space + 1:])}
 			start = index + 1
@@ -213,7 +213,7 @@ fn TestM66Case6605Order() {
 	let handler[] text = withoutIds(observed)
 	let events[] text = traceEvents("trace-6605.json")
 	fixture_support.Require(len(handler) == 9 && len(events) == 9, "expected 9 events each:\n" + observed)
-	for index := 0; index < len(events); index ++ {
+	for var index = 0; index < len(events); index ++ {
 		let traced text = traceLine(events[index])
 		fixture_support.Require(traced == handler[index], "event " + raw.Decimal(index) + ": trace " + traced + ", handler " + handler[index])
 	}
@@ -228,8 +228,8 @@ fn TestM66Case6607HandlerEffects() {
 	let observed text = tracedRun("typed/6607-handler-effects.ev", "[\"filesystem\"]", "trace-6607.json")
 	fixture_support.Require(observed == fixture_support.ReadFixtureText("m66/6607-handler-effects.expected"), "traced output:\n" + observed)
 	let events[] text = traceEvents("trace-6607.json")
-	var appends int = 0
-	for index := 0; index < len(events); index ++ {
+	var appends i64 = 0
+	for var index = 0; index < len(events); index ++ {
 		if stringMember(events[index], "operation") == "stdlib.fs.Append" {
 			fixture_support.RequireText(member(events[index], "callPath"), "\"main.Work\",\"stdlib.fs.ReadText\"")
 			fixture_support.RequireText(member(events[index], "callPath"), "\"main.record\",\"stdlib.fs.Append\"]")
@@ -283,11 +283,11 @@ fn heapCounts(source text) -> text {
 		Environment: [] text { "EV_VM_HEAP=report"}})
 	test.Assert(raw.Remove("counted.evb"))
 	var counts text = ""
-	var start int = 0
-	for index := 0; index < len(ran.Stderr); index ++ {
+	var start i64 = 0
+	for var index = 0; index < len(ran.Stderr); index ++ {
 		if ran.Stderr[index] == '\n' {
 			let line text = ran.Stderr[start: index]
-			var end int = 0
+			var end i64 = 0
 			for end + 6 <= len(line) && line[end: end + 6] != " gc-ms" { end += 1}
 			if end + 6 <= len(line) { counts = counts + line[: end] + "\n"}
 			if len(line) > 22 && line[: 22] == "heap: trace-hook-calls" { counts = counts + line + "\n"}

@@ -21,7 +21,7 @@ fn temporary(root text) -> bool { return root != "\x00"}
 fn cancelled() -> bool { return false}
 
 @trace_root
-fn Root() -> int {
+fn Root() -> i64 {
 	let capability authority.Capability = authority.Capability{}
 	let request http.Request = http.Request{}
 	let client http.ClientRequest = http.ClientRequest{}

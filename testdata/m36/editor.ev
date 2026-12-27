@@ -1,8 +1,8 @@
 module main
 use std.cli
 
-fn wait(milliseconds int) {
-	for elapsed := 0; elapsed < milliseconds; elapsed += 10 { raw.WatchWait(10) }
+fn wait(milliseconds i64) {
+	for var elapsed = 0; elapsed < milliseconds; elapsed += 10 { raw.WatchWait(10) }
 }
 
 fn write(path text, source text) {
@@ -10,7 +10,7 @@ fn write(path text, source text) {
 }
 
 fn waitForOutput(path text) {
-	for attempt := 0; attempt < 200 && !raw.Exists(path); attempt++ { raw.WatchWait(10) }
+	for var attempt i64 = 0; attempt < 200 && !raw.Exists(path); attempt++ { raw.WatchWait(10) }
 	if !raw.Exists(path) { cli.Err("editor: timed out waiting for " + path + "\n"); cli.Exit(2) }
 }
 
@@ -33,7 +33,7 @@ fn main() -> i32 {
 		cli.Err("editor: cannot create temporary module directory\n")
 		cli.Exit(2)
 	}
-	for attempt := 0; attempt < 32; attempt++ {
+	for var attempt i64 = 0; attempt < 32; attempt++ {
 		write("watch/src/extra/extra.ev", "module extra\n\nfn Value() -> i32 { return 1 }\n")
 		if !raw.Remove("watch/src/extra/extra.ev") {
 			cli.Err("editor: cannot remove temporary source\n")

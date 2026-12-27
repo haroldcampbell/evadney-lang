@@ -18,7 +18,7 @@ fn buildAndRun(name text, expected text) {
 fn sameBytes(actual text, expected[] byte) -> bool {
 	let bytes[] byte = [] byte(actual)
 	if len(bytes) != len(expected) { return false}
-	for index := 0; index < len(bytes); index ++ {
+	for var index = 0; index < len(bytes); index ++ {
 		if bytes[index] != expected[index]{ return false}
 	}
 	return true
@@ -35,7 +35,7 @@ fn TestM35Case3503DiagnosticByteSpans() {
 	let names[] text = [] text { "3503-empty", "3503-trailing", "3503-missing-brace", "3503-line-break", "3503-invalid-escape", "3503-missing-quote"}
 	let spans[] text = [] text { "\"start\":64,\"end\":66", "\"start\":71,\"end\":72", "\"start\":69,\"end\":70", "\"start\":66,\"end\":67", "\"start\":66,\"end\":68", "\"start\":70,\"end\":71"}
 	let rich[] text = [] text { "EV_DIAGNOSTIC_FORMAT=json-v1"}
-	for index := 0; index < len(names); index ++ {
+	for var index = 0; index < len(names); index ++ {
 		let path text = "m35/" + names[index] + ".ev"
 		let checked test.CommandResult = command([] text { "check", path}, rich, 1)
 		let built test.CommandResult = command([] text { "build", "-o", names[index] + ".evb", path}, rich, 1)
@@ -46,9 +46,9 @@ fn TestM35Case3503DiagnosticByteSpans() {
 	let missingQuote test.CommandResult = command([] text { "check", "missing-quote.ev"}, rich, 1)
 	fixture_support.RequireText(missingQuote.Stderr, "unterminated interpolated literal")
 	var nested text = "module main\nfn main() -> i32 { let value text = $\"${"
-	for index := 0; index < 257; index ++ { nested += "{"}
+	for var index i64 = 0; index < 257; index ++ { nested += "{"}
 	nested += "0"
-	for index := 0; index < 257; index ++ { nested += "}"}
+	for var index i64 = 0; index < 257; index ++ { nested += "}"}
 	nested += "}\"; return 0 }\n"
 	fixture_support.WriteText("nesting.ev", nested)
 	let rejected test.CommandResult = command([] text { "check", "nesting.ev"}, rich, 1)
@@ -63,10 +63,10 @@ fn TestM35Cases3504And3505Values() {
 	let prefix[] byte = [] byte("-2147483648|2147483647|-2147483648|2147483647|0|-7|true|false|")
 	let suffix[] byte = [] byte("|9223372036854775807")
 	var expected[] byte = [] byte { prefix..., 255}
-	for index := 0; index < len(suffix); index ++ { expected = append(expected, suffix[index])}
+	for var index = 0; index < len(suffix); index ++ { expected = append(expected, suffix[index])}
 	fixture_support.Require(sameBytes(values.Stdout, expected), "3505 values did not preserve exact bytes")
 	let invalid[] text = [] text { "3505-record", "3505-zero-result", "3505-multi-result", "3505-propagate"}
-	for index := 0; index < len(invalid); index ++ {
+	for var index = 0; index < len(invalid); index ++ {
 		let result test.CommandResult = fixture_support.Run([] text { "check", "m35/" + invalid[index] + ".ev"}, 1)
 		fixture_support.Require(result.Stderr != "", invalid[index] + ": missing diagnostic")
 	}

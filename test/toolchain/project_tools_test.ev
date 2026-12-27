@@ -14,8 +14,8 @@ fn TestFormatterWorkspace() {
 	fixture_support.Run([] text { "build", "-o", "before.evb", "project/main.ev"}, 0)
 
 	let changes test.CommandResult = fixture_support.Run([] text { "fmt", "--check", "project", "project/main.ev"}, 1)
-	var lines int = 0
-	for i := 0; i < len(changes.Stdout); i ++ {
+	var lines i64 = 0
+	for var i = 0; i < len(changes.Stdout); i ++ {
 		if changes.Stdout[i] == '\n' {
 			lines ++
 		}
@@ -45,11 +45,11 @@ fn TestFormatterWorkspace() {
 // withoutLocations drops the source location that ends each listing line.
 fn withoutLocations(listing text) -> text {
 	var result text = ""
-	var start int = 0
-	for i := 0; i <= len(listing); i ++ {
+	var start i64 = 0
+	for var i = 0; i <= len(listing); i ++ {
 		if i == len(listing) || listing[i] == '\n' {
 			let line text = listing[start: i]
-			let at int = text.Index(line, "main.ev:")
+			let at i64 = text.Index(line, "main.ev:")
 			if at >= 0 {
 				result = result + line[0: at] + "\n"
 			} else {

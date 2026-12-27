@@ -8,23 +8,23 @@ use std.cli
 // through a let record or a record parameter, is accepted and seen.
 
 type P struct {
-	X int
+	X i64
 }
 
 type Holder struct {
-	Row[2] int
+	Row[2] i64
 }
 
 fn poke(h mut Holder) { h.Row[0] = 7}
 
 fn main() -> i32 {
-	var a[2] int = [2] int { 1, 2}
+	var a[2] i64 = [2] i64 { 1, 2}
 	let i interface = a
 	let boxed any = a
 	a[0] = 9
 	cli.Out($"boxed ${typeName(i)} ${boxed != nil}\n")
 
-	let fixed[3] int = [3] int { 1, 2, 3}
+	let fixed[3] i64 = [3] i64 { 1, 2, 3}
 	var tail = fixed[1:]
 	tail = append(tail, 4)
 	tail[0] = 0
@@ -32,7 +32,7 @@ fn main() -> i32 {
 
 	let points[2] P = [2] P{ P{ X: 1}, P{ X: 2}}
 	points[0].X = 5
-	var h Holder = Holder{ Row: [2] int { 1, 2}}
+	var h Holder = Holder{ Row: [2] i64 { 1, 2}}
 	h.Row[1] = 9
 	poke(mut h)
 	cli.Out($"records ${points[0].X} ${h.Row[0]} ${h.Row[1]}\n")

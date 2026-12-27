@@ -62,7 +62,7 @@ fn main() -> i32 {
 	if orderCreated != task.Status.Ok || firstStarted != task.Status.Ok || secondStarted != task.Status.Ok ||
 	task.DriveOne(orderScope) != task.Status.Waiting || task.DriveOne(orderScope) != task.Status.Failed ||
 	task.DriveOne(orderScope) != task.Status.Failed{ return 5}
-	let order[] int = task.FailureOrder(orderScope)
+	let order[] i64 = task.FailureOrder(orderScope)
 	if len(order) != 2 || order[0] != 0 || order[1] != 1 { return 6}
 	let firstValue, firstJoin = task.JoinI32(first)
 	let secondValue, secondJoin = task.JoinI32(second)

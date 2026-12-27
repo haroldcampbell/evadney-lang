@@ -5,8 +5,8 @@ use std.cli
 // The historical lexer input stays in the M55 corpus.
 
 type Point struct {
-	X int
-	Y int
+	X i64
+	Y i64
 	Label text
 }
 
@@ -19,17 +19,17 @@ type Segment struct {
 type Bag struct {
 	Name text
 	Items[] text
-	Counts[] int
+	Counts[] i64
 }
 
-fn shift(point mut Point, by int) {
+fn shift(point mut Point, by i64) {
 	point.X += by
 	point.Y = point.Y - by
 }
 
-fn length(segment Segment) -> int {
-	var dx int = segment.To.X - segment.From.X
-	var dy int = segment.To.Y - segment.From.Y
+fn length(segment Segment) -> i64 {
+	var dx i64 = segment.To.X - segment.From.X
+	var dy i64 = segment.To.Y - segment.From.Y
 	if dx < 0 { dx =-dx}
 	if dy < 0 { dy =-dy}
 	return dx + dy
@@ -53,23 +53,23 @@ fn main() -> i32 {
 	segment.To.Label = "to"
 	cli.Out("length=" + text(length(segment)) + " weight=" + text(segment.Weight) + " to=" + describe(segment.To) + "\n")
 	var points[] Point = [] Point{}
-	for index := 0; index < 5; index ++ {
+	for var index = 0; index < 5; index ++ {
 		points = append(points, Point{ X: index, Y: index * index, Label: "p" + text(index)})
 	}
-	var total int = 0
-	for index := 0; index < len(points); index ++ {
+	var total i64 = 0
+	for var index = 0; index < len(points); index ++ {
 		points[index].X = points[index].X * 10
 		total += points[index].X + points[index].Y
 	}
 	cli.Out("points=" + text(len(points)) + " total=" + text(total) + " last=" + describe(points[len(points) - 1]) + "\n")
-	var bag Bag = Bag{ Name: "bag", Items: [] text { "x", "y"}, Counts: [] int {}}
+	var bag Bag = Bag{ Name: "bag", Items: [] text { "x", "y"}, Counts: [] i64 {}}
 	bag.Items = append(bag.Items, "z")
 	bag.Counts = append(bag.Counts, 1, 2, 3)
 	var joined text = ""
-	for index := 0; index < len(bag.Items); index ++ { joined = joined + bag.Items[index]}
+	for var index = 0; index < len(bag.Items); index ++ { joined = joined + bag.Items[index]}
 	cli.Out(bag.Name + " " + joined + " " + text(len(bag.Counts)) + "\n")
 	let tail[] text = bag.Items[1:]
-	let head[] int = bag.Counts[: 2]
+	let head[] i64 = bag.Counts[: 2]
 	bag.Items[1] = "changed"
 	cli.Out("tail=" + tail[0] + tail[1] + " head=" + text(head[0] + head[1]) + " text=" + "abcdef" [2: 4] + "\n")
 	return 0

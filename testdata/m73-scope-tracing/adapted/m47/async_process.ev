@@ -4,7 +4,7 @@ use std.trace
 use std.cli
 use std.process
 
-fn request(directory text, script text, timeout int, output int) -> process.Request{
+fn request(directory text, script text, timeout i64, output i64) -> process.Request{
 	return process.Request{ Executable: "/bin/sh", Directory: directory, Args: [] text { "-c", script},
 		Environment: [] text {}, TimeoutMS: timeout, Stdout: process.StreamMode.Capture,
 		Stderr: process.StreamMode.Capture, StdoutBytes: output, StderrBytes: 1024}

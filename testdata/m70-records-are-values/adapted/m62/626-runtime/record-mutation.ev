@@ -1,7 +1,7 @@
 module main
 
 type State struct {
-	Values[] int
+	Values[] i64
 }
 
 fn add(state mut State) {
@@ -9,7 +9,7 @@ fn add(state mut State) {
 }
 
 fn main() -> i32 {
-	var state State = State{ Values: [] int {}}
+	var state State = State{ Values: [] i64 {}}
 	add(mut state)
 	return i32(len(state.Values)) + i32(state.Values[0]) - 1
 }

@@ -2,11 +2,11 @@ module main
 use std.fs
 
 fn fail(path text) -> bool {
-	let values[] int = [] int {}
+	let values[] i64 = [] i64 {}
 	return values[len(path)] == 0
 }
 
-fn Root() -> int {
+fn Root() -> i64 {
 	fs.WithTempDir(fail)
 	return 0
 }

@@ -4,7 +4,7 @@ use std.cli
 type P struct { N i32}
 type Q struct { A i32 Name text Inner P Cells[2] i32}
 
-fn next(calls mut []i32) -> int {
+fn next(calls mut []i32) -> i64 {
 	calls[0] += 1
 	return 0
 }

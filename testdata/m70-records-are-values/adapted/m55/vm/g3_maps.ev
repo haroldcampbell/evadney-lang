@@ -6,7 +6,7 @@ use std.cli
 
 type Entry struct {
 	Name text
-	Count int
+	Count i64
 }
 
 type Color enum {
@@ -26,8 +26,8 @@ fn colorName(color Color) -> text {
 	}
 }
 
-fn classify(word text) -> int {
-	var score int = 0
+fn classify(word text) -> i64 {
+	var score i64 = 0
 	switch word {
 		case "alpha":
 			score = 1
@@ -40,13 +40,13 @@ fn classify(word text) -> int {
 }
 
 fn main() -> i32 {
-	var counts map[text] int = make(map[text] int)
+	var counts map[text] i64 = make(map[text] i64)
 	let words[] text = [] text { "alpha", "beta", "alpha", "gamma", "beta", "alpha"}
-	for index := 0; index < len(words); index ++ { counts[words[index]] = counts[words[index]] + 1}
-	let alpha int = counts["alpha"]
-	let beta int = counts["beta"]
-	let gamma int = counts["gamma"]
-	let delta int = counts["delta"]
+	for var index = 0; index < len(words); index ++ { counts[words[index]] = counts[words[index]] + 1}
+	let alpha i64 = counts["alpha"]
+	let beta i64 = counts["beta"]
+	let gamma i64 = counts["gamma"]
+	let delta i64 = counts["delta"]
 	cli.Out($"alpha=${alpha} beta=${beta} gamma=${gamma} delta=${delta} len=${len(counts)}\n")
 	let seen, present = counts["beta"]
 	let unseen, absent = counts["omega"]
@@ -54,8 +54,8 @@ fn main() -> i32 {
 	delete(counts, "beta")
 	let gone, still = counts["beta"]
 	cli.Out($"after delete ${gone} ${still} len=${len(counts)}\n")
-	var squares map[int] Entry = make(map[int] Entry)
-	for index := 0; index < 200; index ++ { squares[index * index] = Entry{ Name: $"n${index}", Count: index}}
+	var squares map[i64] Entry = make(map[i64] Entry)
+	for var index = 0; index < 200; index ++ { squares[index * index] = Entry{ Name: $"n${index}", Count: index}}
 	squares[144].Count += 100
 	let absentEntry, hasEntry = squares[145]
 	cli.Out($"squares=${len(squares)} 144=${squares[144].Name}/${squares[144].Count} 145 present=${hasEntry}\n")
@@ -65,9 +65,9 @@ fn main() -> i32 {
 	let maybe bool = literal["maybe"]
 	cli.Out($"yes=${yes} no=${no} maybe=${maybe}\n")
 	cli.Out(colorName(Color.Red) + " " + colorName(Color.Green) + " " + colorName(Color.Blue) + "\n")
-	let first int = classify("alpha")
-	let second int = classify("beta")
-	let third int = classify("epsilon")
+	let first i64 = classify("alpha")
+	let second i64 = classify("beta")
+	let third i64 = classify("epsilon")
 	cli.Out($"classify ${first} ${second} ${third}\n")
 	let digest text = raw.Hex(raw.SHA256([] byte("ev")))
 	let contains bool = raw.TextContains("bytecode", "code")

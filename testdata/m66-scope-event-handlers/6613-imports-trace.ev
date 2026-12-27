@@ -11,7 +11,7 @@ fn leaf(value i32) -> i32 {
 
 fn main() -> i32 {
 	var total i32 = 0
-	for index := 0; index < 100; index ++ {
+	for var index i64 = 0; index < 100; index ++ {
 		total = leaf(total)
 	}
 	cli.Out($"${total}\n")

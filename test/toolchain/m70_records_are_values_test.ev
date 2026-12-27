@@ -49,7 +49,7 @@ fn TestM70Case7004RecordAuditOptIn() {
 }
 
 fn recordSource(body text) -> text {
-	return "module main\ntype Counter struct { N int }\ntype State struct { Inner Counter\nOther Counter }\n" +
+	return "module main\ntype Counter struct { N i64 }\ntype State struct { Inner Counter\nOther Counter }\n" +
 	"fn bump(counter mut Counter) { counter.N ++ }\nfn show(counter Counter) {}\n" +
 	"fn swap(a mut Counter, b mut Counter) {}\nfn pair(s mut State, inner mut Counter) {}\n" +
 	"fn makeCounter() -> Counter { return Counter{ N: 0} }\n" + body + "\n"
@@ -112,7 +112,7 @@ fn TestM70Case7011Callback() {
 }
 
 fn TestM70Case7012ArtifactIdentity() {
-	let start text = "module main\ntype Counter struct { N int }\nfn bump(a "
+	let start text = "module main\ntype Counter struct { N i64 }\nfn bump(a "
 	let middle text = "Counter) {}\nfn main() -> i32 { var a = Counter{N: 1}; bump("
 	let end text = "a); return i32(a.N) }\n"
 	fixture_support.WriteText("same.ev", start + "       " + middle + "    " + end)
@@ -127,7 +127,7 @@ fn TestM70Case7012ArtifactIdentity() {
 fn TestM70Case7013ModuleAndAPI() {
 	fixture_support.Require(raw.MkdirAll("lib", 493) && raw.MkdirAll("app/src", 493), "create package pair")
 	fixture_support.WriteText("lib/ev.json", "{\"schema\":1,\"package\":\"example.test/lib\",\"release\":\"1.0.0\",\"dependencies\":{},\"apiViews\":{\"1\":[\"lib.Bump\",\"lib.Counter\"]}}\n")
-	fixture_support.WriteText("lib/module.ev", "module lib\ntype Counter struct { Count int }\nfn Bump(item mut Counter) { item.Count ++ }\n")
+	fixture_support.WriteText("lib/module.ev", "module lib\ntype Counter struct { Count i64 }\nfn Bump(item mut Counter) { item.Count ++ }\n")
 	fixture_support.WriteText("app/ev.json", "{\"schema\":1,\"package\":\"example.test/app\",\"release\":\"1.0.0\",\"source\":\"src\",\"dependencies\":{\"lib\":{\"path\":\"../lib\"}},\"apiViews\":{}}\n")
 	fixture_support.WriteText("app/src/main.ev", "module main\nfrom lib use lib\nfn increment(a mut lib.Counter) { lib.Bump(mut a) }\nfn main() -> i32 { var a = lib.Counter{ Count: 1}; increment(mut a); return i32(a.Count - 2) }\n")
 	fixture_support.Run([] text { "build", "-o", "app.evb", "app"}, 0)
@@ -209,7 +209,7 @@ fn TestM70Case7027ArrayInsideRecord() {
 }
 
 fn TestM70Case7026BorrowedCall() {
-	fixture_support.WriteText("call.ev", recordSource("fn read(c Counter) -> int { return c.N }\nfn main() -> i32 { var c = Counter{N: 8}; bump(mut c); return i32(read(c) - 9) }"))
+	fixture_support.WriteText("call.ev", recordSource("fn read(c Counter) -> i64 { return c.N }\nfn main() -> i32 { var c = Counter{N: 8}; bump(mut c); return i32(read(c) - 9) }"))
 	fixture_support.Run([] text { "build", "-o", "call.evb", "call.ev"}, 0)
 	let result test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "run", "call.evb"}, Environment: [] text { "EV_VM_TRACE=1"}})
 	test.Assert(result.ExitStatus == 0 && result.Stdout == "0\n")
@@ -218,15 +218,15 @@ fn TestM70Case7026BorrowedCall() {
 	test.Assert(raw.Remove("call.evb"))
 }
 
-fn traceCount(trace text, instruction text) -> int {
-	var count int = 0
-	for at := 0; at + len(instruction) <= len(trace); at ++ {
+fn traceCount(trace text, instruction text) -> i64 {
+	var count i64 = 0
+	for var at = 0; at + len(instruction) <= len(trace); at ++ {
 		if trace[at: at + len(instruction)] == instruction { count ++}
 	}
 	return count
 }
 
-fn checkSnapshot(body text, clones int) {
+fn checkSnapshot(body text, clones i64) {
 	fixture_support.WriteText("snapshot.ev", recordSource(body))
 	fixture_support.Run([] text { "build", "-o", "snapshot.evb", "snapshot.ev"}, 0)
 	let result test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "run", "snapshot.evb"}, Environment: [] text { "EV_VM_TRACE=1"}})
@@ -242,7 +242,7 @@ fn TestM70Case7031FinalUseTransfer() {
 }
 
 fn TestM70Case7032LoopCarriedRead() {
-	expectValues("fn main() -> i32 { var a = Counter{N:3}; var sum int = 0; for i := 0; i < 2; i ++ { sum += a.N; var b = a; b.N ++; sum += b.N }; return i32(sum - 14) }")
+	expectValues("fn main() -> i32 { var a = Counter{N:3}; var sum i64 = 0; for var i = 0; i < 2; i ++ { sum += a.N; var b = a; b.N ++; sum += b.N }; return i32(sum - 14) }")
 }
 
 // Case 7099: the integration replay found compiler code that still relied
@@ -250,6 +250,6 @@ fn TestM70Case7032LoopCarriedRead() {
 // handler, and break and continue must reach their loop.
 fn TestM70Case7099CompilerWriteBack() {
 	expectValues("type Failure struct { Code i32 }\nfn inner() -> i32 { try { throw Failure{Code: 1} } catch failure Failure { return failure.Code }; return 0 }\n" +
-	"fn outer() -> i32 { var total i32 = 0; for i := 0; i < 10; i ++ { if i == 3 { continue }; if i == 6 { break }; total += i32(i) }; return total }\n" +
+	"fn outer() -> i32 { var total i32 = 0; for var i = 0; i < 10; i ++ { if i == 3 { continue }; if i == 6 { break }; total += i32(i) }; return total }\n" +
 	"fn main() -> i32 { var caught i32 = 0; try { caught = inner(); throw Failure{Code: 7} } catch failure Failure { caught += failure.Code }; return caught + outer() - 20 }")
 }

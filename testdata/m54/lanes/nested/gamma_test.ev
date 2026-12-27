@@ -8,7 +8,7 @@ fn TestFixedScratchName() {
 	test.Assert(directory != "")
 	let path text = raw.PathJoin(directory, "m54-fixed-scratch.txt")
 	test.Assert(raw.WriteExclusive(path, "gamma", 384))
-	let until int = raw.MonotonicMillis() + 300
+	let until i64 = raw.MonotonicMillis() + 300
 	for raw.MonotonicMillis() < until { let waited bool = raw.TransportWait(0, 20)}
 	test.Assert(raw.Remove(path))
 }

@@ -4,7 +4,7 @@ use std.fs
 use std.io
 
 fn uppercaseASCII(data mut []byte) {
-	for index := 0; index < len(data); index ++ {
+	for var index = 0; index < len(data); index ++ {
 		let value byte = data[index]
 		if value >= 'a' && value <= 'z' {
 			data[index] = value - ('a' - 'A')

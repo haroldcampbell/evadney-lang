@@ -8,7 +8,7 @@ fn Read(path text) -> (text, bool) {
 	return source, ok
 }
 
-fn ReadModule(path text) -> (text, int) {
+fn ReadModule(path text) -> (text, i64) {
 	let clean text = raw.PathClean(path)
 	if ! raw.IsRegular(clean) { return "", 1}
 	var source text = ""

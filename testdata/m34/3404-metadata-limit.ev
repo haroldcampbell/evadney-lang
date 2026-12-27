@@ -12,7 +12,7 @@ fn fail() {
     throw Secondary{Code: 1}
 }
 
-fn descend(depth int) {
+fn descend(depth i64) {
     if depth == 0 {
         defer fail()
         defer fail()

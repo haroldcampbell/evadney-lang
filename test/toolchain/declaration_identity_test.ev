@@ -39,8 +39,8 @@ fn TestM10ReviewedDeclarationMove() {
 
 fn requireOneOriginalID(report text) {
 	let match text = "decl-quote-1"
-	var count int = 0
-	for i := 0; i + len(match) <= len(report); i ++ {
+	var count i64 = 0
+	for var i = 0; i + len(match) <= len(report); i ++ {
 		if report[i: i + len(match)] == match {
 			count ++
 		}
@@ -94,7 +94,7 @@ fn TestM10RejectsInvalidIdentityEvidence() {
 	semantic_fixture.Operation("rename", "quote", "Absent", "reviewed-rename"))
 	let duplicate text = semantic_fixture.Sidecar(before, after, prior + "," + semantic_fixture.PriorID("main", "main"), operation)
 	let invalid[] text = [] text { stale, missing, duplicate}
-	for i := 0; i < len(invalid); i ++ {
+	for var i = 0; i < len(invalid); i ++ {
 		let output text = semantic_fixture.Identity("base.json", "rename.json", invalid[i], 2)
 		fixture_support.Require(output == "", "invalid sidecar produced stdout: " + output)
 	}

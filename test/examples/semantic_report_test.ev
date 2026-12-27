@@ -5,7 +5,7 @@ fn run(args[] text, status i32) -> test.CommandResult{
 	let result test.CommandResult = test.RunEvWith(test.Command{ Args: args[:], Environment: [] text { "EV_CAPABILITIES="}})
 	if result.Outcome != test.CommandOutcome.Exited || result.ExitStatus != status {
 		var invocation text = ""
-		for index := 0; index < len(args); index ++ { invocation += " " + args[index]}
+		for var index = 0; index < len(args); index ++ { invocation += " " + args[index]}
 		raw.TestFail(invocation + ": " + raw.Decimal(result.ExitStatus) + "\n" + result.Stdout + result.Stderr)
 	}
 	return result

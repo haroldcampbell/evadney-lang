@@ -19,7 +19,7 @@ fn retry(outcome process.Outcome) -> RetryDecision{
 	return RetryDecision.DoNotRetry
 }
 
-fn request(executable text, directory text, arguments[] text, timeout int) -> process.Request{
+fn request(executable text, directory text, arguments[] text, timeout i64) -> process.Request{
 	return process.Request{ Executable: executable, Directory: directory, Args: arguments[:],
 		Environment: [] text {}, TimeoutMS: timeout, Stdout: process.StreamMode.Capture,
 		Stderr: process.StreamMode.Capture, StdoutBytes: 64, StderrBytes: 64}

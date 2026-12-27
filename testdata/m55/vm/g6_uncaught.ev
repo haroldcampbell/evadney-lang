@@ -2,10 +2,10 @@ module main
 use std.cli
 
 type Abort struct {
-	Code int
+	Code i64
 }
 
-fn boom(code int) {
+fn boom(code i64) {
 	throw Abort{ Code: code}
 }
 

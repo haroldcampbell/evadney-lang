@@ -6,7 +6,7 @@ type Grid struct {
 	Rows[][] i32
 }
 
-fn show(label text, value int) {
+fn show(label text, value i64) {
 	cli.Out($"${label}=${value}\n")
 }
 
@@ -26,7 +26,7 @@ fn main() -> i32 {
 	// Each integer type is a position.
 	let narrow i32 = 1
 	let wide i64 = i64(1)
-	let plain int = 1
+	let plain i64 = 1
 	let small byte = byte(1)
 	show("array i32", array[narrow])
 	show("array i64", array[wide])
@@ -79,7 +79,7 @@ fn main() -> i32 {
 	let pointer =&slice
 	show("through pointer", (*pointer)[1])
 	var total i32 = 0
-	for index := 0; index < len(slice); index ++ { total += slice[index]}
+	for var index = 0; index < len(slice); index ++ { total += slice[index]}
 	show("total", total)
 	return 0
 }

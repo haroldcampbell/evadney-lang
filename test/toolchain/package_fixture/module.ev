@@ -5,7 +5,7 @@ use fixture_support
 fn StageRepository(repository text, producers[] text) -> [] text {
 	var entries text = ""
 	var digests[] text = [] text {}
-	for i := 0; i < len(producers); i ++ {
+	for var i = 0; i < len(producers); i ++ {
 		let local text = repository + "/producer-" + raw.Decimal(i)
 		fixture_support.Stage(producers[i], local)
 		let api test.CommandResult = fixture_support.Run([] text { "api", "emit", "--view", "1", local}, 0)

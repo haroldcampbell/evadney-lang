@@ -1,9 +1,9 @@
 module main
 
-fn pick(x int) -> int { return x}
+fn pick(x i64) -> i64 { return x}
 
 fn main() -> i32 {
-	let edge int = pick(2305843009213693951) * 2 + 1
+	let edge i64 = pick(2305843009213693951) * 2 + 1
 	if edge + pick(1) < 0 { return 1}
 	return 42
 }

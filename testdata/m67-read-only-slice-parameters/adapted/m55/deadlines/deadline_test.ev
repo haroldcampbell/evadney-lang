@@ -57,7 +57,7 @@ type DeadlineAbort struct {
 	Code i32
 }
 
-fn bump(values mut []i32, index int) { values[index] += 1}
+fn bump(values mut []i32, index i64) { values[index] += 1}
 
 fn expireWithFailure(values mut []i32, abort DeadlineAbort) {
 	bump(mut values, 1)

@@ -5,10 +5,10 @@ fn show(source text) {
 	if ok { raw.CLIOut(source + " -> " + canonical)} else { raw.CLIOut(source + " -> refused\n")}
 }
 
-fn nested(depth int) -> bool {
+fn nested(depth i64) -> bool {
 	var source text = ""
-	for index := 0; index < depth; index ++ { source += "["}
-	for index := 0; index < depth; index ++ { source += "]"}
+	for var index = 0; index < depth; index ++ { source += "["}
+	for var index = 0; index < depth; index ++ { source += "]"}
 	return raw.JSONValid(source)
 }
 
@@ -19,7 +19,7 @@ fn main() -> i32 {
 		"\"\\u0041\\/\\u000a\"", "\"\\ud83d\"", "\"\\x\"",
 		"[1,]", "[,1]", "{\"a\":1,}", "01", "+1", ".5", "1.", "[1] 2", "nul", "", " [ 1 , true ] ",
 	}
-	for index := 0; index < len(sources); index ++ { show(sources[index])}
+	for var index = 0; index < len(sources); index ++ { show(sources[index])}
 	if nested(128) && ! nested(129) { raw.CLIOut("128 levels\n")}
 	raw.CLIExit(0)
 	return 0

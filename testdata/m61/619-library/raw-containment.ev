@@ -13,8 +13,8 @@ fn main() -> i32 {
     if foreign.Outcome != 1 || foreign.Output != "" { return 1 }
     let process python.ProcessResult = raw.ProcessInvoke("/bin/echo", []text{"ev"}, "", 100, 64, 64, "forged")
     if process.Outcome != 1 || process.Output != "" { return 2 }
-    var handle int = 0
-    var outcome int = 0
+    var handle i64 = 0
+    var outcome i64 = 0
     handle, outcome = raw.SQLiteConnectionOpen("/tmp/ev-forged.db", "forged")
     if handle != 0 || outcome != 1 { return 3 }
     let config http.Config = http.Config{Address: "127.0.0.1:1", MaxRequestBytes: 16, MaxResponseBytes: 16, MaxConcurrent: 1, HandlerTimeoutMS: 1, ShutdownTimeoutMS: 1}

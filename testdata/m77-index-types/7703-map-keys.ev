@@ -27,7 +27,7 @@ fn main() -> i32 {
 	wide[5000000000] = 21
 	var small map[byte] i32 = map[byte] i32 { byte(1): 12}
 	small[byte(2)] = 22
-	var plain map[int] i32 = map[int] i32 { 1: 13}
+	var plain map[i64] i32 = map[i64] i32 { 1: 13}
 	let position i32 = 2
 	plain[position] = 23
 	cli.Out($"integers ${narrow[2]} ${wide[5000000000]} ${small[byte(2)]} ${plain[2]}\n")

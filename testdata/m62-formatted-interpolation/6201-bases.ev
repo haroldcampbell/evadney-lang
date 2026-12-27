@@ -220,9 +220,9 @@ fn main() -> i32 {
 		-7176996088433524803,
 		-7208905512268892024,
 	}
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		let v i64 = values[index]
-		let same bool = text.FormatI64Base(v, text.Base.Decimal) == text.FormatI64(v) && text.FormatIntBase(int(v), text.Base.Hex) == text.FormatI64Base(v, text.Base.Hex)
+		let same bool = text.FormatI64Base(v, text.Base.Decimal) == text.FormatI64(v) && text.FormatIntBase(v, text.Base.Hex) == text.FormatI64Base(v, text.Base.Hex)
 		cli.Out(text.FormatI64Base(v, text.Base.Binary) + "|" + text.FormatI64Base(v, text.Base.Octal) + "|" + text.FormatI64Base(v, text.Base.Hex) + "|" + text.FormatI64Base(v, text.Base.Decimal) + "|" + text.FormatBool(same) + "\n")
 	}
 	var zero text.Base

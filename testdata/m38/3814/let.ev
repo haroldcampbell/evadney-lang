@@ -2,7 +2,7 @@ module main
 use std.cli
 
 fn main() -> i32 {
-	let value int = missing
+	let value i64 = missing
 	cli.Out(text(value))
 	return 0
 }

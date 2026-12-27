@@ -1,4 +1,4 @@
 module main
 use compiler
 
-fn build(path text, output text) -> int { return compiler.Build(path, output)}
+fn build(path text, output text) -> i64 { return compiler.Build(path, output)}

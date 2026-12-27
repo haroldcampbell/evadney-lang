@@ -7,7 +7,7 @@ fn evidence(name text, outcome text) -> text {
 	return "{\"event\":\"result\",\"test\":\"module/calls_test.ev:" + name + "\",\"outcome\":\"" + outcome + "\"}\n"
 }
 
-fn summary(tests int, failures int) -> text {
+fn summary(tests i64, failures i64) -> text {
 	return "{\"event\":\"summary\",\"tests\":" + raw.Decimal(tests) + ",\"failures\":" + raw.Decimal(failures) + "}\n"
 }
 

@@ -7,13 +7,13 @@ use std.cli
 
 type Node struct {
 	Kind text
-	Count int
+	Count i64
 	On bool
 }
 
 type Bound struct {
-	C int
-	L int
+	C i64
+	L i64
 	Reason text
 	Site Node
 }

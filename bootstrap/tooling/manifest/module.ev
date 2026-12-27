@@ -10,7 +10,7 @@ use tooling.manifestjson
 use tooling.package
 
 type Syntax struct {
-	Words int
+	Words i64
 	Flags[] text
 }
 
@@ -20,11 +20,11 @@ type Options struct {
 	Exports[] text
 }
 
-fn Command(args[] text) -> int {
+fn Command(args[] text) -> i64 {
 	if len(args) == 0 || args[0] == "--help" { return usage()}
 	let action text = args[0]
 	var operation text = ""
-	var start int = 1
+	var start i64 = 1
 	if action == "dependency" || action == "extension" || action == "view" {
 		if len(args) < 2 { return usage()}
 		operation = args[1]
@@ -94,7 +94,7 @@ fn Command(args[] text) -> int {
 		report(options, path, "unchanged", "", "", "")
 		return 0
 	}
-	let published int = Publish(path, before, after + "\n")
+	let published i64 = Publish(path, before, after + "\n")
 	if published != 0 { return published}
 	report(options, path, "changed", "", "", notice)
 	return 0
@@ -136,7 +136,7 @@ fn parseOptions(args[] text, syntax Syntax) -> (Options, bool) {
 	let flags map[text] text = make(map[text] text)
 	var words[] text = [] text {}
 	var exports[] text = [] text {}
-	for index := 0; index < len(args); index ++ {
+	for var index = 0; index < len(args); index ++ {
 		let arg text = args[index]
 		if arg == "" || arg[0] != '-' {
 			words = append(words, arg)
@@ -167,12 +167,12 @@ fn parseOptions(args[] text, syntax Syntax) -> (Options, bool) {
 	return Options{ Words: words, Flags: flags, Exports: exports}, true
 }
 
-fn edit(path text, fields mut []text, action text, operation text, options Options) -> ([] text, int) {
+fn edit(path text, fields mut []text, action text, operation text, options Options) -> ([] text, i64) {
 	if action == "set" {
 		var updated[] text = setRequest(mut fields, options)
 		let folders[] text = [] text { "source", "test", "build"}
 		var changed bool = hasRequestEdit(options)
-		for index := 0; index < len(folders); index ++ {
+		for var index = 0; index < len(folders); index ++ {
 			let value text = options.Flags["--" + folders[index]]
 			if value == "" { continue}
 			updated = manifestjson.Put(updated, folders[index], json.Quote(value))
@@ -198,7 +198,7 @@ fn hasRequestEdit(options Options) -> bool {
 fn setRequest(fields mut []text, options Options) -> [] text {
 	var updated[] text = fields
 	let keys[] text = [] text { "package", "release", "api"}
-	for index := 0; index < len(keys); index ++ {
+	for var index = 0; index < len(keys); index ++ {
 		let key text = keys[index]
 		let value text = options.Flags["--" + key]
 		if value != "" { updated = manifestjson.Put(updated, key, json.Quote(value))}
@@ -206,7 +206,7 @@ fn setRequest(fields mut []text, options Options) -> [] text {
 	return updated
 }
 
-fn editDependency(path text, fields mut []text, operation text, options Options) -> ([] text, int) {
+fn editDependency(path text, fields mut []text, operation text, options Options) -> ([] text, i64) {
 	let encoded, found = json.Field(fields, "dependencies")
 	let dependencies, valid = manifestjson.Object(encoded)
 	let alias text = options.Words[0]
@@ -235,7 +235,7 @@ fn editDependency(path text, fields mut []text, operation text, options Options)
 	return manifestjson.Put(fields, "dependencies", manifestjson.Render(updated)), 0
 }
 
-fn editExtension(path text, fields mut []text, operation text, options Options) -> ([] text, int) {
+fn editExtension(path text, fields mut []text, operation text, options Options) -> ([] text, i64) {
 	let key text = options.Words[0]
 	if ! text.HasPrefix(key, "x-") { return fields, reject(path, "extension key must start with x-: " + key)}
 	var value text = ""
@@ -256,10 +256,10 @@ fn editExtension(path text, fields mut []text, operation text, options Options) 
 	return manifestjson.Put(fields, "dependencies", manifestjson.Render(updated)), 0
 }
 
-fn extensionValue(path text, options Options) -> (text, int) {
+fn extensionValue(path text, options Options) -> (text, i64) {
 	let choices[] text = [] text { "--string", "--number", "--bool", "--null", "--value-file"}
 	var kind text = ""
-	for index := 0; index < len(choices); index ++ {
+	for var index = 0; index < len(choices); index ++ {
 		if options.Flags[choices[index]] == "" { continue}
 		if kind != "" { return "", usage()}
 		kind = choices[index]
@@ -284,7 +284,7 @@ fn extensionValue(path text, options Options) -> (text, int) {
 	return canonical, 0
 }
 
-fn editView(path text, fields mut []text, operation text, options Options) -> ([] text, int) {
+fn editView(path text, fields mut []text, operation text, options Options) -> ([] text, i64) {
 	let encoded, found = json.Field(fields, "apiViews")
 	let views, valid = manifestjson.Object(encoded)
 	let name text = options.Words[0]
@@ -305,13 +305,13 @@ fn editView(path text, fields mut []text, operation text, options Options) -> ([
 		if wildcard != "" { return fields, reject(path, "API view " + name + " exports " + symbol + " through " + wildcard + "; to leave it out, list the other names instead")}
 		if operation == "add-export" {
 			if contains { return fields, reject(path, "API view " + name + " already exports " + symbol)}
-			for index := 0; index < len(current); index ++ {
+			for var index = 0; index < len(current); index ++ {
 				if package.CoveringExport([] text { symbol}, current[index]) == "" { exports = append(exports, current[index])}
 			}
 			exports = append(exports, symbol)
 		} else {
 			if ! contains { return fields, reject(path, "API view " + name + " does not export " + symbol)}
-			for index := 0; index < len(current); index ++ {
+			for var index = 0; index < len(current); index ++ {
 				if current[index] != symbol { exports = append(exports, current[index])}
 			}
 		}
@@ -324,7 +324,7 @@ fn editView(path text, fields mut []text, operation text, options Options) -> ([
 
 fn validateViews(root text, manifest package.Manifest, selected text) -> (bool, text) {
 	let data package.PackageData = package.PackageData{ Root: root, Manifest: manifest}
-	for index := 0; index < len(manifest.Views); index ++ {
+	for var index = 0; index < len(manifest.Views); index ++ {
 		let view package.View = manifest.Views[index]
 		if selected != "" && view.Name != selected { continue}
 		let ok, message = api.ValidateExports(data, view.Exports)
@@ -333,7 +333,7 @@ fn validateViews(root text, manifest package.Manifest, selected text) -> (bool, 
 	return true, ""
 }
 
-fn Publish(path text, before text, after text) -> int {
+fn Publish(path text, before text, after text) -> i64 {
 	let lock text = path + ".ev-edit.lock"
 	if ! raw.WriteExclusive(lock, "", 384) {
 		if raw.Exists(lock) { return reject(path, "another manifest edit holds " + lock + "; retry the edit")}
@@ -364,7 +364,7 @@ fn report(options Options, path text, status text, before text, after text, noti
 	}
 }
 
-fn reject(path text, message text) -> int {
+fn reject(path text, message text) -> i64 {
 	cli.Err(path + ": " + message + "\n")
 	return 1
 }
@@ -513,7 +513,7 @@ fn CommandHelp(route[] text) -> text {
 	return help.Page(usage + usageTail + "\n       [--workspace ROOT] [--dry-run] [--format json]", purpose, parameters, statuses)
 }
 
-fn usage() -> int {
+fn usage() -> i64 {
 	cli.Err("usage: " + Help() + "Try 'ev pkg manifest --help'.\n")
 	return 2
 }

@@ -15,7 +15,7 @@ fn RunRates() -> i32 {
 
 fn main() -> i32 {
 	var total i32 = 0
-	for index := 0; index < 8; index ++ {
+	for var index i64 = 0; index < 8; index ++ {
 		total += RunRates()
 	}
 	if total == 336 {

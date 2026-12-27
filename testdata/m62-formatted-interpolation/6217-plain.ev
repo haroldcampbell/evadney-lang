@@ -9,7 +9,7 @@ fn main() -> i32 {
 	let cell text.Cell = text.Cell{ Text: "cell", Width: 9}
 	let s text = "s"
 	let small i32 =-7
-	let n int = 12
+	let n i64 = 12
 	let ok bool = false
 	let anything any = 5
 	cli.Out($"${big}|${top}|${b}|${cell}|${s}|${small}|${n}|${ok}|${anything}\n")

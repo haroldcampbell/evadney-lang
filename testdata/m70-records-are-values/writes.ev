@@ -1,7 +1,7 @@
 module main
 
 type Inner struct {
-	Count int
+	Count i64
 }
 
 type Outer struct {

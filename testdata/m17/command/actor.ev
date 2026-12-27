@@ -18,7 +18,7 @@ fn main() -> i32 {
         return 3
     }
 
-    let deadline int = raw.MonotonicMillis() + 3000
+    let deadline i64 = raw.MonotonicMillis() + 3000
     for !raw.IsRegular(args[1]) {
         if raw.MonotonicMillis() >= deadline {
             cli.Err("peer did not reach the rendezvous\n")

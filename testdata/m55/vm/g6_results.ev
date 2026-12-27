@@ -2,7 +2,7 @@ module main
 use std.cli
 
 type Issue struct {
-	Code int
+	Code i64
 	Detail text
 }
 
@@ -10,14 +10,14 @@ fn note(label text) {
 	cli.Out(label + "\n")
 }
 
-fn parse(value text) -> Result<int, Issue> {
+fn parse(value text) -> Result<i64, Issue> {
 	if value == "" { return Err(Issue{ Code: 1, Detail: "empty"})}
 	if value == "bad" { return Err(Issue{ Code: 2, Detail: "bad"})}
 	return Ok(len(value))
 }
 
 // Propagation returns through finally blocks and defers.
-fn doubled(value text) -> Result<int, Issue> {
+fn doubled(value text) -> Result<i64, Issue> {
 	defer note($"defer for ${value}")
 	try {
 		let length = parse(value)?
@@ -28,18 +28,18 @@ fn doubled(value text) -> Result<int, Issue> {
 	return Err(Issue{ Code: 9, Detail: "unreachable"})
 }
 
-fn lookup(table map[text] int, key text) -> (int, bool) {
+fn lookup(table map[text] i64, key text) -> (i64, bool) {
 	let value, found = table[key]
 	return value, found
 }
 
 // A (value, ok) call propagates its false result.
-fn plusOne(table map[text] int, key text) -> (int, bool) {
+fn plusOne(table map[text] i64, key text) -> (i64, bool) {
 	let value = lookup(table, key)?
 	return value + 1, true
 }
 
-fn describe(result Result<int, Issue>) -> text {
+fn describe(result Result<i64, Issue>) -> text {
 	match result {
 		Ok(value) { return $"ok ${value}"}
 		Err(issue) { return $"err ${issue.Code} ${issue.Detail}"}
@@ -51,14 +51,14 @@ fn main() -> i32 {
 	note(describe(doubled("abc")))
 	note(describe(doubled("bad")))
 	note(describe(doubled("")))
-	let table map[text] int = make(map[text] int)
+	let table map[text] i64 = make(map[text] i64)
 	table["one"] = 1
 	let present, ok = plusOne(table, "one")
 	let missing, okMissing = plusOne(table, "two")
 	note($"${present} ${ok} ${missing} ${okMissing}")
-	var total int = 0
+	var total i64 = 0
 	let inputs[] text = [] text { "x", "", "bad", "yz"}
-	for index := 0; index < len(inputs); index ++ {
+	for var index = 0; index < len(inputs); index ++ {
 		match parse(inputs[index]) {
 			Ok(_) { total = total + 10}
 			Err(_) { total = total + 1}

@@ -20,8 +20,8 @@ type Suite struct {
 	Fixtures text
 	Target text
 	Legacy bool
-	Shards int
-	TimeoutMS int
+	Shards i64
+	TimeoutMS i64
 }
 
 type Engine struct {
@@ -32,7 +32,7 @@ type Engine struct {
 type Job struct {
 	Suite Suite
 	Engine Engine
-	Shard int
+	Shard i64
 	Base text
 }
 
@@ -50,9 +50,9 @@ type Groups struct {
 }
 
 type Tally struct {
-	Same int
-	Approved int
-	Unexpected int
+	Same i64
+	Approved i64
+	Unexpected i64
 	Report[] text
 }
 
@@ -79,17 +79,17 @@ fn main() -> i32 {
 		Engine{ Name: "candidate", Install: args[2]},
 	}
 	let out text = args[3]
-	var lanes int = 8
-	var first int = 4
+	var lanes i64 = 8
+	var first i64 = 4
 	if args[0] == "run" && len(args) > 4 {
-		lanes = int(args[4][0] - '0')
+		lanes = i64(args[4][0] - '0')
 		first = 5
 	}
 	var selected[] Suite = [] Suite{}
 	let all[] Suite = suites()
-	for index := 0; index < len(all); index ++ {
+	for var index = 0; index < len(all); index ++ {
 		var wanted bool = len(args) <= first
-		for name := first; name < len(args); name ++ { if args[name] == all[index].Name{ wanted = true}}
+		for var name = first; name < len(args); name ++ { if args[name] == all[index].Name{ wanted = true}}
 		if wanted { selected = append(selected, all[index])}
 	}
 	if args[0] == "run" {
@@ -98,20 +98,20 @@ fn main() -> i32 {
 		return usage()
 	}
 	let approved[] text = approvedRows()
-	var unexpected int = 0
+	var unexpected i64 = 0
 	var reportLines[] text = [] text {}
-	for index := 0; index < len(selected); index ++ {
+	for var index = 0; index < len(selected); index ++ {
 		let tally Tally = compareSuite(selected[index], engines, out, approved)
 		unexpected += tally.Unexpected
 		let summary text = selected[index].Name + ": " + raw.Decimal(tally.Same) + " same, " +
 		raw.Decimal(tally.Approved) + " approved, " + raw.Decimal(tally.Unexpected) + " unexpected\n"
 		cli.Out(summary)
 		reportLines = append(reportLines, "== " + summary)
-		for row := 0; row < len(tally.Report); row ++ { reportLines = append(reportLines, tally.Report[row])}
+		for var row = 0; row < len(tally.Report); row ++ { reportLines = append(reportLines, tally.Report[row])}
 	}
 	let report text = raw.PathJoin(out, "report.txt")
 	var body text = ""
-	for index := 0; index < len(reportLines); index ++ { body += reportLines[index]}
+	for var index = 0; index < len(reportLines); index ++ { body += reportLines[index]}
 	if ! writeText(report, body) { cli.Err("cannot write " + report + "\n"); return 2}
 	cli.Out("report: " + report + "\n")
 	if unexpected > 0 { return 1}
@@ -144,7 +144,7 @@ fn request(job Job) -> process.Request{
 	// limited to 1 MiB a stream.
 	var command[] text = [] text { "-c", "exec \"$0\" \"$@\" > '" + job.Base + ".out' 2> '" + job.Base + ".err'",
 		job.Engine.Install + "/bin/ev"}
-	for index := 0; index < len(args); index ++ { command = append(command, args[index])}
+	for var index = 0; index < len(args); index ++ { command = append(command, args[index])}
 	let root, resolved = fs.ResolvePath(".")
 	if resolved != fs.Status.Ok{ return process.Request{}}
 	return process.Request{ Executable: "/bin/sh", Directory: root, Args: command,
@@ -154,10 +154,10 @@ fn request(job Job) -> process.Request{
 
 fn jobs(selected[] Suite, engines[] Engine, out text) -> [] Job{
 	var list[] Job = [] Job{}
-	for engine := 0; engine < len(engines); engine ++ {
-		for index := 0; index < len(selected); index ++ {
+	for var engine = 0; engine < len(engines); engine ++ {
+		for var index = 0; index < len(selected); index ++ {
 			let suite Suite = selected[index]
-			for shard := 1; shard <= suite.Shards; shard ++ {
+			for var shard = 1; shard <= suite.Shards; shard ++ {
 				let base text = raw.PathJoin(out, suite.Name + "-" + engines[engine].Name + "-" + raw.Decimal(shard))
 				list = append(list, Job{ Suite: suite, Engine: engines[engine], Shard: shard, Base: base})
 			}
@@ -175,11 +175,11 @@ fn outcomeName(value process.Outcome) -> text {
 	return "failed"
 }
 
-fn finish(job Job, observed process.Observation, started int) -> bool {
+fn finish(job Job, observed process.Observation, started i64) -> bool {
 	let result process.Result = observed.Result
 	var status text = outcomeName(result.Outcome)
 	if result.HasExitCode{ status = raw.Decimal(result.ExitCode)}
-	var seconds int = (raw.MonotonicMillis() - started) / 1000
+	var seconds i64 = (raw.MonotonicMillis() - started) / 1000
 	if observed.ElapsedMS > 0 { seconds = observed.ElapsedMS / 1000}
 	let ok bool = writeText(job.Base + ".status", status + "\n")
 	cli.Out("done " + job.Suite.Name + " " + job.Engine.Name + " " + raw.Decimal(job.Shard) + " status " + status +
@@ -187,15 +187,15 @@ fn finish(job Job, observed process.Observation, started int) -> bool {
 	return ok
 }
 
-fn runSuites(selected[] Suite, engines[] Engine, out text, lanes int) -> bool {
+fn runSuites(selected[] Suite, engines[] Engine, out text, lanes i64) -> bool {
 	let grant, allowed = authority.Request(trace.SystemScope.ProcessExec)
 	if ! allowed { cli.Err("eq01 needs EV_CAPABILITIES=process.exec\n"); return false}
 	if fs.MakeDirectories(out) != fs.Status.Ok{ cli.Err("cannot create " + out + "\n"); return false}
 	let list[] Job = jobs(selected, engines, out)
 	var handles[] process.Handle = [] process.Handle{}
-	var running[] int = [] int {}
-	var starts[] int = [] int {}
-	var next int = 0
+	var running[] i64 = [] i64 {}
+	var starts[] i64 = [] i64 {}
+	var next i64 = 0
 	var ok bool = true
 	for next < len(list) || len(running) > 0 {
 		for next < len(list) && len(running) < lanes {
@@ -213,7 +213,7 @@ fn runSuites(selected[] Suite, engines[] Engine, out text, lanes int) -> bool {
 		}
 		// Collect every finished job, then pause briefly before polling again.
 		var finished bool = false
-		var index int = 0
+		var index i64 = 0
 		for index < len(running) {
 			let observed process.Observation = process.Poll(handles[index])
 			if observed.State == process.AsyncState.Pending{
@@ -222,9 +222,9 @@ fn runSuites(selected[] Suite, engines[] Engine, out text, lanes int) -> bool {
 			}
 			if ! finish(list[running[index]], observed, starts[index]) { ok = false}
 			var keptHandles[] process.Handle = [] process.Handle{}
-			var keptRunning[] int = [] int {}
-			var keptStarts[] int = [] int {}
-			for other := 0; other < len(running); other ++ {
+			var keptRunning[] i64 = [] i64 {}
+			var keptStarts[] i64 = [] i64 {}
+			for var other = 0; other < len(running); other ++ {
 				if other == index { continue}
 				keptHandles = append(keptHandles, handles[other])
 				keptRunning = append(keptRunning, running[other])
@@ -248,13 +248,13 @@ fn approvedRows() -> [] text {
 	let rows, split = text.Split(source, "\n", 4096)
 	if split != text.EditStatus.Ok{ return[] text {}}
 	var keys[] text = [] text {}
-	for index := 0; index < len(rows); index ++ {
+	for var index = 0; index < len(rows); index ++ {
 		let row text = rows[index]
 		if row == "" || row[0] == '#' { continue}
-		let tab int = text.Index(row, "\t")
+		let tab i64 = text.Index(row, "\t")
 		if tab <= 0 { continue}
 		let rest text = row[tab + 1:]
-		let second int = text.Index(rest, "\t")
+		let second i64 = text.Index(rest, "\t")
 		if second <= 0 { continue}
 		keys = append(keys, row[: tab] + "\t" + rest[: second])
 	}
@@ -262,8 +262,8 @@ fn approvedRows() -> [] text {
 }
 
 fn isApproved(approved[] text, suite text, key text) -> bool {
-	for index := 0; index < len(approved); index ++ {
-		let tab int = text.Index(approved[index], "\t")
+	for var index = 0; index < len(approved); index ++ {
+		let tab i64 = text.Index(approved[index], "\t")
 		if approved[index][: tab] != suite { continue}
 		let pattern text = approved[index][tab + 1:]
 		if pattern == key { return true}
@@ -292,8 +292,8 @@ fn writeText(path text, value text) -> bool {
 	if ! opened { return false}
 	let bytes[] byte = [] byte(value)
 	var ok bool = true
-	for start := 0; start < len(bytes); start += 1048576 {
-		var end int = start + 1048576
+	for var start = 0; start < len(bytes); start += 1048576 {
+		var end i64 = start + 1048576
 		if end > len(bytes) { end = len(bytes)}
 		if ! io.Write(output, bytes[start: end]) { ok = false}
 	}
@@ -302,8 +302,8 @@ fn writeText(path text, value text) -> bool {
 
 fn lines(source text) -> [] text {
 	var result[] text = [] text {}
-	var start int = 0
-	for index := 0; index < len(source); index ++ {
+	var start i64 = 0
+	for var index = 0; index < len(source); index ++ {
 		if source[index] == '\n' {
 			if index > start { result = append(result, source[start: index])}
 			start = index + 1
@@ -322,9 +322,9 @@ fn mask(value text, marker text) -> text {
 	var result text = ""
 	var rest text = value
 	for {
-		let at int = text.Index(rest, marker)
+		let at i64 = text.Index(rest, marker)
 		if at < 0 { break}
-		var end int = at + len(marker)
+		var end i64 = at + len(marker)
 		for end < len(rest) && isAlnum(rest[end]) { end ++}
 		result += rest[: at + len(marker)] + "*"
 		rest = rest[end:]
@@ -337,7 +337,7 @@ fn replaceAll(value text, old text, replacement text) -> text {
 	var result text = ""
 	var rest text = value
 	for {
-		let at int = text.Index(rest, old)
+		let at i64 = text.Index(rest, old)
 		if at < 0 { break}
 		result += rest[: at] + replacement
 		rest = rest[at + len(old):]
@@ -355,11 +355,11 @@ fn normalize(value text, engine Engine, out text) -> text {
 	result = mask(result, "ev-test-")
 	// Values that differ from run to run.
 	let volatile[] text = [] text { "elapsed=", "peak=", "gc-ms ", "pause-ms ", "mark-ms ", "max-rss-mb "}
-	for index := 0; index < len(volatile); index ++ { result = mask(result, volatile[index])}
+	for var index = 0; index < len(volatile); index ++ { result = mask(result, volatile[index])}
 	result = maskTokens(result)
 	// Digests of the artifact itself, which differ between compilers, and values derived from them.
 	let format[] text = [] text { "artifactFingerprint\\\":\\\"", "artifactFingerprint\":\"", "\\\"seed\\\":\\\"", "\"seed\":\"", "seed ", "build sha256:"}
-	for index := 0; index < len(format); index ++ { result = mask(result, format[index])}
+	for var index = 0; index < len(format); index ++ { result = mask(result, format[index])}
 	return result
 }
 
@@ -370,10 +370,10 @@ fn isHex(value byte) -> bool {
 // tokenLength is the length of the random token at index, or 0: 32
 // hexadecimal digits, or a UUID (8-4-4-4-12), which runners before M55 S04
 // used.
-fn tokenLength(value text, index int) -> int {
+fn tokenLength(value text, index i64) -> i64 {
 	if index > 0 && isHex(value[index - 1]) { return 0}
-	var at int = index
-	var digits int = 0
+	var at i64 = index
+	var digits i64 = 0
 	for at < len(value) && digits < 33 && (isHex(value[at]) || (value[at] == '-' && digits >= 8)) {
 		if value[at] != '-' { digits ++}
 		at ++
@@ -386,10 +386,10 @@ fn tokenLength(value text, index int) -> int {
 // "<token>".
 fn maskTokens(value text) -> text {
 	var result text = ""
-	var start int = 0
-	var index int = 0
+	var start i64 = 0
+	var index i64 = 0
 	for index + 32 <= len(value) {
-		var length int = 0
+		var length i64 = 0
 		if isHex(value[index]) { length = tokenLength(value, index)}
 		if length > 0 {
 			result += value[start: index] + "<token>"
@@ -422,13 +422,13 @@ fn parseRecord(line text, fields[] text, keyField text) -> Record{
 	if found == json.Status.Ok{ record.Key = key.Scalar}
 	let pair, paired = json.Field(value, "pair")
 	if paired == json.Status.Ok{ record.Pair = pair.Scalar}
-	for index := 0; index < len(fields); index ++ {
+	for var index = 0; index < len(fields); index ++ {
 		let field, present = json.Field(value, fields[index])
 		var shown text = "<missing>"
 		if present == json.Status.Ok{
 			if field.Kind == json.Kind.Array{
 				shown = ""
-				for item := 0; item < len(field.Values); item ++ {
+				for var item = 0; item < len(field.Values); item ++ {
 					if item > 0 { shown += " "}
 					shown += "[" + field.Values[item].Scalar + "]"
 				}
@@ -444,10 +444,10 @@ fn parseRecord(line text, fields[] text, keyField text) -> Record{
 	return record
 }
 
-fn excerpt(value text, at int) -> text {
-	var start int = at - 80
+fn excerpt(value text, at i64) -> text {
+	var start i64 = at - 80
 	if start < 0 { start = 0}
-	var end int = at + 160
+	var end i64 = at + 160
 	if end > len(value) { end = len(value)}
 	var shown text = value[start: end]
 	shown = replaceAll(shown, "\n", "\\n")
@@ -456,8 +456,8 @@ fn excerpt(value text, at int) -> text {
 	return shown
 }
 
-fn firstDifference(left text, right text) -> int {
-	var index int = 0
+fn firstDifference(left text, right text) -> i64 {
+	var index i64 = 0
 	for index < len(left) && index < len(right) && left[index] == right[index]{ index ++}
 	return index
 }
@@ -478,9 +478,9 @@ fn compareRecords(tally Tally, label text, approved[] text, suite text, key text
 		return false
 	}
 	var same bool = true
-	for index := 0; index < len(left.Values); index ++ {
+	for var index = 0; index < len(left.Values); index ++ {
 		if left.Values[index] != right.Values[index]{
-			let at int = firstDifference(left.Values[index], right.Values[index])
+			let at i64 = firstDifference(left.Values[index], right.Values[index])
 			note(tally, isApproved(approved, suite, key) || isApproved(approved, suite, key + " " + left.Fields[index]), label + " " + left.Fields[index] + " at byte " + raw.Decimal(at) +
 			"\n  baseline:  " + excerpt(left.Values[index], at) + "\n  candidate: " + excerpt(right.Values[index], at) + "\n")
 			same = false
@@ -492,7 +492,7 @@ fn compareRecords(tally Tally, label text, approved[] text, suite text, key text
 // grouped splits normalized JSON lines into records grouped by key, in first-appearance order.
 fn grouped(source[] text, fields[] text, keyField text) -> Groups{
 	let groups Groups = Groups{ Records: make(map[text][] Record), Seen: make(map[text] bool), Order: [] text {}}
-	for index := 0; index < len(source); index ++ {
+	for var index = 0; index < len(source); index ++ {
 		let record Record = parseRecord(source[index], fields, keyField)
 		if ! groups.Seen[record.Key]{
 			groups.Seen[record.Key] = true
@@ -502,12 +502,12 @@ fn grouped(source[] text, fields[] text, keyField text) -> Groups{
 		var list[] Record = append(groups.Records[record.Key], record)
 		// A pair's two commands race, so which one wins carries no meaning:
 		// each keeps its arguments, and the two results are put in order.
-		let last int = len(list) - 1
+		let last i64 = len(list) - 1
 		if record.Pair == "1" && last > 0 && list[last - 1].Pair == "0" && before(results(record), results(list[last - 1])) {
 			let earlier Record = list[last - 1]
 			var first[] text = [] text { earlier.Values[0]}
 			var second[] text = [] text { record.Values[0]}
-			for index := 1; index < len(record.Values); index ++ {
+			for var index = 1; index < len(record.Values); index ++ {
 				first = append(first, record.Values[index])
 				second = append(second, earlier.Values[index])
 			}
@@ -522,12 +522,12 @@ fn grouped(source[] text, fields[] text, keyField text) -> Groups{
 // results joins every field after the first (the arguments).
 fn results(record Record) -> text {
 	var result text = ""
-	for index := 1; index < len(record.Values); index ++ { result += record.Values[index] + "\t\t"}
+	for var index = 1; index < len(record.Values); index ++ { result += record.Values[index] + "\t\t"}
 	return result
 }
 
 fn before(left text, right text) -> bool {
-	let at int = firstDifference(left, right)
+	let at i64 = firstDifference(left, right)
 	if at == len(left) { return at < len(right)}
 	if at == len(right) { return false}
 	return left[at] < right[at]
@@ -535,7 +535,7 @@ fn before(left text, right text) -> bool {
 
 fn engineText(suite Suite, engine Engine, out text, suffix text) -> text {
 	var joined text = ""
-	for shard := 1; shard <= suite.Shards; shard ++ {
+	for var shard = 1; shard <= suite.Shards; shard ++ {
 		let job Job = Job{ Suite: suite, Engine: engine, Shard: shard,
 			Base: raw.PathJoin(out, suite.Name + "-" + engine.Name + "-" + raw.Decimal(shard))}
 		joined += normalize(readAll(job, suffix), engine, out)
@@ -546,11 +546,11 @@ fn engineText(suite Suite, engine Engine, out text, suffix text) -> text {
 
 // align pairs records with equal first fields (the command arguments, or the
 // result event) along a longest common subsequence; it returns index pairs.
-fn align(a[] Record, b[] Record) -> [] int {
-	let width int = len(b) + 1
-	var table[] int = make([] int, (len(a) + 1) * width)
-	for i := len(a) - 1; i >= 0; i -- {
-		for j := len(b) - 1; j >= 0; j -- {
+fn align(a[] Record, b[] Record) -> [] i64 {
+	let width i64 = len(b) + 1
+	var table[] i64 = make([] i64, (len(a) + 1) * width)
+	for var i = len(a) - 1; i >= 0; i -- {
+		for var j = len(b) - 1; j >= 0; j -- {
 			if a[i].Values[0] == b[j].Values[0]{
 				table[i * width + j] = table[(i + 1) * width + j + 1] + 1
 			} else if table[(i + 1) * width + j] >= table[i * width + j + 1]{
@@ -560,9 +560,9 @@ fn align(a[] Record, b[] Record) -> [] int {
 			}
 		}
 	}
-	var pairs[] int = [] int {}
-	var i int = 0
-	var j int = 0
+	var pairs[] i64 = [] i64 {}
+	var i i64 = 0
+	var j i64 = 0
 	for i < len(a) && j < len(b) {
 		if a[i].Values[0] == b[j].Values[0]{
 			pairs = append(pairs, i)
@@ -579,7 +579,7 @@ fn align(a[] Record, b[] Record) -> [] int {
 }
 
 fn compareGroups(tally Tally, suite Suite, kind text, approved[] text, left Groups, right Groups) {
-	for index := 0; index < len(left.Order); index ++ {
+	for var index = 0; index < len(left.Order); index ++ {
 		let key text = left.Order[index]
 		let ok bool = isApproved(approved, suite.Name, key)
 		if ! right.Seen[key]{
@@ -589,12 +589,12 @@ fn compareGroups(tally Tally, suite Suite, kind text, approved[] text, left Grou
 		let a[] Record = left.Records[key]
 		let b[] Record = right.Records[key]
 		var same bool = true
-		let pairs[] int = align(a, b)
-		var i int = 0
-		var j int = 0
-		for p := 0; p <= len(pairs); p += 2 {
-			var nextA int = len(a)
-			var nextB int = len(b)
+		let pairs[] i64 = align(a, b)
+		var i i64 = 0
+		var j i64 = 0
+		for var p = 0; p <= len(pairs); p += 2 {
+			var nextA i64 = len(a)
+			var nextB i64 = len(b)
 			if p < len(pairs) {
 				nextA = pairs[p]
 				nextB = pairs[p + 1]
@@ -619,7 +619,7 @@ fn compareGroups(tally Tally, suite Suite, kind text, approved[] text, left Grou
 		}
 		if same { tally.Same ++}
 	}
-	for index := 0; index < len(right.Order); index ++ {
+	for var index = 0; index < len(right.Order); index ++ {
 		if ! left.Seen[right.Order[index]]{
 			note(tally, isApproved(approved, suite.Name, right.Order[index]), kind + " " + right.Order[index] + ": only in the candidate\n")
 		}
@@ -638,7 +638,7 @@ fn compareSuite(suite Suite, engines[] Engine, out text, approved[] text) -> Tal
 	let leftErr text = engineText(suite, baseline, out, ".err")
 	let rightErr text = engineText(suite, candidate, out, ".err")
 	if leftErr != rightErr {
-		let at int = firstDifference(leftErr, rightErr)
+		let at i64 = firstDifference(leftErr, rightErr)
 		note(tally, ok, "suite stderr at byte " + raw.Decimal(at) + "\n  baseline:  " + excerpt(leftErr, at) + "\n  candidate: " + excerpt(rightErr, at) + "\n")
 	}
 	let resultFields[] text = [] text { "event", "outcome", "output", "diagnostic", "tests", "failures"}

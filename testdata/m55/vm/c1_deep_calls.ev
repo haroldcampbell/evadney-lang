@@ -3,7 +3,7 @@ module main
 // VM frames live in the VM's own stack and call records, not on the native
 // stack (M55-VM-02, checklist C1): 200000 nested calls complete.
 
-fn depth(n int) -> int {
+fn depth(n i64) -> i64 {
 	if n == 0 { return 0}
 	return depth(n - 1) + 1
 }

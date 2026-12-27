@@ -7,20 +7,20 @@ use std.cli
 // holds a text where an int is wanted and
 // fails.
 
-fn twice(value int) -> int { return value * 2}
+fn twice(value i64) -> i64 { return value * 2}
 
 fn narrow(value i32) -> i32 { return value + 1}
 
-fn back(value any) -> int { return value}
+fn back(value any) -> i64 { return value}
 
 fn main() -> i32 {
 	let v any = 21
-	let n int = v
+	let n i64 = v
 	cli.Out($"${twice(n)} ${twice(v)} ${back(v)} ${narrow(v)} ${v + 1} ${v < 50}\n")
 	let word any = "x"
 	let copied text = word
 	cli.Out(copied + "\n")
-	let bad int = word
+	let bad i64 = word
 	cli.Out($"unreachable ${bad}\n")
 	return 0
 }

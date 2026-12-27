@@ -6,7 +6,7 @@ use semantic_fixture
 
 fn inspect(args[] text, status i32) -> test.CommandResult{
 	var command[] text = [] text { "inspect"}
-	for i := 0; i < len(args); i ++ {
+	for var i = 0; i < len(args); i ++ {
 		command = append(command, args[i])
 	}
 	return fixture_support.Run(command, status)
@@ -20,10 +20,10 @@ fn requireJSONEquivalent(left text, right text) {
 
 fn stripColors(source text) -> text {
 	var clean[] byte = [] byte {}
-	var index int = 0
+	var index i64 = 0
 	for index < len(source) {
 		if source[index] == 27 && index + 1 < len(source) && source[index + 1] == '[' {
-			var end int = index + 2
+			var end i64 = index + 2
 			for end < len(source) && ((source[end] >= '0' && source[end] <= '9') || source[end] == ';') {
 				end ++
 			}
@@ -48,7 +48,7 @@ fn inventory(root text) -> text {
 	let paths, listed = raw.ListTree(root)
 	fixture_support.Require(listed, "could not list " + root)
 	var result text = ""
-	for i := 0; i < len(paths); i ++ {
+	for var i = 0; i < len(paths); i ++ {
 		let path text = root + "/" + paths[i]
 		result += paths[i] + " " + raw.Decimal(raw.Mode(path)) + " " + raw.Hex(raw.SHA256(fixture_support.ReadBytes(path))) + "\n"
 	}
@@ -179,7 +179,7 @@ fn TestM9InspectionUsageErrors() {
 		[] text { "a/src/main.ev", "--detail", "simple"}, [] text { "a/src/main.ev", "--show", "functions", "--detail", "unknown"},
 		[] text { "a/src/main.ev", "--show", "functions", "--detail", "simple", "--detail", "detailed"},
 	}
-	for i := 0; i < len(invalid); i ++ {
+	for var i = 0; i < len(invalid); i ++ {
 		let result test.CommandResult = inspect(invalid[i], 2)
 		fixture_support.Require(result.Stdout == "" && result.Stderr != "", "wrong channel for an inspect usage error")
 	}

@@ -51,7 +51,7 @@ fn main() -> i32 {
 			Arguments: [] text { "-c", "printf 'unexpected start'"}, TimeoutMS: 5000}
 		let passed bool = verify.RunReleaseJobsWithPrelude(root, evidence, [] verify.ReleaseJob{ queued, peer}, true,
 		peer.Name, fn() -> bool {
-			let until int = raw.MonotonicMillis() + 2000
+			let until i64 = raw.MonotonicMillis() + 2000
 			for ! raw.IsRegular(marker) && raw.MonotonicMillis() < until { raw.TransportWait(0, 20)}
 			return false
 		})
@@ -71,7 +71,7 @@ fn main() -> i32 {
 		var shards[] verify.ReleaseJob = verify.FileShards(bootstrap)
 		if mode == "chunked" { shards = verify.FileShardsInLanes(bootstrap, 4)}
 		jobs = [] verify.ReleaseJob{}
-		for index := 0; index < len(shards); index ++ { jobs = append(jobs, shards[index])}
+		for var index = 0; index < len(shards); index ++ { jobs = append(jobs, shards[index])}
 		jobs = append(jobs, installed[2])
 		if verify.RunReleaseJobs(root, evidence, jobs, true) && verify.MergeRegressionEvidence(evidence, bootstrap, shards) { return 0}
 		cli.Exit(1)

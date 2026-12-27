@@ -5,9 +5,9 @@ use compiler.frontend
 
 // Coefficients count abstract operations in C + L*n + Q*n*n.
 type Bound struct {
-	C int
-	L int
-	Q int
+	C i64
+	L i64
+	Q i64
 	Reason text
 	CallPath text
 	Site frontend.BodyNode
@@ -41,9 +41,9 @@ fn unknown(node frontend.BodyNode, reason text) -> Bound{
 fn name(function frontend.FunctionInfo) -> text { return function.Module + "." + function.Name}
 
 fn declaration(program frontend.FrontProgram, binding text) -> frontend.FunctionInfo{
-	for unitIndex := 0; unitIndex < len(program.Units); unitIndex ++ {
+	for var unitIndex = 0; unitIndex < len(program.Units); unitIndex ++ {
 		let unit frontend.UnitInfo = program.Units[unitIndex]
-		for index := 0; index < len(unit.Functions); index ++ {
+		for var index = 0; index < len(unit.Functions); index ++ {
 			let function frontend.FunctionInfo = unit.Functions[index]
 			if name(function) == binding { return function}
 		}
@@ -53,7 +53,7 @@ fn declaration(program frontend.FrontProgram, binding text) -> frontend.Function
 
 fn measure(function frontend.FunctionInfo, size text) -> text {
 	if len(size) == 0 { return ""}
-	for index := 0; index < len(function.Params); index ++ {
+	for var index = 0; index < len(function.Params); index ++ {
 		let parameter frontend.ParameterInfo = function.Params[index]
 		if parameter.Name == size && prefix(parameter.Type, "[]") { return raw.Decimal(parameter.Start)}
 	}
@@ -63,7 +63,7 @@ fn measure(function frontend.FunctionInfo, size text) -> text {
 fn add(left Bound, right Bound, node frontend.BodyNode) -> Bound{
 	if len(left.Reason) > 0 { return left}
 	if len(right.Reason) > 0 { return right}
-	let limit int = 4611686018427387903
+	let limit i64 = 4611686018427387903
 	if left.C > limit - right.C || left.L > limit - right.L || left.Q > limit - right.Q{
 		return unknown(node, "cost coefficients exceed the supported integer range")
 	}
@@ -87,14 +87,14 @@ fn upper(left Bound, right Bound) -> Bound{
 	return result
 }
 
-fn scale(bound Bound, iterations int, node frontend.BodyNode) -> Bound{
+fn scale(bound Bound, iterations i64, node frontend.BodyNode) -> Bound{
 	if len(bound.Reason) > 0 { return bound}
 	if iterations < 0 {
 		if bound.Q > 0 { return unknown(node, "loop work exceeds the quadratic cost model")}
 		return Bound{ L: bound.C, Q: bound.L, Site: node, CallPath: bound.CallPath}
 	}
 	if iterations == 0 { return Bound{ Site: node}}
-	let limit int = 4611686018427387903 / iterations
+	let limit i64 = 4611686018427387903 / iterations
 	if bound.C > limit || bound.L > limit || bound.Q > limit {
 		return unknown(node, "cost coefficients exceed the supported integer range")
 	}
@@ -102,7 +102,7 @@ fn scale(bound Bound, iterations int, node frontend.BodyNode) -> Bound{
 		Site: node, CallPath: bound.CallPath}
 }
 
-fn degree(bound Bound) -> int {
+fn degree(bound Bound) -> i64 {
 	if len(bound.Reason) > 0 { return-1}
 	if bound.Q > 0 { return 2}
 	if bound.L > 0 { return 1}
@@ -110,7 +110,7 @@ fn degree(bound Bound) -> int {
 }
 
 fn class(bound Bound) -> text {
-	let rank int = degree(bound)
+	let rank i64 = degree(bound)
 	if rank == 2 { return "quadratic"}
 	if rank == 1 { return "linear"}
 	if rank == 0 { return "constant"}
@@ -120,20 +120,20 @@ fn class(bound Bound) -> text {
 fn modifies(node frontend.BodyNode, binding text) -> bool {
 	if node.Kind == "assign" {
 		let targets[] frontend.BodyNode = node.Operands[0].Operands
-		for index := 0; index < len(targets); index ++ {
+		for var index = 0; index < len(targets); index ++ {
 			if targets[index].Checked.Binding == binding { return true}
 		}
 	}
 	if node.Kind == "incdec" || node.Kind == "unary" && node.Token.Value == "&" {
 		if node.Operands[0].Checked.Binding == binding { return true}
 	}
-	for index := 0; index < len(node.Operands); index ++ {
+	for var index = 0; index < len(node.Operands); index ++ {
 		if modifies(node.Operands[index], binding) { return true}
 	}
 	return false
 }
 
-fn loopCount(node frontend.BodyNode, sizeBinding text) -> (int, bool) {
+fn loopCount(node frontend.BodyNode, sizeBinding text) -> (i64, bool) {
 	let initial frontend.BodyNode = node.Operands[0]
 	let condition frontend.BodyNode = node.Operands[1]
 	let step frontend.BodyNode = node.Operands[2]
@@ -176,10 +176,10 @@ fn loopCount(node frontend.BodyNode, sizeBinding text) -> (int, bool) {
 // expression for each listed element, plus N for a [N]T spread and a
 // linear term for a spread of the size parameter. Any other slice spread
 // has no proved bound.
-fn literalCost(analysis Analysis, function frontend.FunctionInfo, node frontend.BodyNode, sizeBinding text, depth int) -> Bound{
+fn literalCost(analysis Analysis, function frontend.FunctionInfo, node frontend.BodyNode, sizeBinding text, depth i64) -> Bound{
 	var work Bound = Bound{ C: 1, Site: node}
 	let elements[] frontend.BodyNode = node.Operands[1].Operands
-	for index := 0; index < len(elements) && len(work.Reason) == 0; index ++ {
+	for var index = 0; index < len(elements) && len(work.Reason) == 0; index ++ {
 		let element frontend.BodyNode = elements[index]
 		if element.Kind == "spread" {
 			work = add(work, spreadCost(analysis, function, element, sizeBinding, depth), node)
@@ -190,23 +190,23 @@ fn literalCost(analysis Analysis, function frontend.FunctionInfo, node frontend.
 	return work
 }
 
-fn spreadCost(analysis Analysis, function frontend.FunctionInfo, spread frontend.BodyNode, sizeBinding text, depth int) -> Bound{
+fn spreadCost(analysis Analysis, function frontend.FunctionInfo, spread frontend.BodyNode, sizeBinding text, depth i64) -> Bound{
 	let source frontend.BodyNode = spread.Operands[0]
 	let operand Bound = analyzeNode(analysis, function, source, sizeBinding, depth)
-	let length int = arrayLength(source.Checked.Type)
+	let length i64 = arrayLength(source.Checked.Type)
 	if length >= 0 { return add(operand, Bound{ C: length, Site: spread}, spread)}
 	if len(sizeBinding) > 0 && source.Checked.Binding == sizeBinding { return add(operand, Bound{ L: 1, Site: spread}, spread)}
 	return unknown(spread, "spread of a slice other than the size parameter")
 }
 
 // arrayLength is N for a [N]T type, else -1.
-fn arrayLength(type text) -> int {
+fn arrayLength(type text) -> i64 {
 	if len(type) < 3 || type[0] != '[' || type[1] < '0' || type[1] > '9' { return-1}
-	var length int = 0
-	for index := 1; index < len(type); index ++ {
+	var length i64 = 0
+	for var index = 1; index < len(type); index ++ {
 		if type[index] == ']' { return length}
 		if type[index] < '0' || type[index] > '9' { return-1}
-		length = length * 10 + int(type[index] - '0')
+		length = length * 10 + i64(type[index] - '0')
 	}
 	return-1
 }
@@ -218,8 +218,8 @@ fn sizedArgument(argument frontend.BodyNode, callerSize text) -> bool {
 	if argument.Checked.Binding == callerSize { return true}
 	if argument.Kind != "composite" || argument.Declared.Kind != "slice" { return false}
 	let elements[] frontend.BodyNode = argument.Operands[1].Operands
-	var sized int = 0
-	for index := 0; index < len(elements); index ++ {
+	var sized i64 = 0
+	for var index = 0; index < len(elements); index ++ {
 		if elements[index].Kind != "spread" { continue}
 		if elements[index].Operands[0].Checked.Binding != callerSize { return false}
 		sized ++
@@ -227,7 +227,7 @@ fn sizedArgument(argument frontend.BodyNode, callerSize text) -> bool {
 	return sized == 1
 }
 
-fn analyzeNode(analysis Analysis, function frontend.FunctionInfo, node frontend.BodyNode, sizeBinding text, depth int) -> Bound{
+fn analyzeNode(analysis Analysis, function frontend.FunctionInfo, node frontend.BodyNode, sizeBinding text, depth i64) -> Bound{
 	let kind text = node.Kind
 	if kind == "call" { return analyzeCall(analysis, function, node, sizeBinding, depth)}
 	if kind == "for-clause" {
@@ -250,7 +250,7 @@ fn analyzeNode(analysis Analysis, function frontend.FunctionInfo, node frontend.
 	if kind == "result-match" || kind == "enum-match" {
 		let value Bound = analyzeNode(analysis, function, node.Operands[0], sizeBinding, depth)
 		var arms Bound = Bound{ Site: node}
-		for index := 1; index < len(node.Operands); index ++ {
+		for var index = 1; index < len(node.Operands); index ++ {
 			arms = upper(arms, analyzeNode(analysis, function, node.Operands[index], sizeBinding, depth))
 		}
 		return add(add(Bound{ C: 1, Site: node}, value, node), arms, node)
@@ -258,7 +258,7 @@ fn analyzeNode(analysis Analysis, function frontend.FunctionInfo, node frontend.
 	if kind == "composite" && node.Declared.Kind == "named" {
 		var work Bound = Bound{ C: 1, Site: node}
 		let elements[] frontend.BodyNode = node.Operands[1].Operands
-		for index := 0; index < len(elements); index ++ {
+		for var index = 0; index < len(elements); index ++ {
 			var value frontend.BodyNode = elements[index]
 			if value.Kind == "keyed" { value = value.Operands[1]}
 			work = add(add(work, Bound{ C: 1, Site: node}, node), analyzeNode(analysis, function, value, sizeBinding, depth), node)
@@ -267,7 +267,7 @@ fn analyzeNode(analysis Analysis, function frontend.FunctionInfo, node frontend.
 	}
 	if kind == "composite" && node.Declared.Kind == "slice" { return literalCost(analysis, function, node, sizeBinding, depth)}
 	if kind == "binary" {
-		for index := 0; index < len(node.Operands); index ++ {
+		for var index = 0; index < len(node.Operands); index ++ {
 			if ! scalar(node.Operands[index].Checked.Type) {
 				return unknown(node, "operator needs operands with a fixed scalar cost")
 			}
@@ -283,22 +283,22 @@ fn analyzeNode(analysis Analysis, function frontend.FunctionInfo, node frontend.
 	kind != "throw" && kind != "defer" && kind != "variant" && kind != "case" {
 		return unknown(node, "cost of " + kind + " is outside the model")
 	}
-	var cost int = 1 + len(node.Operators)
+	var cost i64 = 1 + len(node.Operators)
 	if kind == "throw" { cost += 36}
 	if kind == "defer" { cost += 3}
 	if kind == "variant" { cost += 1 + len(node.Operands)}
 	var total Bound = Bound{ C: cost, Site: node}
-	for index := 0; index < len(node.Operands); index ++ {
+	for var index = 0; index < len(node.Operands); index ++ {
 		total = add(total, analyzeNode(analysis, function, node.Operands[index], sizeBinding, depth), node)
 		if len(total.Reason) > 0 { return total}
 	}
 	return total
 }
 
-fn analyzeCall(analysis Analysis, function frontend.FunctionInfo, node frontend.BodyNode, callerSize text, depth int) -> Bound{
+fn analyzeCall(analysis Analysis, function frontend.FunctionInfo, node frontend.BodyNode, callerSize text, depth i64) -> Bound{
 	let target frontend.BodyNode = node.Operands[0]
 	var result Bound = Bound{ C: 1, Site: node}
-	for index := 1; index < len(node.Operands); index ++ {
+	for var index = 1; index < len(node.Operands); index ++ {
 		result = add(result, analyzeNode(analysis, function, node.Operands[index], callerSize, depth), node)
 		if len(result.Reason) > 0 { return result}
 	}
@@ -308,7 +308,7 @@ fn analyzeCall(analysis Analysis, function frontend.FunctionInfo, node frontend.
 		return unknown(node, "unresolved or host call " + target.Checked.Name)
 	}
 	var calleeSize text = ""
-	for index := 0; index < len(callee.Params) && index + 1 < len(node.Operands); index ++ {
+	for var index = 0; index < len(callee.Params) && index + 1 < len(node.Operands); index ++ {
 		let formal frontend.ParameterInfo = callee.Params[index]
 		if len(callerSize) > 0 && sizedArgument(node.Operands[index + 1], callerSize) && prefix(formal.Type, "[]") {
 			if len(callee.CostSize) == 0 || callee.CostSize == formal.Name{ calleeSize = formal.Name}
@@ -329,7 +329,7 @@ fn analyzeCall(analysis Analysis, function frontend.FunctionInfo, node frontend.
 	return add(result, body, node)
 }
 
-fn analyzeFunction(analysis Analysis, function frontend.FunctionInfo, size text, depth int, includeHandler bool) -> Bound{
+fn analyzeFunction(analysis Analysis, function frontend.FunctionInfo, size text, depth i64, includeHandler bool) -> Bound{
 	let binding text = measure(function, size)
 	if len(size) > 0 && len(binding) == 0 { return unknown(function.Body, "size must name a slice parameter")}
 	analysis.Active[name(function)] = true
@@ -348,18 +348,18 @@ fn digest(source text) -> text { return raw.Hex(raw.SHA256([] byte(source)))}
 
 fn closureDigest(program frontend.FrontProgram) -> text {
 	var items[] text = [] text {}
-	for index := 0; index < len(program.Units); index ++ {
+	for var index = 0; index < len(program.Units); index ++ {
 		let unit frontend.UnitInfo = program.Units[index]
 		items = append(items, unit.Module + ":" + digest(unit.Source))
 	}
 	items = raw.SortText(items)
 	var fingerprint text = ""
-	for index := 0; index < len(items); index ++ { fingerprint += items[index] + "\n"}
+	for var index = 0; index < len(items); index ++ { fingerprint += items[index] + "\n"}
 	return digest(fingerprint)
 }
 
 fn field(fields[] text, key text) -> text {
-	for index := 0; index + 1 < len(fields); index += 2 {
+	for var index = 0; index + 1 < len(fields); index += 2 {
 		if fields[index] == key { return fields[index + 1]}
 	}
 	return ""
@@ -372,7 +372,7 @@ fn stringField(fields[] text, key text) -> text {
 }
 
 fn summary(analysis Analysis, function frontend.FunctionInfo, size text, site frontend.BodyNode) -> Bound{
-	for index := 0; index < len(analysis.Summaries); index ++ {
+	for var index = 0; index < len(analysis.Summaries); index ++ {
 		let fields, parsed = raw.JSONObject(analysis.Summaries[index])
 		if ! parsed || stringField(fields, "model") != "ev-cost-1" || stringField(fields, "function") != name(function) ||
 		stringField(fields, "signature") != function.Signature || stringField(fields, "size") != size ||
@@ -423,14 +423,14 @@ fn analysisFor(program frontend.FrontProgram) -> Analysis{
 	return result
 }
 
-fn report(function frontend.FunctionInfo, node frontend.BodyNode, message text) -> int {
+fn report(function frontend.FunctionInfo, node frontend.BodyNode, message text) -> i64 {
 	if node.End > node.Token.Start{
 		return diagnostics.Report(function.Path, function.Source, node.Token.Start, node.End, "EV102", message, "checker")
 	}
 	return diagnostics.Report(function.Path, function.Source, function.NameStart, function.NameEnd, "EV102", message, "checker")
 }
 
-fn validateHandler(program mut frontend.FrontProgram, owner frontend.FunctionInfo) -> int {
+fn validateHandler(program mut frontend.FrontProgram, owner frontend.FunctionInfo) -> i64 {
 	if len(owner.DeadlineHandler) == 0 { return 0}
 	let handler frontend.FunctionInfo = declaration(program, owner.Module + "." + owner.DeadlineHandler)
 	if len(handler.Name) == 0 || handler.Macro || len(handler.TypeParameters) != 0 ||
@@ -454,7 +454,7 @@ fn validateHandler(program mut frontend.FrontProgram, owner frontend.FunctionInf
 
 fn joinTypes(types[] text) -> text {
 	var result text = ""
-	for index := 0; index < len(types); index ++ {
+	for var index = 0; index < len(types); index ++ {
 		if index > 0 { result += ","}
 		result += types[index]
 	}
@@ -462,7 +462,7 @@ fn joinTypes(types[] text) -> text {
 }
 
 fn checkTimedBody(program frontend.FrontProgram, owner frontend.FunctionInfo, function frontend.FunctionInfo,
-node frontend.BodyNode, visited map[text] bool) -> int {
+node frontend.BodyNode, visited map[text] bool) -> i64 {
 	if node.Kind == "finally" || node.Kind == "defer" {
 		let cleanup Bound = analyzeNode(analysisFor(program), function, node.Operands[0], "", 12)
 		if degree(cleanup) != 0 {
@@ -497,7 +497,7 @@ node frontend.BodyNode, visited map[text] bool) -> int {
 			}
 		}
 	}
-	for index := 0; index < len(node.Operands); index ++ {
+	for var index = 0; index < len(node.Operands); index ++ {
 		if checkTimedBody(program, owner, function, node.Operands[index], visited) != 0 { return 1}
 	}
 	return 0
@@ -506,7 +506,7 @@ node frontend.BodyNode, visited map[text] bool) -> int {
 fn containsDefer(node frontend.BodyNode) -> bool {
 	if node.Kind == "defer" { return true}
 	if node.Kind == "function" { return false}
-	for index := 0; index < len(node.Operands); index ++ {
+	for var index = 0; index < len(node.Operands); index ++ {
 		if containsDefer(node.Operands[index]) { return true}
 	}
 	return false
@@ -516,14 +516,14 @@ type ExceptionScan struct {
 	Program frontend.FrontProgram
 	Active map[text] bool
 	Callbacks map[text][] text
-	Remaining int
-	Depth int
+	Remaining i64
+	Depth i64
 }
 
 fn MayUseExceptions(program frontend.FrontProgram) -> bool {
-	for index := 0; index < len(program.Units); index ++ {
+	for var index = 0; index < len(program.Units); index ++ {
 		let tokens[] frontend.FrontToken = program.Units[index].Tokens
-		for tokenIndex := 0; tokenIndex < len(tokens); tokenIndex ++ {
+		for var tokenIndex = 0; tokenIndex < len(tokens); tokenIndex ++ {
 			let value text = tokens[tokenIndex].Value
 			if value == "throw" || value == "finally" || value == "defer" { return true}
 		}
@@ -533,9 +533,9 @@ fn MayUseExceptions(program frontend.FrontProgram) -> bool {
 
 fn exceptionUnion(left mut []text, right[] text) -> [] text {
 	var combined[] text = left
-	for index := 0; index < len(right); index ++ {
+	for var index = 0; index < len(right); index ++ {
 		var seen bool = false
-		for existing := 0; existing < len(combined); existing ++ {
+		for var existing = 0; existing < len(combined); existing ++ {
 			if combined[existing] == right[index]{ seen = true}
 		}
 		if ! seen { combined = append(combined, right[index])}
@@ -553,9 +553,9 @@ fn callbackExceptions(scan mut ExceptionScan, target frontend.BodyNode, argument
 	}
 	var callee frontend.FunctionInfo
 	if len(target.Checked.RuntimeBinding) > 0 && target.Checked.RuntimeBinding != target.Checked.Binding{
-		for index := 0; index < len(scan.Program.Units); index ++ {
+		for var index = 0; index < len(scan.Program.Units); index ++ {
 			let unit frontend.UnitInfo = scan.Program.Units[index]
-			for item := 0; item < len(unit.Functions); item ++ {
+			for var item = 0; item < len(unit.Functions); item ++ {
 				let candidate frontend.FunctionInfo = unit.Functions[item]
 				if candidate.RuntimeModule + "." + candidate.Name == target.Checked.RuntimeBinding{ callee = candidate}
 			}
@@ -570,7 +570,7 @@ fn callbackExceptions(scan mut ExceptionScan, target frontend.BodyNode, argument
 	scan.Depth ++
 	let caller map[text][] text = scan.Callbacks
 	let bound map[text][] text = make(map[text][] text)
-	for index := 0; index < len(arguments) && index < len(callee.Params); index ++ {
+	for var index = 0; index < len(arguments) && index < len(callee.Params); index ++ {
 		let parameter frontend.ParameterInfo = callee.Params[index]
 		if prefix(parameter.Type, "fn(") {
 			bound[raw.Decimal(parameter.Start)] = callbackExceptions(mut scan, arguments[index], mut []frontend.BodyNode{})
@@ -591,14 +591,14 @@ fn exceptionPaths(scan mut ExceptionScan, node frontend.BodyNode, caught mut []t
 	if node.Kind == "try" {
 		var pending[] text = exceptionPaths(mut scan, node.Operands[0], mut caught)
 		var escapes[] text = [] text {}
-		for index := 1; index < len(node.Operands); index ++ {
+		for var index = 1; index < len(node.Operands); index ++ {
 			let arm frontend.BodyNode = node.Operands[index]
 			if arm.Kind == "finally" {
 				escapes = exceptionUnion(mut escapes, exceptionPaths(mut scan, arm.Operands[0], mut caught))
 			} else {
 				var remaining[] text = [] text {}
 				var matched[] text = [] text {}
-				for item := 0; item < len(pending); item ++ {
+				for var item = 0; item < len(pending); item ++ {
 					let kind text = pending[item]
 					if arm.Names[0].Value == "_" || arm.ExpandedName == kind {
 						matched = append(matched, kind)
@@ -628,7 +628,7 @@ fn exceptionPaths(scan mut ExceptionScan, node frontend.BodyNode, caught mut []t
 			result = exceptionUnion(mut result, callbackExceptions(mut scan, target, mut node.Operands[1:]))
 		}
 	}
-	for index := 0; index < len(node.Operands); index ++ {
+	for var index = 0; index < len(node.Operands); index ++ {
 		result = exceptionUnion(mut result, exceptionPaths(mut scan, node.Operands[index], mut caught))
 		if scan.Remaining < 0 { return result}
 	}
@@ -645,7 +645,7 @@ fn Exceptions(program frontend.FrontProgram, function frontend.FunctionInfo) -> 
 	let paths[] text = raw.SortText(exceptionPaths(mut scan, function.Body, mut []text {}))
 	var types[] text = [] text {}
 	var unresolved bool = false
-	for index := 0; index < len(paths); index ++ {
+	for var index = 0; index < len(paths); index ++ {
 		if paths[index] == "?" { unresolved = true} else { types = append(types, paths[index])}
 	}
 	return types, unresolved
@@ -654,7 +654,7 @@ fn Exceptions(program frontend.FrontProgram, function frontend.FunctionInfo) -> 
 fn ExceptionJSON(program frontend.FrontProgram, function frontend.FunctionInfo) -> text {
 	let types, unresolved = Exceptions(program, function)
 	var values[] text = [] text {}
-	for index := 0; index < len(types); index ++ { values = append(values, raw.JSONQuote(types[index]))}
+	for var index = 0; index < len(types); index ++ { values = append(values, raw.JSONQuote(types[index]))}
 	var status text = "false"
 	if unresolved { status = "true"}
 	return "{\"types\":[" + joinTypes(values) + "],\"unknown\":" + status + "}"
@@ -668,10 +668,10 @@ fn ExceptionJSONFor(program frontend.FrontProgram, selector text) -> text {
 
 fn ExceptionInventory(program frontend.FrontProgram) -> text {
 	var records[] text = [] text {}
-	for index := 0; index < len(program.Units); index ++ {
+	for var index = 0; index < len(program.Units); index ++ {
 		let unit frontend.UnitInfo = program.Units[index]
 		if ! unit.Entry{ continue}
-		for item := 0; item < len(unit.Functions); item ++ {
+		for var item = 0; item < len(unit.Functions); item ++ {
 			let function frontend.FunctionInfo = unit.Functions[item]
 			if ! function.Macro{
 				records = append(records, "{\"function\":" + raw.JSONQuote(name(function)) +
@@ -685,10 +685,10 @@ fn ExceptionInventory(program frontend.FrontProgram) -> text {
 	return "{\"schema\":1,\"exceptions\":[]}"
 }
 
-fn checkExceptionBoundary(program frontend.FrontProgram, function frontend.FunctionInfo, node frontend.BodyNode) -> int {
+fn checkExceptionBoundary(program frontend.FrontProgram, function frontend.FunctionInfo, node frontend.BodyNode) -> i64 {
 	if node.Kind == "call" {
 		let binding text = node.Operands[0].Checked.Binding
-		var callback int = 0
+		var callback i64 = 0
 		if binding == "http.Serve" || binding == "stdlib.http.Serve" { callback = 3}
 		if binding == "process.RunControlled" || binding == "stdlib.process.RunControlled" { callback = 4}
 		if callback > 0 && len(node.Operands) > callback {
@@ -701,18 +701,18 @@ fn checkExceptionBoundary(program frontend.FrontProgram, function frontend.Funct
 			}
 		}
 	}
-	for index := 0; index < len(node.Operands); index ++ {
+	for var index = 0; index < len(node.Operands); index ++ {
 		if checkExceptionBoundary(program, function, node.Operands[index]) != 0 { return 1}
 	}
 	return 0
 }
 
-fn VerifyExceptionBoundaries(program frontend.FrontProgram) -> int {
-	for index := 0; index < len(program.Units); index ++ {
+fn VerifyExceptionBoundaries(program frontend.FrontProgram) -> i64 {
+	for var index = 0; index < len(program.Units); index ++ {
 		let unit frontend.UnitInfo = program.Units[index]
 		if prefix(unit.Path, "std.") { continue}
 		if ! raw.TextContains(unit.Source, "RunControlled") && ! raw.TextContains(unit.Source, "Serve") { continue}
-		for item := 0; item < len(unit.Functions); item ++ {
+		for var item = 0; item < len(unit.Functions); item ++ {
 			let function frontend.FunctionInfo = unit.Functions[item]
 			if checkExceptionBoundary(program, function, function.Body) != 0 { return 1}
 		}
@@ -720,13 +720,13 @@ fn VerifyExceptionBoundaries(program frontend.FrontProgram) -> int {
 	return 0
 }
 
-fn Verify(program mut frontend.FrontProgram) -> int {
+fn Verify(program mut frontend.FrontProgram) -> i64 {
 	if program.HasExceptionSyntax{
 		if VerifyExceptionBoundaries(program) != 0 { return 1}
 		program.ExceptionDiagnostics = make(map[text] bool)
-		for index := 0; index < len(program.Units); index ++ {
+		for var index = 0; index < len(program.Units); index ++ {
 			let unit frontend.UnitInfo = program.Units[index]
-			for item := 0; item < len(unit.Functions); item ++ {
+			for var item = 0; item < len(unit.Functions); item ++ {
 				let function frontend.FunctionInfo = unit.Functions[item]
 				if function.Name == "main" || len(function.PermittedScopes) > 0 || len(function.RejectedScopes) > 0 {
 					let types, unresolved = Exceptions(program, function)
@@ -737,21 +737,21 @@ fn Verify(program mut frontend.FrontProgram) -> int {
 	}
 	if ! frontend.HasExecutionContracts(program) { return 0}
 	let analysis Analysis = analysisFor(program)
-	for unitIndex := 0; unitIndex < len(program.Units); unitIndex ++ {
+	for var unitIndex = 0; unitIndex < len(program.Units); unitIndex ++ {
 		let functions[] frontend.FunctionInfo = program.Units[unitIndex].Functions
-		for index := 0; index < len(functions); index ++ {
+		for var index = 0; index < len(functions); index ++ {
 			let function frontend.FunctionInfo = functions[index]
 			if function.DeadlineMillis > 0 && validateHandler(mut program, function) != 0 { return 1}
 		}
 	}
-	for unitIndex := 0; unitIndex < len(program.Units); unitIndex ++ {
+	for var unitIndex = 0; unitIndex < len(program.Units); unitIndex ++ {
 		let functions[] frontend.FunctionInfo = program.Units[unitIndex].Functions
-		for index := 0; index < len(functions); index ++ {
+		for var index = 0; index < len(functions); index ++ {
 			let function frontend.FunctionInfo = functions[index]
 			if len(function.CostClass) > 0 {
 				let bound Bound = analyzeFunction(analysis, function, function.CostSize, function.CostDepth, false)
 				if len(bound.Reason) > 0 { return report(function, bound.Site, "cost bound unknown: " + bound.Reason)}
-				var ceiling int = 0
+				var ceiling i64 = 0
 				if function.CostClass == "linear" { ceiling = 1}
 				if degree(bound) > ceiling {
 					var message text = class(bound) + " work exceeds the declared " + function.CostClass + " cost bound"
@@ -769,7 +769,7 @@ fn Verify(program mut frontend.FrontProgram) -> int {
 	return 0
 }
 
-fn Advisory(program frontend.FrontProgram, selector text, size text, depth int, before text) -> (text, int) {
+fn Advisory(program frontend.FrontProgram, selector text, size text, depth i64, before text) -> (text, i64) {
 	let function frontend.FunctionInfo = declaration(program, selector)
 	if len(function.Name) == 0 {
 		return "", 2
@@ -803,19 +803,19 @@ fn Advisory(program frontend.FrontProgram, selector text, size text, depth int, 
 	",\"previousDegree\":" + priorDegree + ",\"regression\":" + raw.JSONQuote(regression) + "}"
 	if len(function.CostClass) > 0 {
 		let strict Bound = analyzeFunction(analysis, function, function.CostSize, function.CostDepth, false)
-		var ceiling int = 0
+		var ceiling i64 = 0
 		if function.CostClass == "linear" { ceiling = 1}
 		if degree(strict) < 0 || degree(strict) > ceiling { return payload, 1}
 	}
 	return payload, 0
 }
 
-fn CostCommand(arguments[] text) -> int {
+fn CostCommand(arguments[] text) -> i64 {
 	if len(arguments) < 2 || len(arguments) % 2 != 0 { return costUsage()}
 	var size text = ""
-	var depth int = 3
+	var depth i64 = 3
 	var before text = ""
-	for index := 2; index < len(arguments); index += 2 {
+	for var index = 2; index < len(arguments); index += 2 {
 		let option text = arguments[index]
 		let operand text = arguments[index + 1]
 		if option == "--size" { size = operand
@@ -834,7 +834,7 @@ fn CostCommand(arguments[] text) -> int {
 	if ! read { return 2}
 	var program, prepared = frontend.Prepare(input, source, false, false, false)
 	if prepared != 0 { return prepared}
-	let status int = frontend.CheckSemantics(mut program, [] bool {}, true, false)
+	let status i64 = frontend.CheckSemantics(mut program, [] bool {}, true, false)
 	if status != 0 { return status}
 	let payload, reported = Advisory(program, arguments[1], size, depth, before)
 	if reported == 2 { raw.CLIErr("cost: expected a declared function and a comparable report\n"); return 2}
@@ -842,7 +842,7 @@ fn CostCommand(arguments[] text) -> int {
 	return reported
 }
 
-fn costUsage() -> int {
+fn costUsage() -> i64 {
 	raw.CLIErr("usage: ev cost FILE MODULE.FUNCTION [--size PARAMETER] [--depth N] [--before REPORT]\n")
 	return 2
 }

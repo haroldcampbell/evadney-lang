@@ -7,7 +7,7 @@ fn Increment(value i32) -> i32 { return value + 1 }
 @complexity("linear") {
 fn Sum(limit i32) -> i32 {
 	var total i32 = 0
-	for index := i32(0); index < limit; index++ { total += Increment(index) }
+	for var index = i32(0); index < limit; index++ { total += Increment(index) }
 	return total
 }
 }

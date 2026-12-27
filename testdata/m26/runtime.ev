@@ -2,8 +2,8 @@ module main
 use std.cli
 
 fn Divide(value i64, divisor i64) -> i64 { return value / divisor }
-fn Shift(value i64, count int) -> i64 { return value << count }
-fn Narrow(value i64) -> int { return int(value) }
+fn Shift(value i64, count i64) -> i64 { return value << count }
+fn Narrow(value i64) -> i64 { return value }
 
 fn main() -> i32 {
     let mode text = cli.Args()[0]

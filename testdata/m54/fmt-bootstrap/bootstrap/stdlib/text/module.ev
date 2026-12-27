@@ -6,6 +6,6 @@ type IndexStatus enum {
 	Found
 }
 
-fn Size(value text) -> int {
+fn Size(value text) -> i64 {
 	return len(value)
 }

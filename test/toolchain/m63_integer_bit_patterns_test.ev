@@ -4,14 +4,14 @@ use std.test
 use fixture_support
 
 fn same4(left[4] byte, right[4] byte) -> bool {
-	for index := 0; index < 4; index ++ {
+	for var index i64 = 0; index < 4; index ++ {
 		if left[index] != right[index]{ return false}
 	}
 	return true
 }
 
 fn same8(left[8] byte, right[8] byte) -> bool {
-	for index := 0; index < 8; index ++ {
+	for var index i64 = 0; index < 8; index ++ {
 		if left[index] != right[index]{ return false}
 	}
 	return true
@@ -43,7 +43,7 @@ fn TestM63Case6302I32BytePatterns() {
 	let minimum i32 =-2147483648
 	let mixed i32 = 0x01234567
 	let values[7] i32 = [7] i32 { minimum,-255,-1, 0, 1, mixed, 2147483647}
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		let big[4] byte = bits.BigEndianI32(values[index])
 		let little[4] byte = bits.LittleEndianI32(values[index])
 		test.Assert(bits.FromBigEndianI32(big) == values[index])
@@ -60,7 +60,7 @@ fn TestM63Case6303I64BytePatterns() {
 	let minimum i64 =-9223372036854775808
 	let mixed i64 = 0x0123456789abcdef
 	let values[7] i64 = [7] i64 { minimum,-255,-1, 0, 1, mixed, 9223372036854775807}
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		let big[8] byte = bits.BigEndianI64(values[index])
 		let little[8] byte = bits.LittleEndianI64(values[index])
 		test.Assert(bits.FromBigEndianI64(big) == values[index])
@@ -108,7 +108,7 @@ fn TestM63Case6304DecodeAndArrayValues() {
 fn TestM63Case6305UnsignedI32() {
 	let values[6] i32 = [6] i32 {-2147483648,-255,-1, 0, 1, 2147483647}
 	let expected[6] i64 = [6] i64 { 2147483648, 4294967041, 4294967295, 0, 1, 2147483647}
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		let unsigned i64 = bits.UnsignedI32(values[index])
 		let signed, ok = bits.FromUnsignedI32(unsigned)
 		test.Assert(unsigned == expected[index] && ok && signed == values[index])
@@ -130,12 +130,12 @@ fn TestM63Case6306Ones() {
 	test.Assert(bits.OnesI32(0) == 0)
 	test.Assert(bits.OnesI32(1) == 1)
 	test.Assert(bits.OnesI32(2147483647) == 31)
-	for bit := 0; bit < 31; bit ++ {
+	for var bit i64 = 0; bit < 31; bit ++ {
 		let one i32 = i32(1) << bit
 		test.Assert(bits.OnesI32(one) == 1)
 		test.Assert(bits.OnesI32(one ^ - 1) == 31)
 	}
-	test.Assert(bits.OnesI32(-2147483648 ^ - 1) == 31)
+	test.Assert(bits.OnesI32(i32(-2147483648 ^ - 1)) == 31)
 
 	test.Assert(bits.OnesI64(-9223372036854775808) == 1)
 	test.Assert(bits.OnesI64(-255) == 57)
@@ -143,7 +143,7 @@ fn TestM63Case6306Ones() {
 	test.Assert(bits.OnesI64(0) == 0)
 	test.Assert(bits.OnesI64(1) == 1)
 	test.Assert(bits.OnesI64(9223372036854775807) == 63)
-	for bit := 0; bit < 63; bit ++ {
+	for var bit i64 = 0; bit < 63; bit ++ {
 		let one i64 = i64(1) << bit
 		test.Assert(bits.OnesI64(one) == 1)
 		test.Assert(bits.OnesI64(one ^ - 1) == 63)
@@ -153,13 +153,13 @@ fn TestM63Case6306Ones() {
 
 fn TestM63Case6307LeadingAndTrailingZeros() {
 	let values32[6] i32 = [6] i32 {-2147483648,-255,-1, 0, 1, 2147483647}
-	let leading32[6] int = [6] int { 0, 0, 0, 32, 31, 1}
-	let trailing32[6] int = [6] int { 31, 0, 0, 32, 0, 0}
-	for index := 0; index < len(values32); index ++ {
+	let leading32[6] i64 = [6] i64 { 0, 0, 0, 32, 31, 1}
+	let trailing32[6] i64 = [6] i64 { 31, 0, 0, 32, 0, 0}
+	for var index = 0; index < len(values32); index ++ {
 		test.Assert(bits.LeadingZerosI32(values32[index]) == leading32[index])
 		test.Assert(bits.TrailingZerosI32(values32[index]) == trailing32[index])
 	}
-	for bit := 0; bit < 31; bit ++ {
+	for var bit = 0; bit < 31; bit ++ {
 		let one i32 = i32(1) << bit
 		test.Assert(bits.LeadingZerosI32(one) == 31 - bit)
 		test.Assert(bits.TrailingZerosI32(one) == bit)
@@ -172,13 +172,13 @@ fn TestM63Case6307LeadingAndTrailingZeros() {
 	test.Assert(bits.LeadingZerosI32(2147483647) == 1)
 
 	let values64[6] i64 = [6] i64 {-9223372036854775808,-255,-1, 0, 1, 9223372036854775807}
-	let leading64[6] int = [6] int { 0, 0, 0, 64, 63, 1}
-	let trailing64[6] int = [6] int { 63, 0, 0, 64, 0, 0}
-	for index := 0; index < len(values64); index ++ {
+	let leading64[6] i64 = [6] i64 { 0, 0, 0, 64, 63, 1}
+	let trailing64[6] i64 = [6] i64 { 63, 0, 0, 64, 0, 0}
+	for var index = 0; index < len(values64); index ++ {
 		test.Assert(bits.LeadingZerosI64(values64[index]) == leading64[index])
 		test.Assert(bits.TrailingZerosI64(values64[index]) == trailing64[index])
 	}
-	for bit := 0; bit < 63; bit ++ {
+	for var bit = 0; bit < 63; bit ++ {
 		let one i64 = i64(1) << bit
 		test.Assert(bits.LeadingZerosI64(one) == 63 - bit)
 		test.Assert(bits.TrailingZerosI64(one) == bit)

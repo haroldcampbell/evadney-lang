@@ -12,7 +12,7 @@ fn main() -> i32 {
 
     delete(counts, "queued")
     missing, exists = counts["queued"]
-    done, present := counts["done"]
+    var done, present = counts["done"]
     if exists || missing != 0 || !present || done != 42 || counts["done"] != done {
         return -1
     }

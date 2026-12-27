@@ -29,7 +29,7 @@ fn compileM8(args[] text, environment[] text, expected i32) -> test.CommandResul
 		return run(args, environment, expected)
 	}
 	var invocation[] text = [] text { "run", compiler, "--"}
-	for i := 0; i < len(args); i ++ {
+	for var i = 0; i < len(args); i ++ {
 		invocation = append(invocation, args[i])
 	}
 	return run(invocation, environment, expected)
@@ -45,7 +45,7 @@ fn TestM8Metaprogramming() {
 	test.Assert(test.StageFixture("m8", "m8"))
 	test.Assert(test.StageFixture("m67-read-only-slice-parameters/adapted/m8/expansion", "m67-expansion"))
 	let examples[] text = [] text { "m8/quote.ev", "m67-expansion/main.ev"}
-	for i := 0; i < len(examples); i ++ {
+	for var i = 0; i < len(examples); i ++ {
 		let suffix text = raw.Decimal(i)
 		let source text = examples[i]
 		let first text = "first-" + suffix + ".evb"
@@ -58,7 +58,7 @@ fn TestM8Metaprogramming() {
 	let failures[] text = [] text { "invalid", "misplaced-splice", "bad-splice", "bad-argument", "recursive"}
 	let diagnostics[] text = [] text { "logical operator requires bool", "splice expects a macro template parameter",
 		"macro result requires bool", "macro argument requires i32", "macro expansion limit exceeded"}
-	for i := 0; i < len(failures); i ++ {
+	for var i = 0; i < len(failures); i ++ {
 		let result test.CommandResult = compileM8([] text { "check", "m8/" + failures[i] + ".ev"},
 		[] text { "EV_COMPILER_CACHE=cache"}, 1)
 		contains(result.Stderr, diagnostics[i])
@@ -68,7 +68,7 @@ fn TestM8Metaprogramming() {
 fn TestM82DiagnosticFormatAndOutputPreservation() {
 	test.Assert(test.StageFixture("m82/820-formats", "formats"))
 	let formats[] text = [] text { "json-v1", "json", "rich"}
-	for i := 0; i < len(formats); i ++ {
+	for var i = 0; i < len(formats); i ++ {
 		let mode text = formats[i]
 		test.Assert(runDiagnostic([] text { "check", "formats/syntax.ev"}, mode, 1).Stdout == "")
 		test.Assert(runDiagnostic([] text { "build", "-o", mode + ".evb", "formats/valid.ev"}, mode, 0).Stderr == "")
@@ -88,7 +88,7 @@ fn TestM82DiagnosticFormatAndOutputPreservation() {
 
 fn useCRLF(source text) -> [] byte {
 	var converted[] byte = [] byte {}
-	for i := 0; i < len(source); i ++ {
+	for var i = 0; i < len(source); i ++ {
 		if source[i] == '\n' {
 			converted = append(converted, '\r')
 		}
@@ -167,8 +167,8 @@ fn writeLegacyText(path text, value text) {
 	require(raw.AtomicWrite(path, [] byte(value)), "could not write " + path)
 }
 
-fn nextByte(value text, start int, delimiter byte) -> int {
-	var end int = start
+fn nextByte(value text, start i64, delimiter byte) -> i64 {
+	var end i64 = start
 	for end < len(value) && value[end] != delimiter {
 		end ++
 	}
@@ -182,17 +182,17 @@ fn stageCorpus(root text) {
 	stageLegacyFixture("m61/615-diagnostics/generic-restriction.ev",
 	root + "/m61/615-diagnostics/generic-restriction.ev")
 	let noModule[] text = raw.ListFiles(root + "/conformance", ".ev")
-	for i := 0; i < len(noModule); i ++ {
+	for var i = 0; i < len(noModule); i ++ {
 		let source text = legacyText(noModule[i])
 		writeLegacyText(noModule[i], "module main\n" + source)
 	}
 	let historical[] text = raw.ListFiles(root + "/m2", ".ev")
-	let prefix int = len(root) + len("/m2/")
-	for i := 0; i < len(historical); i ++ {
+	let prefix i64 = len(root) + len("/m2/")
+	for var i = 0; i < len(historical); i ++ {
 		let path text = historical[i]
 		if len(path) > prefix && path[prefix] >= '0' && path[prefix] <= '9' {
 			let source text = legacyText(path)
-			let firstLine int = nextByte(source, 0, '\n')
+			let firstLine i64 = nextByte(source, 0, '\n')
 			require(firstLine < len(source), "missing module line in " + path)
 			writeLegacyText(path, "module main" + source[firstLine:])
 		}
@@ -216,8 +216,8 @@ fn normalizeRoot(diagnostic text, root text) -> text {
 	if raw.TextContains(diagnostic, root + "/") {
 		let prefix text = root + "/"
 		var normalized text = ""
-		var start int = 0
-		for i := 0; i + len(prefix) <= len(diagnostic); i ++ {
+		var start i64 = 0
+		for var i = 0; i + len(prefix) <= len(diagnostic); i ++ {
 			if diagnostic[i: i + len(prefix)] == prefix {
 				normalized += diagnostic[start: i] + "<ROOT>/"
 				i += len(prefix) - 1
@@ -254,7 +254,7 @@ fn checkHistoricalRejection(name text, relative text, code text, stage text) -> 
 
 fn reportCell(value text) -> text {
 	var contents[] byte = [] byte(value)
-	for i := 0; i < len(contents); i ++ {
+	for var i = 0; i < len(contents); i ++ {
 		if contents[i] == '\n' || contents[i] == '\t' {
 			contents[i] = ' '
 		}
@@ -268,9 +268,9 @@ fn acceptedArtifactRows() -> text {
 	let accepted text = legacyText("accepted.tsv")
 	let digests text = "\n" + legacyText("accepted-abf3.tsv")
 	var rows text = ""
-	var start int = 0
+	var start i64 = 0
 	for start < len(accepted) {
-		let end int = nextByte(accepted, start, '\n')
+		let end i64 = nextByte(accepted, start, '\n')
 		let fields[] text = splitRow(accepted[start: end])
 		require(len(fields) == 2, "invalid historical accepted artifact row")
 		let name text = fields[0]
@@ -293,8 +293,8 @@ fn acceptedArtifactRows() -> text {
 }
 
 type RetainedRange struct {
-	First int
-	Last int
+	First i64
+	Last i64
 	Gate text
 }
 
@@ -310,9 +310,9 @@ fn retainedCorpusRows() -> text {
 		RetainedRange{ First: 601, Last: 612, Gate: "accepted M6 report and candidate verifier"},
 		RetainedRange{ First: 614, Last: 620, Gate: "M6.1 focused verifier"}}
 	var rows text = ""
-	for i := 0; i < len(ranges); i ++ {
+	for var i = 0; i < len(ranges); i ++ {
 		let range RetainedRange = ranges[i]
-		for number := range.First; number <= range.Last; number ++ {
+		for var number = range.First; number <= range.Last; number ++ {
 			rows += raw.Decimal(number) + "\taccept/accept\tnone\tregression-gate\tnot-applicable\tnot-applicable\tnot-applicable\tnone" +
 			"\tpass/pass\thistorical fixture retained\tnot-applicable\t" + range.Gate + "\n"
 		}
@@ -330,9 +330,9 @@ fn TestM61BHistoricalDiagnostics() {
 	var report text = "case\taccept_or_reject\trejecting_stage\tstatus_class\tnormalized_text_diagnostic\tnormalized_json_diagnostic" +
 	"\tstdout\tstderr\truntime_result\tartifact_inventory\tartifact_sha256_when_format_unchanged\texplanation\n"
 	report += acceptedArtifactRows()
-	var row int = 0
+	var row i64 = 0
 	for row < len(matrix) {
-		let end int = nextByte(matrix, row, '\n')
+		let end i64 = nextByte(matrix, row, '\n')
 		if end > row && matrix[row] != '#' {
 			let fields[] text = splitRow(matrix[row: end])
 			require(len(fields) == 5 && fields[2] == "1", "invalid historical diagnostic row")
@@ -363,8 +363,8 @@ fn TestM61BHistoricalDiagnostics() {
 
 fn splitRow(row text) -> [] text {
 	var fields[] text = [] text {}
-	var start int = 0
-	for i := 0; i < len(row); i ++ {
+	var start i64 = 0
+	for var i = 0; i < len(row); i ++ {
 		if row[i] == '|' {
 			fields = append(fields, row[start: i])
 			start = i + 1
@@ -373,9 +373,9 @@ fn splitRow(row text) -> [] text {
 	return append(fields, row[start:])
 }
 
-fn repeatedByte(value byte, count int) -> text {
+fn repeatedByte(value byte, count i64) -> text {
 	var bytes[] byte = make([] byte, count)
-	for i := 0; i < count; i ++ {
+	for var i = 0; i < count; i ++ {
 		bytes[i] = value
 	}
 	return text(bytes)
@@ -393,7 +393,7 @@ fn TestM61BFrontendLimits() {
 
 	test.Assert(raw.Mkdir("modules"))
 	var imports text = "module main\n"
-	for i := 1; i <= 1025; i ++ {
+	for var i i64 = 1; i <= 1025; i ++ {
 		let name text = "m" + raw.Decimal(i)
 		imports += "use " + name + "\n"
 		test.Assert(raw.Mkdir("modules/" + name))
@@ -404,7 +404,7 @@ fn TestM61BFrontendLimits() {
 	"EV105: resolver: module limit exceeds 1024")
 
 	var invalid text = "module main\n"
-	for i := 1; i <= 101; i ++ {
+	for var i i64 = 1; i <= 101; i ++ {
 		invalid += "fn Bad" + raw.Decimal(i) + "() -> i32 { return true }\n"
 	}
 	writeLegacyText("diagnostic-bound.ev", invalid + "fn main() -> i32 { return 0 }\n")
@@ -421,7 +421,7 @@ fn TestM61PortablePackageOfflinePolicy() {
 	stageLegacyFixture(root + "producer", "repository/payloads/sha256/" + digest)
 	stageLegacyFixture("m59/adapted/" + root + "client", "client")
 	let source text = legacyText("client/src/main.ev")
-	let moduleLine int = nextByte(source, 0, '\n')
+	let moduleLine i64 = nextByte(source, 0, '\n')
 	require(source[: moduleLine] == "module main", "current client module layout changed")
 	run([] text { "pkg", "resolve", "--repo", "repository", "--cache", "cache", "client"}, trace, 0)
 	stageLegacyFixture(root + "expected/ev.lock", "expected.lock")
@@ -432,14 +432,14 @@ fn TestM61PortablePackageOfflinePolicy() {
 
 	stageLegacyFixture("m59/adapted/m41/regressions/m4/409-missing-release", "missing-release")
 	let historicalClient text = legacyText("missing-release/src/main.ev")
-	let historicalLine int = nextByte(historicalClient, 0, '\n')
+	let historicalLine i64 = nextByte(historicalClient, 0, '\n')
 	writeLegacyText("missing-release/src/main.ev", "module main" + historicalClient[historicalLine:])
 	let failed test.CommandResult = run([] text { "pkg", "resolve", "--repo", "repository", "--cache", "cache", "missing-release"}, trace, 1)
 	contains(failed.Stderr, "example.evadney/answer@9.0.0 view 1 via example.evadney/client -> answer")
 	test.Assert(!test.WorkspaceExists("missing-release/ev.lock"))
 	let invalid[] text = [] text { "duplicate", "unknown"}
 	let messages[] text = [] text { "duplicate JSON field", "unknown manifest field"}
-	for i := 0; i < len(invalid); i ++ {
+	for var i = 0; i < len(invalid); i ++ {
 		let project text = "invalid-" + invalid[i]
 		stageLegacyFixture(root + "producer", project)
 		stageLegacyFixture(root + "invalid/" + invalid[i] + ".json", project + ".json")
@@ -473,7 +473,7 @@ fn TestM61PortablePackageOfflinePolicy() {
 	writeLegacyText(answer, originalAnswer)
 	let manifest text = legacyText("client/ev.json")
 	let packageName text = "example.evadney/client"
-	var offset int = 0
+	var offset i64 = 0
 	for offset + len(packageName) <= len(manifest) && manifest[offset: offset + len(packageName)] != packageName {
 		offset ++
 	}

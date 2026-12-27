@@ -5,7 +5,7 @@ use std.cli
 // literals, with fixed parameters before the variadic one.
 fn Sum(values ...i32) -> i64 {
 	var total i64 = 0
-	for i := 0; i < len(values); i ++ { total += i64(values[i])}
+	for var i = 0; i < len(values); i ++ { total += i64(values[i])}
 	return total
 }
 
@@ -25,7 +25,7 @@ fn main() -> i32 {
 	cli.Out($"6522: ${Label("a")} ${Label("b", 1, 2)} ${Label("c", batch...)} ${Shapes("d", 1, batch...)} ${Shapes("e", 1)}\n")
 	let f = Sum
 	let g Each = Sum
-	let lit = fn(xs ...i32) -> i64 { return i64(len(xs))}
+	let lit = fn(xs ...i32) -> i64 { return len(xs)}
 	cli.Out($"6528: ${f(7, 8)} ${g(batch...)} ${lit(1, 2, 3)} ${apply(Sum, batch)} ${apply(lit, batch)}\n")
 	return 0
 }

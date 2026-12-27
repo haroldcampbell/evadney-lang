@@ -1,14 +1,14 @@
 module main
 
 type Fault struct {
-	Code int
+	Code i64
 }
 
 type Minor struct {
-	Code int
+	Code i64
 }
 
-fn minor(code int) {
+fn minor(code i64) {
 	throw Minor{ Code: code}
 }
 

@@ -28,9 +28,9 @@ fn main() -> i32 {
 	let box = Box{ Value: points[0]}
 	let empty = new(Box)
 	let total Count = Count(Twice!(box.Value))
-	step := len(points)
+	var step = len(points)
 	step += 1
-	let _, ok = make(map[text] int)["absent"]
+	let _, ok = make(map[text] i64)["absent"]
 	if cap(points) < len(points) { return 1}
 	if copy(make([] i32, step), points) != 1 { return 2}
 	if(*empty).Value != 0 { return 3}

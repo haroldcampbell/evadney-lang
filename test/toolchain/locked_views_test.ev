@@ -84,7 +84,7 @@ fn workspaceInventory(root text) -> text {
 	let paths, listed = raw.ListTree(root)
 	fixture_support.Require(listed, "could not list " + root)
 	var inventory text = ""
-	for i := 0; i < len(paths); i ++ {
+	for var i = 0; i < len(paths); i ++ {
 		inventory += raw.Hex(raw.SHA256(fixture_support.ReadBytes(root + "/" + paths[i]))) + "  " + paths[i] + "\n"
 	}
 	return inventory

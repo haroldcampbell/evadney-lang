@@ -128,7 +128,7 @@ fn TestM78Case7831API() {
 }
 
 fn replaceText(source text, old text, new text) -> text {
-	for index := 0; index + len(old) <= len(source); index ++ {
+	for var index = 0; index + len(old) <= len(source); index ++ {
 		if source[index: index + len(old)] == old { return source[: index] + new + source[index + len(old):]}
 	}
 	return source

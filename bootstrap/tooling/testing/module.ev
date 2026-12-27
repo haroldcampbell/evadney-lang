@@ -10,12 +10,12 @@ type TestOptions struct {
 	Prefix text
 	Fixtures text
 	JSON bool
-	Repeat int
+	Repeat i64
 	FailFast bool
 	List bool
 	Seed text
-	ShardIndex int
-	ShardCount int
+	ShardIndex i64
+	ShardCount i64
 	ShardFiles bool
 	Cache text
 	WorkerReport text
@@ -23,18 +23,18 @@ type TestOptions struct {
 	FileNames[] text
 }
 
-fn positive(value text) -> (int, bool) {
+fn positive(value text) -> (i64, bool) {
 	if value == "" || len(value) > 9 { return 0, false}
-	var answer int = 0
-	for index := 0; index < len(value); index ++ {
+	var answer i64 = 0
+	for var index = 0; index < len(value); index ++ {
 		if ! text.IsASCIIDigit(value[index]) { return 0, false}
-		answer = answer * 10 + int(value[index] - '0')
+		answer = answer * 10 + i64(value[index] - '0')
 	}
 	return answer, answer > 0
 }
 
-fn shard(value text) -> (int, int, bool) {
-	let separator int = text.Index(value, "/")
+fn shard(value text) -> (i64, i64, bool) {
+	let separator i64 = text.Index(value, "/")
 	if separator <= 0 || separator + 1 >= len(value) { return 0, 0, false}
 	let index, indexOK = positive(value[: separator])
 	let count, countOK = positive(value[separator + 1:])
@@ -45,7 +45,7 @@ fn options(args[] text) -> (TestOptions, bool) {
 	var settings TestOptions = TestOptions{ Root: "", Prefix: "", Fixtures: "", JSON: false,
 		Repeat: 1, FailFast: false, List: false, Seed: "", ShardIndex: 0, ShardCount: 1, ShardFiles: false, Cache: "", WorkerReport: "",
 		Files: make(map[text] bool), FileNames: [] text {}}
-	for index := 0; index < len(args); index ++ {
+	for var index = 0; index < len(args); index ++ {
 		let argument text = args[index]
 		if argument == "--run" && settings.Prefix == "" && index + 1 < len(args) {
 			index ++
@@ -116,7 +116,7 @@ fn packageTests(root text) -> text {
 	return raw.PathClean(raw.PathJoin(root, folder))
 }
 
-fn Command(args[] text, compileTest fn(text, text, map[text] frontend.LexedSource) -> int) -> int {
+fn Command(args[] text, compileTest fn(text, text, map[text] frontend.LexedSource) -> i64) -> i64 {
 	var settings, valid = options(args)
 	if ! valid { return common.Operational("usage", "ev test [--fixtures ROOT] [--run PREFIX] [--repeat N] [--fail-fast] [--seed VALUE] [--list] [--shard INDEX/COUNT | --file-shard INDEX/COUNT] [--file PATH] [--cache DIR] [--worker-experiment REPORT] [--json] [ROOT|FILE_test.ev]")}
 	if settings.WorkerReport != "" && (settings.Cache != "" || settings.List) {
@@ -148,19 +148,19 @@ fn Command(args[] text, compileTest fn(text, text, map[text] frontend.LexedSourc
 	}
 	let work, ok = raw.TempDir("ev-test-")
 	if ! ok { return common.Operational("runner", "cannot create temporary directory")}
-	let result int = runTests(settings, root, files, work, compileTest)
+	let result i64 = runTests(settings, root, files, work, compileTest)
 	raw.RemoveAll(work)
 	return result
 }
 
-fn runTests(settings TestOptions, root text, files[] text, work text, compileTest fn(text, text, map[text] frontend.LexedSource) -> int) -> int {
-	var total int = 0
-	var failed int = 0
-	var ordinal int = 0
-	var coldMS int = 0
-	var warmMS int = 0
+fn runTests(settings TestOptions, root text, files[] text, work text, compileTest fn(text, text, map[text] frontend.LexedSource) -> i64) -> i64 {
+	var total i64 = 0
+	var failed i64 = 0
+	var ordinal i64 = 0
+	var coldMS i64 = 0
+	var warmMS i64 = 0
 	var workerArtifactsEqual bool = true
-	var workerFiles int = 0
+	var workerFiles i64 = 0
 	let caseShards bool = !settings.ShardFiles && settings.ShardCount > 1
 	if settings.Repeat > 1 || settings.FailFast || caseShards || settings.List{
 		if settings.JSON{
@@ -171,13 +171,13 @@ fn runTests(settings TestOptions, root text, files[] text, work text, compileTes
 			" shard " + raw.Decimal(settings.ShardIndex + 1) + "/" + raw.Decimal(settings.ShardCount) + "\n")
 		}
 	}
-	var firstFile int = 0
-	var endFile int = len(files)
+	var firstFile i64 = 0
+	var endFile i64 = len(files)
 	if settings.ShardFiles{
 		firstFile = len(files) * settings.ShardIndex / settings.ShardCount
 		endFile = len(files) * (settings.ShardIndex + 1) / settings.ShardCount
 	}
-	for fileIndex := firstFile; fileIndex < endFile; fileIndex ++ {
+	for var fileIndex = firstFile; fileIndex < endFile; fileIndex ++ {
 		let file text = files[fileIndex]
 		let source, read = raw.ReadText(file, 1048576)
 		if ! read { return common.Operational("discovery", "cannot read " + file)}
@@ -189,13 +189,13 @@ fn runTests(settings TestOptions, root text, files[] text, work text, compileTes
 		if ! discovered { return common.Operational("discovery", "cannot load test file " + file)}
 		let matching[] frontend.FunctionInfo = selectCases(mut unit.Functions, settings.Prefix)
 		var cases[] frontend.FunctionInfo = [] frontend.FunctionInfo{}
-		for caseIndex := 0; caseIndex < len(matching); caseIndex ++ {
+		for var caseIndex = 0; caseIndex < len(matching); caseIndex ++ {
 			if settings.ShardFiles || ordinal % settings.ShardCount == settings.ShardIndex{ cases = append(cases, matching[caseIndex])}
 			ordinal ++
 		}
 		if len(cases) == 0 { continue}
 		if settings.List{
-			for caseIndex := 0; caseIndex < len(cases); caseIndex ++ {
+			for var caseIndex = 0; caseIndex < len(cases); caseIndex ++ {
 				let current frontend.FunctionInfo = cases[caseIndex]
 				var qualified text = unit.Module + "." + current.Name
 				if unit.Module == "main" { qualified = current.Name}
@@ -208,10 +208,10 @@ fn runTests(settings TestOptions, root text, files[] text, work text, compileTes
 		if settings.WorkerReport != "" {
 			let coldArtifact text = artifact + ".cold"
 			let tokens map[text] frontend.LexedSource = make(map[text] frontend.LexedSource)
-			let coldStart int = raw.MonotonicMillis()
+			let coldStart i64 = raw.MonotonicMillis()
 			if compileTest(file, coldArtifact, tokens) != 0 { return common.Operational("worker", "cold compile failed for " + file)}
 			coldMS += raw.MonotonicMillis() - coldStart
-			let warmStart int = raw.MonotonicMillis()
+			let warmStart i64 = raw.MonotonicMillis()
 			if compileTest(file, artifact, tokens) != 0 { return common.Operational("worker", "warm compile failed for " + file)}
 			warmMS += raw.MonotonicMillis() - warmStart
 			let coldBytes, coldRead = raw.ReadBytes(coldArtifact, 16777216)
@@ -221,11 +221,11 @@ fn runTests(settings TestOptions, root text, files[] text, work text, compileTes
 		} else if ! cachedCompile(settings, root, file, artifact, discoveredTokens, compileTest) {
 			return common.Operational("discovery", "cannot compile " + file)
 		}
-		for caseIndex := 0; caseIndex < len(cases); caseIndex ++ {
+		for var caseIndex = 0; caseIndex < len(cases); caseIndex ++ {
 			let current frontend.FunctionInfo = cases[caseIndex]
 			var qualified text = unit.Module + "." + current.Name
 			if unit.Module == "main" { qualified = current.Name}
-			for iteration := 1; iteration <= settings.Repeat; iteration ++ {
+			for var iteration = 1; iteration <= settings.Repeat; iteration ++ {
 				let output, diagnostic, status = raw.ArtifactTestCall(artifact, qualified, current.Name, settings.Fixtures)
 				var relative text = raw.PathRelative(root, file)
 				if root == "." { relative = raw.PathClean(file)}
@@ -270,12 +270,12 @@ fn boolJSON(value bool) -> text {
 	return "false"
 }
 
-fn repeatLabel(settings TestOptions, iteration int) -> text {
+fn repeatLabel(settings TestOptions, iteration i64) -> text {
 	if settings.Repeat == 1 && (settings.ShardCount == 1 || settings.ShardFiles) { return ""}
 	return " [repeat " + raw.Decimal(iteration) + "/" + raw.Decimal(settings.Repeat) + " seed " + settings.Seed + "]"
 }
 
-fn testSummary(settings TestOptions, total int, failed int) -> int {
+fn testSummary(settings TestOptions, total i64, failed i64) -> i64 {
 	if settings.JSON{
 		cli.Out("{\"event\":\"summary\",\"tests\":" + raw.Decimal(total) + ",\"failures\":" + raw.Decimal(failed) + "}\n")
 	} else {
@@ -291,7 +291,7 @@ fn fixtureDigest(root text) -> (text, bool) {
 	let paths, listed = raw.ListTree(root)
 	if ! listed { return "", false}
 	var material text = ""
-	for index := 0; index < len(paths); index ++ {
+	for var index = 0; index < len(paths); index ++ {
 		let path text = paths[index]
 		if raw.IsRegular(raw.PathJoin(root, path)) {
 			let data, read = raw.ReadBytes(raw.PathJoin(root, path), 1048576)
@@ -309,7 +309,7 @@ fn artifactCacheKey(settings TestOptions, root text, file text) -> (text, bool) 
 	var material text = "m47-test-artifact-v1\n" + raw.ArtifactFingerprint() + "\n" +
 	"LC_ALL=" + raw.Getenv("LC_ALL") + "\nLANG=" + raw.Getenv("LANG") +
 	"\nEV_CAPABILITIES=" + raw.Getenv("EV_CAPABILITIES") + "\nfile=" + file + "\n"
-	for index := 0; index < len(sources); index ++ {
+	for var index = 0; index < len(sources); index ++ {
 		let value, read = raw.ReadBytes(sources[index], 1048576)
 		if ! read { return "", false}
 		material += sources[index] + "=" + raw.Hex(raw.SHA256(value)) + "\n"
@@ -320,7 +320,7 @@ fn artifactCacheKey(settings TestOptions, root text, file text) -> (text, bool) 
 }
 
 fn cachedCompile(settings TestOptions, root text, file text, artifact text, tokens map[text] frontend.LexedSource,
-compileTest fn(text, text, map[text] frontend.LexedSource) -> int) -> bool {
+compileTest fn(text, text, map[text] frontend.LexedSource) -> i64) -> bool {
 	if settings.Cache == "" { return compileTest(file, artifact, tokens) == 0}
 	if ! raw.MkdirAll(settings.Cache) { return false}
 	let key, keyed = artifactCacheKey(settings, root, file)
@@ -350,7 +350,7 @@ compileTest fn(text, text, map[text] frontend.LexedSource) -> int) -> bool {
 fn selectFiles(files[] text, root text, wanted map[text] bool, names[] text) -> ([] text, text) {
 	var selected[] text = [] text {}
 	let found map[text] bool = make(map[text] bool)
-	for index := 0; index < len(files); index ++ {
+	for var index = 0; index < len(files); index ++ {
 		var relative text = raw.PathRelative(root, files[index])
 		if root == "." { relative = raw.PathClean(files[index])}
 		if wanted[relative]{
@@ -358,7 +358,7 @@ fn selectFiles(files[] text, root text, wanted map[text] bool, names[] text) -> 
 			found[relative] = true
 		}
 	}
-	for index := 0; index < len(names); index ++ {
+	for var index = 0; index < len(names); index ++ {
 		if ! found[names[index]]{ return selected, "--file " + names[index] + " is not a test file under " + root}
 	}
 	return selected, ""
@@ -366,12 +366,12 @@ fn selectFiles(files[] text, root text, wanted map[text] bool, names[] text) -> 
 
 fn selectCases(functions mut []frontend.FunctionInfo, prefix text) -> [] frontend.FunctionInfo{
 	var values[] frontend.FunctionInfo = [] frontend.FunctionInfo{}
-	for index := 0; index < len(functions); index ++ {
+	for var index = 0; index < len(functions); index ++ {
 		let function frontend.FunctionInfo = functions[index]
 		if text.HasPrefix(function.Name, prefix) { values = append(values, function)}
 	}
-	for index := 1; index < len(values); index ++ {
-		var at int = index
+	for var index = 1; index < len(values); index ++ {
+		var at i64 = index
 		for at > 0 && values[at].Name < values[at - 1].Name{
 			let saved frontend.FunctionInfo = values[at - 1]
 			values[at - 1] = values[at]
@@ -382,13 +382,13 @@ fn selectCases(functions mut []frontend.FunctionInfo, prefix text) -> [] fronten
 	return values
 }
 
-fn failureLine(source text, current frontend.FunctionInfo, diagnostic text) -> int {
-	var line int = 1
-	for at := 0; at < current.Start; at ++ {
+fn failureLine(source text, current frontend.FunctionInfo, diagnostic text) -> i64 {
+	var line i64 = 1
+	for var at = 0; at < current.Start; at ++ {
 		if source[at] == '\n' { line ++}
 	}
-	let startLine int = line
-	for at := current.Start; at < current.BodyEnd; at ++ {
+	let startLine i64 = line
+	for var at = current.Start; at < current.BodyEnd; at ++ {
 		if source[at] == '\n' { line ++}
 		if text.HasPrefix(source[at:], "test.EqualI32(") && text.Index(diagnostic, "expected") >= 0 { return line}
 		if text.HasPrefix(source[at:], "test.Assert(") && text.Index(diagnostic, "expected true") >= 0 { return line}

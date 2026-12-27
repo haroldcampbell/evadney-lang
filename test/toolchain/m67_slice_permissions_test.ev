@@ -62,7 +62,7 @@ fn TestM67Case6716MutationBuiltins() {
 	rejects("fn F(values[] i32) { let next = append(values, 1) }\n", "append cannot write through")
 	rejects("fn F(values[] i32) { copy(values, []i32{1}) }\n", "copy cannot write through")
 	rejects("fn F(values[] map[text]i32) { delete(values[0], \"key\") }\n", "delete cannot write through")
-	accepts("fn F(values[] i32) -> int { let result = make([]i32, len(values)); return copy(result, values) }\n")
+	accepts("fn F(values[] i32) -> i64 { let result = make([]i32, len(values)); return copy(result, values) }\n")
 }
 
 fn TestM67Case6717ForwardingWriteGrants() {
@@ -179,7 +179,7 @@ fn TestM67Case6740WriteCallbackModeCannotBeErased() {
 }
 
 fn TestM67Case6741TemplateSlicePermissions() {
-	fixture_support.WriteText("main.ev", "module main\nuse std.syntax\nmacro Count(values[] i32) -> int { return quote! { len(splice(values)) } }\nfn Read(values[] i32) -> int { return Count!(values) }\n")
+	fixture_support.WriteText("main.ev", "module main\nuse std.syntax\nmacro Count(values[] i32) -> i64 { return quote! { len(splice(values)) } }\nfn Read(values[] i32) -> i64 { return Count!(values) }\n")
 	fixture_support.Run([] text { "check", "main.ev"}, 0)
 	fixture_support.WriteText("main.ev", "module main\nuse std.syntax\nmacro Escape(values[] i32) -> []i32 { return quote! { splice(values) } }\n")
 	fixture_support.RequireText(fixture_support.Run([] text { "check", "main.ev"}, 1).Stderr, "cannot let a template alias escape")

@@ -58,7 +58,7 @@ fn TestExampleFibonacci() {
 	rejects([] text { "run", artifact, "--", "1x"}, [] byte {}, 2)
 	rejects([] text { "run", artifact}, [] byte {}, 2)
 	let oversized[] byte = make([] byte, 65)
-	for i := 0; i < len(oversized); i ++ {
+	for var i = 0; i < len(oversized); i ++ {
 		oversized[i] = '0'
 	}
 	rejects([] text { "run", artifact}, oversized, 1)

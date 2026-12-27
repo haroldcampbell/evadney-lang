@@ -11,7 +11,7 @@ fn read(path text) -> text {
 }
 
 fn refuse(source text, name text, terms[] text) {
-	for index := 0; index < len(terms); index ++ {
+	for var index = 0; index < len(terms); index ++ {
 		if raw.TextContains(source, terms[index]) { raw.TestFail(name + " contains " + terms[index])}
 	}
 }
@@ -51,10 +51,10 @@ fn run(args[] text) {
 fn TestM55SYS04PortingGuide() {
 	let guide text = read("docs/porting.md")
 	let modules[] text = [] text { "sys", "arm64", "macho"}
-	for index := 0; index < len(modules); index ++ {
+	for var index = 0; index < len(modules); index ++ {
 		let source text = read("bootstrap/native/" + modules[index] + "/module.ev")
-		var start int = 0
-		for at := 0; at < len(source); at ++ {
+		var start i64 = 0
+		for var at = 0; at < len(source); at ++ {
 			if source[at] != '\n' { continue}
 			let name text = exported(source[start: at])
 			if name != "" && ! raw.TextContains(guide, "`" + name + "`") && ! raw.TextContains(guide, "`" + name + "(") {
@@ -67,7 +67,7 @@ fn TestM55SYS04PortingGuide() {
 
 fn exported(line text) -> text {
 	if len(line) < 5 || line[: 3] != "fn " || line[3] < 'A' || line[3] > 'Z' { return ""}
-	var end int = 3
+	var end i64 = 3
 	for end < len(line) && line[end] != '(' { end ++}
 	return line[3: end]
 }

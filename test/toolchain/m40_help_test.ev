@@ -9,14 +9,14 @@ fn helpOutput(route[] text, heading text) -> text {
 	let result test.CommandResult = fixture_support.Run([] text { route..., "--help"}, 0)
 	fixture_support.Require(result.Stderr == "", command + " help wrote to stderr")
 	fixture_support.Require(text.HasPrefix(result.Stdout, "Usage: ev " + command + " "), command + " returned another route's usage")
-	let bodyStart int = text.Index(result.Stdout, "\n" + heading + ":\n")
-	let statusStart int = text.Index(result.Stdout, "\nExit statuses:\n")
+	let bodyStart i64 = text.Index(result.Stdout, "\n" + heading + ":\n")
+	let statusStart i64 = text.Index(result.Stdout, "\nExit statuses:\n")
 	fixture_support.Require(bodyStart > 0 && statusStart > bodyStart, command + " omitted or reordered help sections")
 	return result.Stdout[bodyStart:]
 }
 
 fn requireRows(output text, labels[] text) {
-	for index := 0; index < len(labels); index ++ {
+	for var index = 0; index < len(labels); index ++ {
 		let row text = "\n  " + labels[index]
 		fixture_support.Require(text.Contains(output, row + " ") || text.Contains(output, row + "\n"), "missing row " + labels[index] + "\n" + output)
 	}
@@ -24,7 +24,7 @@ fn requireRows(output text, labels[] text) {
 
 fn leaf(route[] text, parameters[] text, statuses[] text) -> text {
 	let output text = helpOutput(route, "Parameter details")
-	let statusStart int = text.Index(output, "\nExit statuses:\n")
+	let statusStart i64 = text.Index(output, "\nExit statuses:\n")
 	requireRows(output[: statusStart], parameters)
 	requireRows(output[statusStart:], statuses)
 	return output

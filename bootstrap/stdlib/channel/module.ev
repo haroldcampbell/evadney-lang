@@ -12,7 +12,7 @@ type Status enum {
 
 type I32Channel struct {
 	Values[] i32
-	State[] int
+	State[] i64
 }
 
 type ScheduledI32Channel struct {
@@ -21,12 +21,12 @@ type ScheduledI32Channel struct {
 	Cancelled fn() -> bool
 }
 
-fn NewI32(capacity int) -> (I32Channel, Status) {
+fn NewI32(capacity i64) -> (I32Channel, Status) {
 	if capacity < 1 || capacity > 65536 { return I32Channel{}, Status.Invalid}
-	return I32Channel{ Values: make([] i32, capacity), State: [] int { 0, 0, 0, 0}}, Status.Ok
+	return I32Channel{ Values: make([] i32, capacity), State: [] i64 { 0, 0, 0, 0}}, Status.Ok
 }
 
-fn NewScheduledI32(capacity int, progress fn() -> bool, cancelled fn() -> bool) -> (ScheduledI32Channel, Status) {
+fn NewScheduledI32(capacity i64, progress fn() -> bool, cancelled fn() -> bool) -> (ScheduledI32Channel, Status) {
 	let queue, status = NewI32(capacity)
 	if status != Status.Ok{ return ScheduledI32Channel{}, status}
 	return ScheduledI32Channel{ Queue: queue, Progress: progress, Cancelled: cancelled}, Status.Ok
@@ -87,11 +87,11 @@ fn Close(value I32Channel) -> Status{
 	return Status.Ok
 }
 
-fn Pending(value I32Channel) -> int {
+fn Pending(value I32Channel) -> i64 {
 	if len(value.State) != 4 { return 0}
 	return value.State[2]
 }
 
-fn PendingScheduled(value ScheduledI32Channel) -> int { return Pending(value.Queue)}
+fn PendingScheduled(value ScheduledI32Channel) -> i64 { return Pending(value.Queue)}
 
 fn CloseScheduled(value ScheduledI32Channel) -> Status{ return Close(value.Queue)}

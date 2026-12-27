@@ -29,7 +29,7 @@ fn TestParseI32() {
     expect("0x2a", 0, text.ParseI32Status.InvalidSyntax)
     expect("٤٢", 0, text.ParseI32Status.InvalidSyntax)
     var digits text = ""
-    for index := 0; index < 4096; index++ { digits += "9" }
+    for var index i64 = 0; index < 4096; index++ { digits += "9" }
     expect(digits, 0, text.ParseI32Status.OutOfRange)
     expect(digits + "x", 0, text.ParseI32Status.InvalidSyntax)
 }

@@ -12,11 +12,11 @@ fn backedDataMessage() -> text { return "an enum with a backing type cannot carr
 
 // declaredTypeForm is the word that says what a type declaration at position
 // declares: struct, enum, = or anything else for a syntax error.
-fn declaredTypeForm(tokens[] FrontToken, position int) -> text {
-	var index int = position + 2
+fn declaredTypeForm(tokens[] FrontToken, position i64) -> text {
+	var index i64 = position + 2
 	if index >= len(tokens) { return ""}
 	if tokens[index].Value != "<" { return tokens[index].Value}
-	var depth int = 0
+	var depth i64 = 0
 	for index < len(tokens) {
 		let value text = tokens[index].Value
 		if value == "<" { depth ++}
@@ -37,9 +37,9 @@ fn readVariantFields(cursor mut Cursor, variant text) -> [] FieldInfo{
 	advance(mut cursor)
 	let seen map[text] bool = make(map[text] bool)
 	for cursor.Token.Value != ")" && cursor.Token.Value != "eof" && ! cursor.Failed{
-		let start int = cursor.Token.Start
+		let start i64 = cursor.Token.Start
 		let name text = identifier(mut cursor)
-		let end int = previousEnd(cursor)
+		let end i64 = previousEnd(cursor)
 		let type text = parseType(mut cursor)
 		if seen[name]{ fail(mut cursor, start, end, "duplicate field " + name)}
 		seen[name] = true
@@ -52,16 +52,16 @@ fn readVariantFields(cursor mut Cursor, variant text) -> [] FieldInfo{
 }
 
 fn enumCarriesData(declared EnumInfo) -> bool {
-	for index := 0; index < len(declared.Variants); index ++ { if len(declared.Variants[index].Fields) > 0 { return true}}
+	for var index = 0; index < len(declared.Variants); index ++ { if len(declared.Variants[index].Fields) > 0 { return true}}
 	return false
 }
 
 fn dataEnumRecord(declared EnumInfo) -> RecordInfo{
 	var fields[] FieldInfo = [] FieldInfo{ FieldInfo{ Name: "$case", Type: "i64", Start: declared.NameStart, End: declared.NameEnd}}
-	for index := 0; index < len(declared.Variants); index ++ {
+	for var index = 0; index < len(declared.Variants); index ++ {
 		declared.Variants[index].First = len(fields)
 		let variant VariantInfo = declared.Variants[index]
-		for slot := 0; slot < len(variant.Fields); slot ++ {
+		for var slot = 0; slot < len(variant.Fields); slot ++ {
 			var field FieldInfo = variant.Fields[slot]
 			field.Name = variant.Name + "." + field.Name
 			fields = append(fields, field)
@@ -82,7 +82,7 @@ fn HasDefaultCase(record RecordInfo) -> bool { return len(record.Variants) > 0 &
 
 // CaseTag is the number stored for a variant. Zero is the default variant,
 // or, in a type without one, a value that was never set.
-fn CaseTag(record RecordInfo, index int) -> int {
+fn CaseTag(record RecordInfo, index i64) -> i64 {
 	if HasDefaultCase(record) { return index}
 	return index + 1
 }
@@ -91,8 +91,8 @@ fn dataEnum(program FrontProgram, type text) -> bool {
 	return program.HasDataTypes && program.Records[type] && len(program.RecordDecls[type].Variants) > 0
 }
 
-fn variantIndex(record RecordInfo, name text) -> int {
-	for index := 0; index < len(record.Variants); index ++ { if record.Variants[index].Name == name { return index}}
+fn variantIndex(record RecordInfo, name text) -> i64 {
+	for var index = 0; index < len(record.Variants); index ++ { if record.Variants[index].Name == name { return index}}
 	return-1
 }
 
@@ -117,12 +117,12 @@ fn genericKey(program mut FrontProgram, unit UnitInfo, name text) -> text {
 }
 
 fn typeBase(type text) -> text {
-	let angle int = topTypeAngle(type)
+	let angle i64 = topTypeAngle(type)
 	if angle < 0 { return type}
 	return type[: angle]
 }
 
-fn checkTypeVisible(program mut FrontProgram, unit UnitInfo, declared RecordInfo, start int, end int) {
+fn checkTypeVisible(program mut FrontProgram, unit UnitInfo, declared RecordInfo, start i64, end i64) {
 	if declared.Module != unit.Module && ! declared.Public{
 		reject(mut program, unit.Path, unit.Source, start, end, "EV102", "private type " + declared.Module + "." + declared.Name, "checker")
 	}
@@ -133,9 +133,9 @@ fn checkTypeVisible(program mut FrontProgram, unit UnitInfo, declared RecordInfo
 
 // checkTypeArguments holds each argument to its parameter's constraint. The
 // caller's own type parameters are in program.TypeScope.
-fn checkTypeArguments(program mut FrontProgram, unit UnitInfo, declared RecordInfo, arguments[] text, start int, end int) {
+fn checkTypeArguments(program mut FrontProgram, unit UnitInfo, declared RecordInfo, arguments[] text, start i64, end i64) {
 	let owner UnitInfo = unitForPath(program, declared.Path)
-	for index := 0; index < len(declared.Parameters) && ! program.Failed; index ++ {
+	for var index = 0; index < len(declared.Parameters) && ! program.Failed; index ++ {
 		let parameter TypeParameterInfo = declared.Parameters[index]
 		if parameter.Constraint == "" { continue}
 		let members[] text = constraintMembers(mut program, owner, parameter.Constraint, make(map[text] bool), parameter.Start, parameter.End)
@@ -176,16 +176,16 @@ fn completeInstance(program mut FrontProgram, key text) {
 	var record RecordInfo = program.RecordDecls[key]
 	let declared RecordInfo = program.Generics[record.Generic]
 	let bindings map[text] text = make(map[text] text)
-	for index := 0; index < len(declared.Parameters); index ++ { bindings[declared.Parameters[index].Name] = record.Arguments[index]}
+	for var index = 0; index < len(declared.Parameters); index ++ { bindings[declared.Parameters[index].Name] = record.Arguments[index]}
 	var fields[] FieldInfo = [] FieldInfo{}
-	for index := 0; index < len(declared.Fields); index ++ {
+	for var index = 0; index < len(declared.Fields); index ++ {
 		var field FieldInfo = declared.Fields[index]
 		field.Type = substituteGenericType(field.Type, bindings)
 		fields = append(fields, field)
 	}
 	record.Fields = fields
 	program.RecordDecls[key] = record
-	for index := 0; index < len(fields); index ++ { instantiateWithin(mut program, fields[index].Type)}
+	for var index = 0; index < len(fields); index ++ { instantiateWithin(mut program, fields[index].Type)}
 }
 
 // instantiateWithin makes the instances named inside a canonical type.
@@ -201,12 +201,12 @@ fn instantiateWithin(program mut FrontProgram, type text) {
 	} else if hasPrefix(type, "fn(") {
 		let params[] text = functionParameters(type)
 		let results[] text = functionResults(type)
-		for index := 0; index < len(params); index ++ { instantiateWithin(mut program, params[index])}
-		for index := 0; index < len(results); index ++ { instantiateWithin(mut program, results[index])}
+		for var index = 0; index < len(params); index ++ { instantiateWithin(mut program, params[index])}
+		for var index = 0; index < len(results); index ++ { instantiateWithin(mut program, results[index])}
 	} else {
-		let angle int = topTypeAngle(type)
+		let angle i64 = topTypeAngle(type)
 		let arguments[] text = splitTypeArguments(type[angle + 1: len(type) - 1])
-		for index := 0; index < len(arguments); index ++ { instantiateWithin(mut program, arguments[index])}
+		for var index = 0; index < len(arguments); index ++ { instantiateWithin(mut program, arguments[index])}
 		if program.GenericNames[type[: angle]]{ instantiate(mut program, type[: angle], arguments)}
 	}
 }
@@ -215,8 +215,8 @@ fn typeNameByte(value byte) -> bool { return identifierByte(value) || value == '
 
 // typeMentions reports a canonical type that contains name as a whole name.
 fn typeMentions(type text, name text) -> bool {
-	var start int = 0
-	for index := 0; index <= len(type); index ++ {
+	var start i64 = 0
+	for var index = 0; index <= len(type); index ++ {
 		if index < len(type) && typeNameByte(type[index]) { continue}
 		if type[start: index] == name { return true}
 		start = index + 1
@@ -225,7 +225,7 @@ fn typeMentions(type text, name text) -> bool {
 }
 
 fn mentionsParameter(type text, parameters[] TypeParameterInfo) -> bool {
-	for index := 0; index < len(parameters); index ++ { if typeMentions(type, parameters[index].Name) { return true}}
+	for var index = 0; index < len(parameters); index ++ { if typeMentions(type, parameters[index].Name) { return true}}
 	return false
 }
 
@@ -253,17 +253,17 @@ fn genericEdges(program mut FrontProgram, owner text, field FieldInfo, type text
 	if hasPrefix(type, "fn(") {
 		arguments = functionParameters(type)
 		let results[] text = functionResults(type)
-		for index := 0; index < len(results); index ++ { arguments = append(arguments, results[index])}
+		for var index = 0; index < len(results); index ++ { arguments = append(arguments, results[index])}
 	} else {
-		let angle int = topTypeAngle(type)
+		let angle i64 = topTypeAngle(type)
 		if angle < 0 { return edges}
 		arguments = splitTypeArguments(type[angle + 1: len(type) - 1])
 		let target text = type[: angle]
 		if program.GenericNames[target]{
 			let declared RecordInfo = program.Generics[owner]
 			let parameters[] TypeParameterInfo = program.Generics[target].Parameters
-			for index := 0; index < len(arguments); index ++ {
-				for at := 0; at < len(declared.Parameters); at ++ {
+			for var index = 0; index < len(arguments); index ++ {
+				for var at = 0; at < len(declared.Parameters); at ++ {
 					let name text = declared.Parameters[at].Name
 					if typeMentions(arguments[index], name) {
 						edges = append(edges, GenericEdge{ From: owner + "#" + name, To: target + "#" + parameters[index].Name,
@@ -273,7 +273,7 @@ fn genericEdges(program mut FrontProgram, owner text, field FieldInfo, type text
 			}
 		}
 	}
-	for index := 0; index < len(arguments); index ++ { edges = genericEdges(mut program, owner, field, arguments[index], mut edges)}
+	for var index = 0; index < len(arguments); index ++ { edges = genericEdges(mut program, owner, field, arguments[index], mut edges)}
 	return edges
 }
 
@@ -281,7 +281,7 @@ fn edgeReaches(edges[] GenericEdge, from text, wanted text, seen map[text] bool)
 	if from == wanted { return true}
 	if seen[from]{ return false}
 	seen[from] = true
-	for index := 0; index < len(edges); index ++ {
+	for var index = 0; index < len(edges); index ++ {
 		if edges[index].From == from && edgeReaches(edges, edges[index].To, wanted, seen) { return true}
 	}
 	return false
@@ -293,14 +293,14 @@ fn edgeReaches(edges[] GenericEdge, from text, wanted text, seen map[text] bool)
 fn checkGenericTypes(program mut FrontProgram) -> bool {
 	if ! program.HasDataTypes{ program.GenericsReady = true; return true}
 	var edges[] GenericEdge = [] GenericEdge{}
-	for at := 0; at < len(program.Units); at ++ {
+	for var at = 0; at < len(program.Units); at ++ {
 		let unit UnitInfo = program.Units[at]
-		for index := 0; index < len(unit.Records); index ++ {
+		for var index = 0; index < len(unit.Records); index ++ {
 			let record RecordInfo = unit.Records[index]
 			if len(record.Parameters) == 0 { continue}
-			for item := 0; item < len(record.Parameters); item ++ {
+			for var item = 0; item < len(record.Parameters); item ++ {
 				var used bool = false
-				for slot := 0; slot < len(record.Fields); slot ++ { used = used || typeMentions(record.Fields[slot].Type, record.Parameters[item].Name)}
+				for var slot = 0; slot < len(record.Fields); slot ++ { used = used || typeMentions(record.Fields[slot].Type, record.Parameters[item].Name)}
 				if ! used {
 					let parameter TypeParameterInfo = record.Parameters[item]
 					reject(mut program, record.Path, unit.Source, parameter.Start, parameter.End, "EV102", "type parameter " + parameter.Name + " is not used by a field of " + record.Name, "checker")
@@ -309,10 +309,10 @@ fn checkGenericTypes(program mut FrontProgram) -> bool {
 				if parameterConstraintFails(mut program, unit, record.Parameters[item]) { return false}
 			}
 			let key text = NominalTypeKey(mut program, record.Path, record.Module, record.Name)
-			for slot := 0; slot < len(record.Fields); slot ++ { edges = genericEdges(mut program, key, record.Fields[slot], record.Fields[slot].Type, mut edges)}
+			for var slot = 0; slot < len(record.Fields); slot ++ { edges = genericEdges(mut program, key, record.Fields[slot], record.Fields[slot].Type, mut edges)}
 		}
 	}
-	for index := 0; index < len(edges); index ++ {
+	for var index = 0; index < len(edges); index ++ {
 		let edge GenericEdge = edges[index]
 		if edge.Grows && edgeReaches(edges, edge.To, edge.From, make(map[text] bool)) {
 			reject(mut program, edge.Owner.Path, unitForPath(program, edge.Owner.Path).Source, edge.Field.Start, edge.Field.End, "EV102",
@@ -322,8 +322,8 @@ fn checkGenericTypes(program mut FrontProgram) -> bool {
 	}
 	program.GenericsReady = true
 	// Completing an instance can add more, which complete themselves.
-	let waiting int = len(program.Instances)
-	for index := 0; index < waiting; index ++ { completeInstance(mut program, program.Instances[index])}
+	let waiting i64 = len(program.Instances)
+	for var index = 0; index < waiting; index ++ { completeInstance(mut program, program.Instances[index])}
 	return !program.Failed
 }
 
@@ -344,19 +344,19 @@ fn withoutDefault(program FrontProgram, type text) -> text {
 		if HasDefaultCase(record) { return ""}
 		return key
 	}
-	for index := 0; index < len(record.Fields); index ++ {
+	for var index = 0; index < len(record.Fields); index ++ {
 		let found text = withoutDefault(program, record.Fields[index].Type)
 		if found != "" { return found}
 	}
 	return ""
 }
 
-fn requireDefault(context mut SemanticContext, type text, start int, end int, hint text) {
+fn requireDefault(context mut SemanticContext, type text, start i64, end i64, hint text) {
 	let missing text = withoutDefault(context.Program, type)
 	if missing != "" { rejectDefault(mut context, type, missing, start, end, hint)}
 }
 
-fn rejectDefault(context mut SemanticContext, type text, missing text, start int, end int, hint text) {
+fn rejectDefault(context mut SemanticContext, type text, missing text, start i64, end i64, hint text) {
 	var message text = sourceName(context.Unit, type) + " has no default value; "
 	if missing == type { message += "its first variant carries data"
 	} else { message += "the first variant of " + sourceName(context.Unit, missing) + " carries data"}
@@ -385,15 +385,15 @@ fn typeFromContext(context mut SemanticContext, node BodyNode) -> bool {
 }
 
 fn anyTypeFromContext(context mut SemanticContext, nodes mut []BodyNode) -> bool {
-	for index := 0; index < len(nodes); index ++ { if typeFromContext(mut context, nodes[index]) { return true}}
+	for var index = 0; index < len(nodes); index ++ { if typeFromContext(mut context, nodes[index]) { return true}}
 	return false
 }
 
 // inferredInstance completes a generic type's arguments from bindings.
-fn inferredInstance(context mut SemanticContext, generic text, bindings map[text] text, start int, end int) -> text {
+fn inferredInstance(context mut SemanticContext, generic text, bindings map[text] text, start i64, end i64) -> text {
 	let declared RecordInfo = context.Program.Generics[generic]
 	var arguments[] text = [] text {}
-	for index := 0; index < len(declared.Parameters); index ++ {
+	for var index = 0; index < len(declared.Parameters); index ++ {
 		let bound text = bindings[declared.Parameters[index].Name]
 		if bound == "" || bound == "result-constructor" || bound == "wide-number" {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "cannot infer type argument " + declared.Parameters[index].Name + " for " + declared.Name, "checker")
@@ -409,7 +409,7 @@ fn inferredInstance(context mut SemanticContext, generic text, bindings map[text
 
 fn parameterNames(parameters[] TypeParameterInfo) -> map[text] bool {
 	let names map[text] bool = make(map[text] bool)
-	for index := 0; index < len(parameters); index ++ { names[parameters[index].Name] = true}
+	for var index = 0; index < len(parameters); index ++ { names[parameters[index].Name] = true}
 	return names
 }
 
@@ -423,7 +423,7 @@ fn checkUnless(context mut SemanticContext, node mut BodyNode, pattern text, par
 fn dataEnumNamed(context mut SemanticContext, node BodyNode) -> (text, bool) {
 	let name text = qualifiedBodyName(node)
 	if name == "" || findBinding(context, firstNameToken(node).Value) >= 0 { return "", false}
-	let start int = firstNameToken(node).Start
+	let start i64 = firstNameToken(node).Start
 	let generic text = genericKey(mut context.Program, context.Unit, name)
 	if generic != "" {
 		if len(context.Program.Generics[generic].Variants) == 0 { return "", false}
@@ -444,7 +444,7 @@ fn dataEnumNamed(context mut SemanticContext, node BodyNode) -> (text, bool) {
 
 fn variantShape(variant VariantInfo) -> text {
 	var shape text = variant.Name + "("
-	for index := 0; index < len(variant.Fields); index ++ {
+	for var index = 0; index < len(variant.Fields); index ++ {
 		if index > 0 { shape += ", "}
 		shape += variant.Fields[index].Name + " " + variant.Fields[index].Type
 	}
@@ -459,14 +459,14 @@ fn checkVariant(context mut SemanticContext, node mut BodyNode) -> (ExpressionIn
 	if selected.Kind != "select" { return ExpressionInfo{}, false}
 	var owner, generic = dataEnumNamed(mut context, selected.Operands[0])
 	if owner == "" { return ExpressionInfo{}, false}
-	let start int = firstNameToken(selected).Start
-	let end int = node.End
+	let start i64 = firstNameToken(selected).Start
+	let end i64 = node.End
 	var result ExpressionInfo = ExpressionInfo{ Type: "any", Start: start, End: end}
 	if context.Program.Failed{ return result, true}
 	var declared RecordInfo = context.Program.RecordDecls[owner]
 	if generic { declared = context.Program.Generics[owner]}
 	checkTypeVisible(mut context.Program, context.Unit, declared, start, end)
-	let position int = variantIndex(declared, selected.Token.Value)
+	let position i64 = variantIndex(declared, selected.Token.Value)
 	if position < 0 {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, selected.Token.Start, selected.Token.End, "EV102", "unknown enum variant " + selected.Token.Value, "checker")
 		return result, true
@@ -490,7 +490,7 @@ fn checkVariant(context mut SemanticContext, node mut BodyNode) -> (ExpressionIn
 	if ! generic { declared = context.Program.RecordDecls[owner]}
 	var checked[] ExpressionInfo = [] ExpressionInfo{}
 	let bindings map[text] text = make(map[text] text)
-	for index := 0; index < len(values) && ! context.Program.Failed; index ++ {
+	for var index = 0; index < len(values) && ! context.Program.Failed; index ++ {
 		let pattern text = declared.Fields[variant.First + index].Type
 		if generic {
 			let info ExpressionInfo = checkUnless(mut context, mut values[index], pattern, declared.Parameters)
@@ -504,7 +504,7 @@ fn checkVariant(context mut SemanticContext, node mut BodyNode) -> (ExpressionIn
 		if context.Program.Failed{ return result, true}
 		declared = context.Program.RecordDecls[owner]
 	}
-	for index := 0; index < len(values); index ++ {
+	for var index = 0; index < len(values); index ++ {
 		let wanted text = declared.Fields[variant.First + index].Type
 		if ! checkAssignment(mut context, wanted, mut values, index, checked[index]) {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, checked[index].Start, checked[index].End, "EV102",
@@ -522,8 +522,8 @@ fn checkVariant(context mut SemanticContext, node mut BodyNode) -> (ExpressionIn
 // written arguments, the expected type or the values, in that order.
 fn resolveCompositeType(context mut SemanticContext, node mut BodyNode) {
 	let name text = node.Declared.Canonical
-	let start int = node.Token.Start
-	let end int = node.Operands[0].End
+	let start i64 = node.Token.Start
+	let end i64 = node.Operands[0].End
 	var resolved text = ""
 	if contains(name, "<") {
 		resolved = expandDeclaredType(mut context.Program, context.Unit, name, context.Function.TypeParameters, start, end)
@@ -536,10 +536,10 @@ fn resolveCompositeType(context mut SemanticContext, node mut BodyNode) {
 			} else if len(declared.Variants) == 0 {
 				let bindings map[text] text = make(map[text] text)
 				var elements[] BodyNode = node.Operands[1].Operands
-				for index := 0; index < len(elements) && ! context.Program.Failed; index ++ {
+				for var index = 0; index < len(elements) && ! context.Program.Failed; index ++ {
 					var pattern text = ""
 					if elements[index].Kind == "keyed" {
-						for slot := 0; slot < len(declared.Fields); slot ++ {
+						for var slot = 0; slot < len(declared.Fields); slot ++ {
 							if declared.Fields[slot].Name == elements[index].Operands[0].Token.Value{ pattern = declared.Fields[slot].Type}
 						}
 						let info ExpressionInfo = checkUnless(mut context, mut elements[index].Operands[1], pattern, declared.Parameters)
@@ -583,14 +583,14 @@ fn caseOperand(program FrontProgram, node BodyNode) -> BodyNode{
 	for inner.Kind == "parentheses" { inner = inner.Operands[0]}
 	let checked ExpressionInfo = ExpressionInfo{ Type: "i64", Start: node.Checked.Start, End: node.Checked.End}
 	if ! plainVariant(inner) { return BodyNode{ Kind: "case", Token: node.Token, End: node.End, Operands: [] BodyNode{ node}, Checked: checked}}
-	let tag int = CaseTag(program.RecordDecls[inner.Checked.Type], inner.Variant)
+	let tag i64 = CaseTag(program.RecordDecls[inner.Checked.Type], inner.Variant)
 	return BodyNode{ Kind: "literal", Token: FrontToken{ Kind: "number", Class: "number", Value: raw.Decimal(tag), Start: node.Token.Start, End: node.Token.End},
 		End: node.End, Checked: checked}
 }
 
 // checkDataComparison accepts value == Enum.Variant for a variant without
 // data, and compares the cases as integers.
-fn checkDataComparison(context mut SemanticContext, node mut BodyNode, index int, left ExpressionInfo, right ExpressionInfo) -> bool {
+fn checkDataComparison(context mut SemanticContext, node mut BodyNode, index i64, left ExpressionInfo, right ExpressionInfo) -> bool {
 	var type text = left.Type
 	if ! dataEnum(context.Program, type) { type = right.Type}
 	let operator text = node.Operators[index].Value
@@ -618,15 +618,15 @@ fn checkEnumMatch(context mut SemanticContext, node mut BodyNode, type text) -> 
 	label = sourceName(context.Unit, label)
 	let seen map[text] bool = make(map[text] bool)
 	var returned bool = true
-	for index := 1; index < len(node.Operands) && ! context.Program.Failed; index ++ {
+	for var index = 1; index < len(node.Operands) && ! context.Program.Failed; index ++ {
 		let arm BodyNode = node.Operands[index]
 		let name text = arm.Token.Value
-		var position int =-1
+		var position i64 =-1
 		var problem text = ""
 		if seen[name]{ problem = "duplicate match arm " + name}
 		seen[name] = true
 		if name != "default" {
-			for at := 0; at < len(variants); at ++ { if variants[at].Name == name { position = at}}
+			for var at = 0; at < len(variants); at ++ { if variants[at].Name == name { position = at}}
 			if position < 0 { problem = label + " has no variant " + name
 			} else if problem == "" && len(arm.Names) != len(variants[position].Fields) {
 				if len(variants[position].Fields) == 0 { problem = name + " carries no data; write its arm without parentheses"
@@ -639,7 +639,7 @@ fn checkEnumMatch(context mut SemanticContext, node mut BodyNode, type text) -> 
 		}
 		node.Operands[index].Variant = position
 		context.Scope ++
-		for at := 0; at < len(arm.Names); at ++ {
+		for var at = 0; at < len(arm.Names); at ++ {
 			if arm.Names[at].Value != "_" { bind(mut context, arm.Names[at], record.Fields[variants[position].First + at].Type, false)}
 		}
 		if ! checkBlock(mut context, mut node.Operands[index].Operands[0]) { returned = false}
@@ -648,7 +648,7 @@ fn checkEnumMatch(context mut SemanticContext, node mut BodyNode, type text) -> 
 	}
 	if context.Program.Failed{ return false}
 	var missing text = ""
-	for index := 0; index < len(variants); index ++ {
+	for var index = 0; index < len(variants); index ++ {
 		if seen[variants[index].Name]{ continue}
 		if missing != "" { missing += ", "}
 		missing += finalName(typeBase(label)) + "." + variants[index].Name
@@ -667,8 +667,8 @@ fn checkEnumMatch(context mut SemanticContext, node mut BodyNode, type text) -> 
 // displayType is sourceName for a type that contains type arguments.
 fn displayType(unit UnitInfo, type text) -> text {
 	var result text = ""
-	var start int = 0
-	for index := 0; index <= len(type); index ++ {
+	var start i64 = 0
+	for var index = 0; index <= len(type); index ++ {
 		if index < len(type) && typeNameByte(type[index]) { continue}
 		var name text = type[start: index]
 		if hasPrefix(name, "enum:") { name = name[5:]}
@@ -690,7 +690,7 @@ fn genericTypeName(context mut SemanticContext, node BodyNode) -> (ExpressionInf
 	let name text = qualifiedBodyName(node)
 	if name == "" || findBinding(context, firstNameToken(node).Value) >= 0 { return ExpressionInfo{}, false}
 	if genericKey(mut context.Program, context.Unit, name) == "" { return ExpressionInfo{}, false}
-	let start int = firstNameToken(node).Start
+	let start i64 = firstNameToken(node).Start
 	var written text = name
 	if len(node.TypeArguments) > 0 { written += "<" + join(node.TypeArguments) + ">"}
 	let type text = expandDeclaredType(mut context.Program, context.Unit, written, context.Function.TypeParameters, start, node.End)
@@ -699,11 +699,11 @@ fn genericTypeName(context mut SemanticContext, node BodyNode) -> (ExpressionInf
 
 fn typeScope(parameters[] TypeParameterInfo) -> map[text] text {
 	let scope map[text] text = make(map[text] text)
-	for index := 0; index < len(parameters); index ++ { scope[parameters[index].Name] = parameters[index].Constraint}
+	for var index = 0; index < len(parameters); index ++ { scope[parameters[index].Name] = parameters[index].Constraint}
 	return scope
 }
 
-fn counted(count int, noun text) -> text {
+fn counted(count i64, noun text) -> text {
 	if count == 1 { return "1 " + noun}
 	return raw.Decimal(count) + " " + noun + "s"
 }
@@ -712,8 +712,8 @@ fn counted(count int, noun text) -> text {
 fn PublishedGenericRecord(source text, module text, name text) -> (RecordInfo, text) {
 	var tokens, ok, start, end, message = lex(source)
 	if ! ok { return RecordInfo{ Name: ""}, message}
-	var depth int = 0
-	for index := 0; index + 2 < len(tokens); index ++ {
+	var depth i64 = 0
+	for var index = 0; index + 2 < len(tokens); index ++ {
 		if tokens[index].Value == "{" { depth ++}
 		if tokens[index].Value == "}" { depth --}
 		if depth == 0 && tokens[index].Value == "type" && tokens[index + 1].Value == name && declaredTypeForm(tokens, index) == "struct" {
@@ -728,7 +728,7 @@ fn PublishedGenericRecord(source text, module text, name text) -> (RecordInfo, t
 
 // GenericTypeParts splits Name<A, B> into its name and arguments.
 fn GenericTypeParts(value text) -> (text, [] text) {
-	let angle int = topTypeAngle(value)
+	let angle i64 = topTypeAngle(value)
 	if angle < 0 { return value, [] text {}}
 	return value[: angle], splitTypeArguments(value[angle + 1: len(value) - 1])
 }

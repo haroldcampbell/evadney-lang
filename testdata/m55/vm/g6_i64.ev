@@ -16,7 +16,7 @@ fn scaled(value i64, factor i64) -> i64 {
 
 fn main() -> i32 {
 	var total i64 = 0
-	for index := 0; index < 5; index ++ {
+	for var index i64 = 0; index < 5; index ++ {
 		total += i64(index) * 1000000000000
 	}
 	total ++
@@ -34,13 +34,13 @@ fn main() -> i32 {
 	note(counts[big] + " " + counts[total] + " " + text(len(counts)))
 	var zero i64
 	note("zero " + f(zero) + $" ${zero == 0}")
-	let small int = int(total / 1000000)
+	let small i64 = i64(total / 1000000)
 	note($"small ${small}")
 	let parsed, status = text.ParseI64("-9223372036854775808")
 	note("parsed " + f(parsed) + $" ${status == text.ParseI64Status.Ok}")
 	let values[] i64 = [] i64 { 3,-9223372036854775807, 9223372036854775807}
 	var largest i64 = values[0]
-	for index := 1; index < len(values); index ++ {
+	for var index = 1; index < len(values); index ++ {
 		if values[index] > largest { largest = values[index]}
 	}
 	note("largest " + f(largest))

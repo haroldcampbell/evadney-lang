@@ -39,7 +39,7 @@ fn TestM69Case6901AssignedBack() {
 fn TestM69Case6902OtherAssignments() {
 	program("different.ev", "", "\tvar other []i32 = []i32{}\n\tother = append(base, 1)\n\tcli.Out($\"${len(other)}\\n\")\n")
 	rejected("different.ev", "append grows base in place; assign the result back to base, or build a new slice with []i32{base..., 1}")
-	program("indexed.ev", "fn next() -> int {\n\treturn 0\n}\n\n",
+	program("indexed.ev", "fn next() -> i64 {\n\treturn 0\n}\n\n",
 	"\tvar rows [][]i32 = [][]i32{[]i32{}}\n\trows[next()] = append(rows[next()], 1)\n")
 	rejected("indexed.ev", "append grows rows[next()] in place; assign the result back to rows[next()], or build a new slice with []i32{rows[next()]..., 1}")
 	program("multiple.ev", "", "\tvar other []i32 = []i32{}\n\tbase, other = append(base, 1), other\n\tcli.Out($\"${len(other)}\\n\")\n")

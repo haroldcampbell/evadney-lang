@@ -401,7 +401,7 @@ fn TestM59Case5926WildcardExports() {
 	// A released package is read with the same view.
 	let emitted text = command([] text { "api", "emit", "--view", "1", "views"}, 0).Stdout
 	let mark text = "\"payloadDigest\":\""
-	let at int = text.Index(emitted, mark) + len(mark)
+	let at i64 = text.Index(emitted, mark) + len(mark)
 	let digest text = emitted[at: at + 64]
 	copyTree("views", "repo/payloads/sha256/" + digest)
 	write("repo/snapshot.json", "{\"packages\":[{\"digest\":\"" + digest + "\",\"package\":\"example.com/html_views\",\"release\":\"1.0.0\"}],\"schema\":1}\n")
@@ -414,7 +414,7 @@ fn TestM59Case5926WildcardExports() {
 fn copyTree(from text, to text) {
 	let files, listed = raw.ListTree(from)
 	fixture_support.Require(listed && len(files) > 0, "could not list " + from)
-	for index := 0; index < len(files); index ++ {
+	for var index = 0; index < len(files); index ++ {
 		write(to + "/" + files[index], fixture_support.ReadFixtureText(from + "/" + files[index]))
 	}
 }

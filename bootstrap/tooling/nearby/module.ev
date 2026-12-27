@@ -5,7 +5,7 @@ use tooling.common
 use tooling.json
 
 // Entries examined before a search gives up.
-fn entryLimit() -> int { return 200000}
+fn entryLimit() -> i64 { return 200000}
 
 type Match struct {
 	Root text
@@ -17,7 +17,7 @@ type Match struct {
 }
 
 type Walk struct {
-	Seen int
+	Seen i64
 	Roots[] text
 }
 
@@ -35,7 +35,7 @@ fn Search(packageRoot text) -> ([] Match, text) {
 	}
 	var matches[] Match = [] Match{}
 	let roots[] text = raw.SortText(walk.Roots)
-	for index := 0; index < len(roots); index ++ {
+	for var index = 0; index < len(roots); index ++ {
 		if roots[index] == root { continue}
 		let found, ok = describe(root, roots[index])
 		if ok { matches = append(matches, found)}
@@ -46,7 +46,7 @@ fn Search(packageRoot text) -> ([] Match, text) {
 // Named keeps the packages whose name is key.
 fn Named(matches mut []Match, key text) -> [] Match{
 	var named[] Match = [] Match{}
-	for index := 0; index < len(matches); index ++ {
+	for var index = 0; index < len(matches); index ++ {
 		if matches[index].Name == key { named = append(named, matches[index])}
 	}
 	return named
@@ -67,7 +67,7 @@ fn Name(identity text) -> text {
 
 fn searchRoot(root text) -> text {
 	var current text = root
-	for depth := 0; depth < 64; depth ++ {
+	for var depth i64 = 0; depth < 64; depth ++ {
 		if raw.PathKind(raw.PathJoin(current, ".git")) != "missing" { return current}
 		let parent text = raw.PathDir(current)
 		if parent == current || parent == "" { break}
@@ -78,7 +78,7 @@ fn searchRoot(root text) -> text {
 
 fn visit(walk mut Walk, directory text) {
 	let names, listed = raw.ListDirectory(directory)
-	for index := 0; listed && index < len(names) && walk.Seen < entryLimit(); index ++ {
+	for var index = 0; listed && index < len(names) && walk.Seen < entryLimit(); index ++ {
 		walk.Seen = walk.Seen + 1
 		let name text = names[index]
 		if name == "" || name[0] == '.' || name == "build" || name == "node_modules" { continue}
@@ -107,12 +107,12 @@ fn describe(from text, root text) -> (Match, bool) {
 	if hasViews {
 		let viewFields, valid = json.Object(viewSource)
 		if valid {
-			for index := 0; index + 1 < len(viewFields); index += 2 {
+			for var index = 0; index + 1 < len(viewFields); index += 2 {
 				views = append(views, viewFields[index])
 				let exports, listed = json.StringArray(viewFields[index + 1])
 				if ! listed { continue}
-				for item := 0; item < len(exports); item ++ {
-					let dot int = text.LastIndexByte(exports[item], '.')
+				for var item = 0; item < len(exports); item ++ {
+					let dot i64 = text.LastIndexByte(exports[item], '.')
 					if dot <= 0 { continue}
 					let module text = exports[item][: dot]
 					if ! seen[module]{ modules = append(modules, module)}
@@ -132,7 +132,7 @@ fn sourceModules(root text, identity text, fields[] text) -> [] text {
 	let files, listed, _ = common.PackageFiles(root, source, manifestText(fields, "test", ""), manifestText(fields, "build", ""))
 	var modules[] text = [] text {}
 	let seen map[text] bool = make(map[text] bool)
-	for index := 0; listed && index < len(files); index ++ {
+	for var index = 0; listed && index < len(files); index ++ {
 		let relative text = files[index]
 		if ! common.IsSource(relative) { continue}
 		var module, valid = common.ModuleForFile(relative)

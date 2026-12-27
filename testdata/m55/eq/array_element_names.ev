@@ -7,14 +7,14 @@ use std.cli
 // exactly N elements (TestM55EQ05ArrayLiteralDiagnostics).
 
 type P struct {
-	X int
+	X i64
 }
 
 type Holder struct {
 	Items[2] P
 }
 
-fn sum(values[2] P) -> int { return values[0].X + values[1].X}
+fn sum(values[2] P) -> i64 { return values[0].X + values[1].X}
 
 fn pair() -> [2] P{ return[2] P{ P{ X: 3}, P{ X: 4}}}
 
@@ -23,7 +23,7 @@ fn main() -> i32 {
 	let returned[2] P = pair()
 	let grid[2][1] P = [2][1] P{ [1] P{ P{ X: 5}}, [1] P{ P{ X: 6}}}
 	let holder Holder = Holder{ Items: returned}
-	let empty[0] int = [0] int {}
+	let empty[0] i64 = [0] i64 {}
 	cli.Out($"${declared[1].X} ${sum(declared)} ${returned[0].X} ${grid[1][0].X} ${holder.Items[1].X} ${len(empty)}\n")
 	return 0
 }

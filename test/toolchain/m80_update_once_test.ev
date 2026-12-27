@@ -15,7 +15,7 @@ fn preamble() -> text {
 	return "module main\nuse std.cli\n" +
 	"type P struct { N i32 }\n" +
 	"type W struct { In P C [3]i32 Items []i32 }\n" +
-	"fn next(c mut []i32) -> int {\nc[0] += 1\nreturn int(c[0]) - 1 }\n" +
+	"fn next(c mut []i32) -> i64 {\nc[0] += 1\nreturn i64(c[0]) - 1 }\n" +
 	"fn key(c mut []i32) -> text {\nc[0] += 1\nif c[0] == 1 { return \"a\" }\nreturn \"b\" }\n" +
 	"fn list(c mut []i32, rows mut [][]i32) -> []i32 {\nc[0] += 1\nreturn rows[c[0] - 1] }\n" +
 	"fn made(c mut []i32) -> P {\nc[0] += 1\nreturn P{N: 10} }\n" +
@@ -41,8 +41,8 @@ fn updates(name text, update text, result text) {
 	let generic text = "fn change<T: Integer>(x mut []T, c mut []i32, by T) { x[next(mut c)]" + change + " }\n"
 	var source text = preamble() + generic + "fn main() -> i32 {\n"
 	var wanted text = ""
-	let types[] text = [] text { "i32", "i64", "int", "byte"}
-	for index := 0; index < len(types); index ++ {
+	let types[] text = [] text { "i32", "i64", "i64", "byte"}
+	for var index = 0; index < len(types); index ++ {
 		source = source + target(elements(types[index]), "x[next(mut c)]", update, shown)
 		wanted = wanted + once
 	}
@@ -92,12 +92,12 @@ fn TestM80Case8008Text() {
 // Case 8009: the target's parts run left to right, then the right side. The
 // update reaches the element, slice and index that the target named.
 fn TestM80Case8009Order() {
-	let calls text = "fn at(log mut []text, name text, value int) -> int {\nlog[0] += name\nreturn value }\n" +
+	let calls text = "fn at(log mut []text, name text, value i64) -> i64 {\nlog[0] += name\nreturn value }\n" +
 	"fn swap(v mut []P) -> i32 {\nv[0] = P{N: 50}\nreturn 1 }\n" +
 	"fn move(q mut Q) -> i32 {\nq.At = 1\nreturn 5 }\n" +
-	"type Q struct { At int Items []i32 }\n"
+	"type Q struct { At i64 Items []i32 }\n"
 	output("order", preamble() + calls + "fn main() -> i32 {\n" +
-	"var log = []text{\"\"}\nvar grid = [][]int{[]int{1, 2}, []int{3, 4}}\n" +
+	"var log = []text{\"\"}\nvar grid = [][]i64{[]i64{1, 2}, []i64{3, 4}}\n" +
 	"grid[at(mut log, \"a\", 1)][at(mut log, \"b\", 0)] += at(mut log, \"c\", 5)\n" +
 	"cli.Out($\"${log[0]} ${grid[1][0]}\\n\")\n" +
 	"var v = []P{P{N: 10}}\nv[0].N += swap(mut v)\ncli.Out($\"${v[0].N}\\n\")\n" +

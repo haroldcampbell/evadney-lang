@@ -1,13 +1,13 @@
 module stdlib.io
 
-fn Read(handle int, limit int) -> ([] byte, bool) {
+fn Read(handle i64, limit i64) -> ([] byte, bool) {
 	if handle <= 0 || limit < 0 || limit > 1048576 {
 		return[] byte {}, false
 	}
 	return raw.IORead(handle, limit)
 }
 
-fn Write(handle int, data[] byte) -> bool {
+fn Write(handle i64, data[] byte) -> bool {
 	if handle <= 0 || len(data) > 1048576 {
 		return false
 	}

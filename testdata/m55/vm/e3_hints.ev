@@ -11,9 +11,9 @@ type Pair struct {
 	Right text
 }
 
-fn joined(count int) -> text {
+fn joined(count i64) -> text {
 	var out text = ""
-	for index := 0; index < count; index ++ {
+	for var index = 0; index < count; index ++ {
 		let piece text = "<" + raw.Decimal(index) + ">"
 		let pair Pair = Pair{ Left: piece, Right: piece}
 		out = out + pair.Left + pair.Right
@@ -28,6 +28,6 @@ fn main() -> i32 {
 	let item i32 = 7
 	let sent channel.Status = channel.Send(queue, item)
 	let received, status = channel.Receive(queue)
-	if sent == channel.Status.Ok && status == channel.Status.Ok{ cli.Out("received " + raw.Decimal(int(received)) + "\n")}
+	if sent == channel.Status.Ok && status == channel.Status.Ok{ cli.Out("received " + raw.Decimal(i64(received)) + "\n")}
 	return 0
 }

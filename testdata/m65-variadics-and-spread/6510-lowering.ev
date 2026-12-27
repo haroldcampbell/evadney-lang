@@ -3,17 +3,17 @@ module main
 // Cases 6510 and 6531: packing compiles to the same instructions as the
 // literal written out; a leading spread is one ACLONE; a later spread
 // appends in a loop. No new opcode.
-fn Plain(values[] i32) -> int { return len(values)}
+fn Plain(values[] i32) -> i64 { return len(values)}
 
-fn Sum(values ...i32) -> int { return len(values)}
+fn Sum(values ...i32) -> i64 { return len(values)}
 
-fn literalCall() -> int { return Plain([] i32 { 1, 2, 3})}
+fn literalCall() -> i64 { return Plain([] i32 { 1, 2, 3})}
 
-fn variadicCall() -> int { return Sum(1, 2, 3)}
+fn variadicCall() -> i64 { return Sum(1, 2, 3)}
 
-fn leadingSpread(buf[] i32) -> int { return Sum(buf...)}
+fn leadingSpread(buf[] i32) -> i64 { return Sum(buf...)}
 
-fn laterSpread(buf[] i32) -> int { return Sum(0, buf...)}
+fn laterSpread(buf[] i32) -> i64 { return Sum(0, buf...)}
 
 fn main() -> i32 {
 	let buf[] i32 = [] i32 { 4, 5}

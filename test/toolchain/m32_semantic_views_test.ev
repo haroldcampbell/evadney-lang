@@ -6,7 +6,7 @@ use semantic_fixture
 
 fn invoke(before text, after text, extra[] text, expected i32) -> test.CommandResult{
 	var args[] text = [] text { "semantic", "diff", "--before", before + ".json", "--after", after + ".json"}
-	for i := 0; i < len(extra); i ++ { args = append(args, extra[i])}
+	for var i = 0; i < len(extra); i ++ { args = append(args, extra[i])}
 	return fixture_support.Run(args, expected)
 }
 
@@ -92,7 +92,7 @@ fn TestM32ExactDeclarationKeysAndFailures() {
 fn snapshotID(snapshot text) -> text {
 	let pairs, parsed = raw.JSONObject(snapshot)
 	fixture_support.Require(parsed, "parse baseline snapshot")
-	for i := 0; i + 1 < len(pairs); i += 2 {
+	for var i = 0; i + 1 < len(pairs); i += 2 {
 		if pairs[i] == "snapshotId" { return pairs[i + 1]}
 	}
 	raw.TestFail("baseline snapshot ID absent")
@@ -113,7 +113,7 @@ fn TestM32AmbiguityAndOutputLimit() {
 	fixture_support.RequireText(ambiguous.Stderr, "ambiguous declaration")
 
 	var long text = "x"
-	for i := 0; i < 20; i ++ { long += long}
+	for var i i64 = 0; i < 20; i ++ { long += long}
 	fixture_support.WriteText("wide-api.json", "{\"checked\":[\"" + long[: 1048544] + "\"]}")
 	let wide test.CommandResult = invoke("base", "base",
 	[] text { "--format", "pretty", "--api-report", "wide-api.json"}, 2)

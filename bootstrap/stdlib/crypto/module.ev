@@ -9,11 +9,11 @@ type Status enum {
 	Unavailable
 }
 
-fn Random(capability authority.Capability, length int) -> ([] byte, Status) {
+fn Random(capability authority.Capability, length i64) -> ([] byte, Status) {
 	if ! authority.Check(capability, trace.SystemScope.CryptoRandom) { return[] byte {}, Status.Denied}
 	if length < 0 || length > 1048576 { return[] byte {}, Status.Invalid}
 	var bytes[] byte = [] byte {}
-	var outcome int = 0
+	var outcome i64 = 0
 	bytes, outcome = raw.RandomBytes(length, capability.Token)
 	if outcome == 0 { return bytes, Status.Ok}
 	if outcome == 1 { return[] byte {}, Status.Invalid}

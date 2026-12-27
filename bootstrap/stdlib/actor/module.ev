@@ -24,7 +24,7 @@ type I32HandlerResult struct {
 }
 
 type RestartBudget struct {
-	State[] int
+	State[] i64
 }
 
 type Cell struct {
@@ -33,22 +33,22 @@ type Cell struct {
 
 type I32Actor struct {
 	Mailbox[] i32
-	State[] int
+	State[] i64
 	Initializer fn() -> i32
 	Handler fn(i32, i32) -> I32HandlerResult
 	Budget RestartBudget
 }
 
-fn NewRestartBudget(maxRestarts int, windowMS int) -> (RestartBudget, bool) {
+fn NewRestartBudget(maxRestarts i64, windowMS i64) -> (RestartBudget, bool) {
 	if maxRestarts < 0 || maxRestarts > 1024 || windowMS < 1 || windowMS > 3600000 {
 		return RestartBudget{}, false
 	}
-	let budget RestartBudget = RestartBudget{ State: make([] int, maxRestarts + 3)}
+	let budget RestartBudget = RestartBudget{ State: make([] i64, maxRestarts + 3)}
 	Configure(budget, maxRestarts, windowMS)
 	return budget, true
 }
 
-fn Configure(budget RestartBudget, maxRestarts int, windowMS int) -> bool {
+fn Configure(budget RestartBudget, maxRestarts i64, windowMS i64) -> bool {
 	if len(budget.State) != maxRestarts + 3 { return false}
 	budget.State[0] = maxRestarts
 	budget.State[1] = windowMS
@@ -56,14 +56,14 @@ fn Configure(budget RestartBudget, maxRestarts int, windowMS int) -> bool {
 	return true
 }
 
-fn Failed(budget RestartBudget, atMS int) -> Decision{
+fn Failed(budget RestartBudget, atMS i64) -> Decision{
 	if len(budget.State) < 3 || atMS < 0 { return Decision.Escalate}
-	let maximum int = budget.State[0]
-	let window int = budget.State[1]
+	let maximum i64 = budget.State[0]
+	let window i64 = budget.State[1]
 	if maximum < 0 || window < 1 || len(budget.State) != maximum + 3 { return Decision.Escalate}
-	var retained int = 0
-	for index := 0; index < budget.State[2]; index ++ {
-		let observed int = budget.State[3 + index]
+	var retained i64 = 0
+	for var index = 0; index < budget.State[2]; index ++ {
+		let observed i64 = budget.State[3 + index]
 		if atMS - observed < window {
 			budget.State[3 + retained] = observed
 			retained ++
@@ -95,18 +95,18 @@ fn Increment(cell Cell, delta i32) -> (i32, bool) {
 	return cell.Value[0], true
 }
 
-fn CopyBytes(value[] byte, limit int) -> ([] byte, bool) {
+fn CopyBytes(value[] byte, limit i64) -> ([] byte, bool) {
 	if limit < 0 || len(value) > limit || limit > 1048576 { return[] byte {}, false}
 	let copied[] byte = make([] byte, len(value))
 	copy(copied, value)
 	return copied, true
 }
 
-fn NewI32Actor(capacity int, initializer fn() -> i32,
+fn NewI32Actor(capacity i64, initializer fn() -> i32,
 handler fn(i32, i32) -> I32HandlerResult, budget RestartBudget) -> (I32Actor, bool) {
 	if capacity < 1 || capacity > 65536 || len(budget.State) < 3 { return I32Actor{}, false}
 	return I32Actor{ Mailbox: make([] i32, capacity),
-		State: [] int { 0, 0, 0, 0, 0, int(initializer()), 0}, Initializer: initializer,
+		State: [] i64 { 0, 0, 0, 0, 0, i64(initializer()), 0}, Initializer: initializer,
 		Handler: handler, Budget: budget}, true
 }
 
@@ -120,7 +120,7 @@ fn Send(actor I32Actor, message i32) -> Delivery{
 	return Delivery.Queued
 }
 
-fn Step(actor I32Actor, atMS int) -> (i32, Delivery) {
+fn Step(actor I32Actor, atMS i64) -> (i32, Delivery) {
 	if len(actor.State) != 7 || len(actor.Mailbox) == 0 || actor.State[3] != 0 {
 		return 0, Delivery.Closed
 	}
@@ -130,14 +130,14 @@ fn Step(actor I32Actor, atMS int) -> (i32, Delivery) {
 	actor.State[2] --
 	let result I32HandlerResult = actor.Handler(i32(actor.State[5]), message)
 	if ! result.Failed{
-		actor.State[5] = int(result.State)
-		actor.State[6] = int(result.Reply)
+		actor.State[5] = i64(result.State)
+		actor.State[6] = i64(result.Reply)
 		return result.Reply, Delivery.Replied
 	}
 	let decision Decision = Failed(actor.Budget, atMS)
 	if decision == Decision.Restart{
 		actor.State[4] ++
-		actor.State[5] = int(actor.Initializer())
+		actor.State[5] = i64(actor.Initializer())
 		return 0, Delivery.Restarted
 	}
 	actor.State[3] = 1
@@ -149,12 +149,12 @@ fn Current(actor I32Actor) -> i32 {
 	return i32(actor.State[5])
 }
 
-fn Generation(actor I32Actor) -> int {
+fn Generation(actor I32Actor) -> i64 {
 	if len(actor.State) != 7 { return 0}
 	return actor.State[4]
 }
 
-fn Pending(actor I32Actor) -> int {
+fn Pending(actor I32Actor) -> i64 {
 	if len(actor.State) != 7 { return 0}
 	return actor.State[2]
 }

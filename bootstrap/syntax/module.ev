@@ -1,7 +1,7 @@
 module syntax
 
-fn LineEnd(source text, start int) -> int {
-	var cursor int = start
+fn LineEnd(source text, start i64) -> i64 {
+	var cursor i64 = start
 	for cursor < len(source) && source[cursor] != '\n' {
 		cursor ++
 	}

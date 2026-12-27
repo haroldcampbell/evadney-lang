@@ -31,7 +31,7 @@ fn main() -> i32 {
 	if textCallback("ok") != "ok!" { return 2 }
 	if configured(1) != 2 { return 3 }
 	if AddX(i32(10), AddOne) != 21 { return 4 }
-	if AddX(int(10), fn(value int) -> int { return value + 1 }) != 21 { return 5 }
+	if AddX(i64(10), fn(value i64) -> i64 { return value + 1 }) != 21 { return 5 }
 	if specialized(20, AddOne) != direct || inferred != direct { return 6 }
 	raw.CLIOut("m21:42\n")
 	return 0

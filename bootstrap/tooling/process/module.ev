@@ -11,23 +11,23 @@ type Request struct {
 	Directory text
 	Args[] text
 	Environment[] text
-	TimeoutMS int
+	TimeoutMS i64
 	Stdout StreamMode
 	Stderr StreamMode
-	StdoutBytes int
-	StderrBytes int
+	StdoutBytes i64
+	StderrBytes i64
 }
 
 type AsyncPrimitive struct {
-	Handle int
+	Handle i64
 	Owner text
-	State int
-	Outcome int
-	Status int
+	State i64
+	Outcome i64
+	Status i64
 	Stdout[] byte
 	Stderr[] byte
-	ElapsedMS int
-	PeakRSSBytes int
+	ElapsedMS i64
+	PeakRSSBytes i64
 }
 
 fn Start(token text, request Request) -> AsyncPrimitive{

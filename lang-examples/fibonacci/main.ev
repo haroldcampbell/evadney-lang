@@ -5,9 +5,9 @@ fn whitespace(value byte) -> bool {
 	return value == ' ' || value == '\t' || value == '\r' || value == '\n'
 }
 
-fn parseIndex(input text) -> (int, bool) {
-	var start int = 0
-	var end int = len(input)
+fn parseIndex(input text) -> (i64, bool) {
+	var start i64 = 0
+	var end i64 = len(input)
 	for start < end && whitespace(input[start]) {
 		start ++
 	}
@@ -18,13 +18,13 @@ fn parseIndex(input text) -> (int, bool) {
 		return 0, false
 	}
 
-	var index int = 0
-	for i := start; i < end; i ++ {
+	var index i64 = 0
+	for var i = start; i < end; i ++ {
 		let digit byte = input[i]
 		if digit < '0' || digit > '9' {
 			return 0, false
 		}
-		index = index * 10 + int(digit - '0')
+		index = index * 10 + i64(digit - '0')
 		// Reject early so even a long decimal input cannot overflow Int.
 		if index > 46 {
 			return 0, false
@@ -33,13 +33,13 @@ fn parseIndex(input text) -> (int, bool) {
 	return index, true
 }
 
-fn fibonacci(n int) -> i32 {
+fn fibonacci(n i64) -> i32 {
 	if n == 0 {
 		return 0
 	}
 	var previous i32 = 0
 	var current i32 = 1
-	for i := 1; i < n; i ++ {
+	for var i = 1; i < n; i ++ {
 		previous, current = current, previous + current
 	}
 	return current

@@ -23,7 +23,7 @@ fn TestM37Case3705AdvisoryPreservesArtifacts() {
 	fixture_support.EqualFiles("default.evb", "off.evb")
 	test.Assert(fixture_support.Run([] text { "run", "off.evb"}, 0).Stdout == "Unable to read file ${filename}\n")
 	let source text = fixture_support.ReadFixtureText("hint.ev")
-	let start int = text.Index(source, "\"Unable")
+	let start i64 = text.Index(source, "\"Unable")
 	fixture_support.WriteText("hint.ev", source[: start] + "$" + source[start:])
 	test.Assert(fixture_support.Run([] text { "build", "-o", "interpolated.evb", "hint.ev"}, 0).Stderr == "")
 	test.Assert(fixture_support.Run([] text { "run", "interpolated.evb"}, 0).Stdout == "Unable to read file post.html\n")
@@ -37,7 +37,7 @@ fn TestM37Case3706LexicalEvidenceAndPackageWatch() {
 	fixture_support.WriteText("package/src/main.ev", fixture_support.ReadFixtureText("hint.ev"))
 	let built test.CommandResult = fixture_support.Run([] text { "build", "-o", "package.evb", "package"}, 0)
 	fixture_support.RequireText(built.Stderr, "package/src/main.ev:")
-	for index := 0; index < 2; index ++ {
+	for var index i64 = 0; index < 2; index ++ {
 		var setting text = "on"
 		if index == 1 { setting = "off"}
 		let watched test.CommandResult = test.RunEvWith(test.Command{
@@ -52,8 +52,8 @@ fn TestM37Case3707AdvisorySpansAndErrorParity() {
 	stageHint()
 	let body text = "// 🚀\r\n" + fixture_support.ReadFixtureText("hint.ev")
 	fixture_support.WriteText("hint.ev", body)
-	let expected int = text.Index(body, "\"Unable")
-	let ending int = expected + len("\"Unable to read file ${filename}\\n\"")
+	let expected i64 = text.Index(body, "\"Unable")
+	let ending i64 = expected + len("\"Unable to read file ${filename}\\n\"")
 	let value test.CommandResult = hintedBuild("hint.ev", "json.evb", "json-v1")
 	fixture_support.Require(value.ExitStatus == 0, value.Stderr)
 	fixture_support.RequireText(value.Stderr, `"kind":"advice.interpolation-prefix"`)

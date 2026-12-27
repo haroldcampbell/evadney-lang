@@ -9,20 +9,20 @@ use std.text
 type Kind enum<i32> { Low: 0x10 High: 0b11 Negative: - 0o7}
 
 fn main() -> i32 {
-	let a int = 0xff
-	let b int = 0XFF
-	let c int = 0x_ff
-	let d int = 0o17
-	let e int = 0b1010
-	let f int = 1_000
+	let a i64 = 0xff
+	let b i64 = 0XFF
+	let c i64 = 0x_ff
+	let d i64 = 0o17
+	let e i64 = 0b1010
+	let f i64 = 1_000
 	let g i32 = 0x7fff_ffff
 	let h i32 =-0x8000_0000
 	let k i64 = 0xfeed_facf
 	let w i64 = 0x7fff_ffff_ffff_ffff
 	let m byte = 0xff
-	let n int = 0b1111_1111 + 0o7_7_7
+	let n i64 = 0b1111_1111 + 0o7_7_7
 	cli.Out($"${a} ${b} ${c} ${d} ${e} ${f}\n")
-	cli.Out($"${g} ${h} " + text.FormatI64(k) + " " + text.FormatI64(w) + $" ${int(m)} ${n}\n")
+	cli.Out($"${g} ${h} " + text.FormatI64(k) + " " + text.FormatI64(w) + $" ${i64(m)} ${n}\n")
 	cli.Out($"${Kind.Low == 16} ${Kind.High == 3} ${Kind.Negative == -7}\n")
 	return 0
 }

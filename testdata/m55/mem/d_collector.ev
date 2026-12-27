@@ -16,44 +16,44 @@ use std.fs
 
 type Node struct {
 	Peer * Node
-	Run fn() -> int
+	Run fn() -> i64
 }
 
-fn cycle(seed int) -> int {
+fn cycle(seed i64) -> i64 {
 	var a Node
 	var b Node
 	let first * Node =&a
 	let second * Node =&b
-	a = Node{ Peer: second, Run: fn() -> int { return seed}}
-	b = Node{ Peer: first, Run: fn() -> int { return(*first).Run() + 1}}
+	a = Node{ Peer: second, Run: fn() -> i64 { return seed}}
+	b = Node{ Peer: first, Run: fn() -> i64 { return(*first).Run() + 1}}
 	return b.Run()
 }
 
 @permitted_scopes("memory")
 @rejected_scopes("memory.gc", "memory.reclaim") {
-	fn Kernel(rounds int) -> int {
-		var total int = 0
-		for index := 0; index < rounds; index ++ { total += Step(index)}
+	fn Kernel(rounds i64) -> i64 {
+		var total i64 = 0
+		for var index = 0; index < rounds; index ++ { total += Step(index)}
 		return total
 	}
 
-	fn Step(index int) -> int { return len($"${index}") - len($"${index}") + index}
+	fn Step(index i64) -> i64 { return len($"${index}") - len($"${index}") + index}
 }
 
-fn plainKernel(rounds int) -> int {
-	var total int = 0
-	for index := 0; index < rounds; index ++ { total += plainStep(index)}
+fn plainKernel(rounds i64) -> i64 {
+	var total i64 = 0
+	for var index = 0; index < rounds; index ++ { total += plainStep(index)}
 	return total
 }
 
-fn plainStep(index int) -> int { return len($"${index}") - len($"${index}") + index}
+fn plainStep(index i64) -> i64 { return len($"${index}") - len($"${index}") + index}
 
-fn closeHandle(handle int) {
+fn closeHandle(handle i64) {
 	if ! fs.Close(handle) { cli.Out("close failed\n")}
 }
 
 // openOnce returns the handle it opened, closed again at its return.
-fn openOnce(path text) -> int {
+fn openOnce(path text) -> i64 {
 	let handle, ok = fs.Open(path, false)
 	if ! ok { return-1}
 	defer closeHandle(handle)
@@ -65,8 +65,8 @@ fn main() -> i32 {
 	if len(args) < 1 { cli.Out("usage: d_collector cycles|kernel|plain|files\n"); return 2}
 	let mode text = args[0]
 	if mode == "cycles" {
-		var total int = 0
-		for index := 0; index < 20000; index ++ { total += cycle(index)}
+		var total i64 = 0
+		for var index = 0; index < 20000; index ++ { total += cycle(index)}
 		cli.Out($"cycles ${total}\n")
 	} else if mode == "kernel" {
 		let label text = "kernel " + mode
@@ -75,9 +75,9 @@ fn main() -> i32 {
 		let label text = "plain " + mode
 		cli.Out($"${label} ${plainKernel(1000)}\n")
 	} else if mode == "files" {
-		var closed int = 0
-		for index := 0; index < 400; index ++ {
-			let handle int = openOnce("mem/d_collector.ev")
+		var closed i64 = 0
+		for var index i64 = 0; index < 400; index ++ {
+			let handle i64 = openOnce("mem/d_collector.ev")
 			if handle > 0 && ! fs.Close(handle) { closed ++}
 		}
 		cli.Out($"files closed ${closed}\n")

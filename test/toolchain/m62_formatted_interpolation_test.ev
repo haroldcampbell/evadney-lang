@@ -95,7 +95,7 @@ fn TestM62Case6217PlainPlaceholders() {
 
 // checkRow writes a program with one declaration and one placeholder and
 // requires the EV102 message.
-fn checkRow(index int, declaration text, placeholder text, message text) {
+fn checkRow(index i64, declaration text, placeholder text, message text) {
 	let name text = "row" + text.FormatInt(index) + ".ev"
 	fixture_support.WriteText(name, "module main\nuse std.cli\n\nfn main() -> i32 {\n\t" + declaration + "\n\tlet w text = \"x\"\n\tcli.Out($\"" + placeholder + "\\n\")\n\treturn 0\n}\n")
 	let result test.CommandResult = fixture_support.Run([] text { "check", name}, 1)
@@ -103,10 +103,10 @@ fn checkRow(index int, declaration text, placeholder text, message text) {
 }
 
 fn TestM62Case6218TypeDiagnostics() {
-	let declarations[] text = [] text { "let s text = \"a\"", "let x int = 1", "let s text = \"a\"", "let s text = \"a\"", "let s text = \"a\"", "let x int = 1", "let v any = 1", "let ok bool = true"}
+	let declarations[] text = [] text { "let s text = \"a\"", "let x i64 = 1", "let s text = \"a\"", "let s text = \"a\"", "let s text = \"a\"", "let x i64 = 1", "let v any = 1", "let ok bool = true"}
 	let placeholders[] text = [] text { "${s:x}", "${x:c}", "${s:+}", "${s:#}", "${s:05}", "${x:.3}", "${v:5}", "${ok:.2}"}
 	let messages[] text = [] text { "EV102: format type x needs an integer; got text", "EV102: format type c needs a byte; got i64", "EV102: + needs a number; got text", "EV102: # needs a number; got text", "EV102: 0 needs a number; got text", "EV102: precision applies to text; got i64", "EV102: format spec needs text, bool, text.Cell or an integer; got any", "EV102: precision applies to text; got bool"}
-	for index := 0; index < len(placeholders); index ++ { checkRow(index, declarations[index], placeholders[index], messages[index])}
+	for var index = 0; index < len(placeholders); index ++ { checkRow(index, declarations[index], placeholders[index], messages[index])}
 	fixture_support.WriteText("enum.ev", "module main\nuse std.cli\n\ntype Color enum {\n\tRed\n}\n\nfn main() -> i32 {\n\tlet c Color = Color.Red\n\tcli.Out($\"${c:5}\\n\")\n\treturn 0\n}\n")
 	let rejected test.CommandResult = fixture_support.Run([] text { "check", "enum.ev"}, 1)
 	fixture_support.RequireText(rejected.Stderr, "EV102: format spec needs text, bool, text.Cell or an integer; got Color")
@@ -116,7 +116,7 @@ fn TestM62Case6219GrammarDiagnostics() {
 	let grammar text = "EV102: format spec: expected [[fill]align][+][#][0][width][.precision][type]"
 	let placeholders[] text = [] text { "${x:}", "${x:x08}", "${x:<+>5}", "${x:z}", "${x:256}", "${x:-}", "${x: }", "${x:#}", "${x:#5}", "${x:<05}", "${x:*>05}", "${x:{w}}", "${x:{a.b}}", "${x:{f()}}", "${x:008}", "${x:.}"}
 	let messages[] text = [] text { "EV102: empty format spec", grammar, grammar, "EV102: unknown format type z; use x, X, o, b or c", "EV102: format width must be 1 through 255", "EV102: only + is a format sign", "EV102: only + is a format sign", "EV102: # needs x, X, o or b", "EV102: # needs x, X, o or b", "EV102: 0 can't be combined with fill or align", "EV102: 0 can't be combined with fill or align", "EV102: dynamic width must name an i64 or i32 binding", "EV102: dynamic width must name an i64 or i32 binding", "EV102: dynamic width must name an i64 or i32 binding", grammar, grammar}
-	for index := 0; index < len(placeholders); index ++ { checkRow(index, "let x int = 1", placeholders[index], messages[index])}
+	for var index = 0; index < len(placeholders); index ++ { checkRow(index, "let x i64 = 1", placeholders[index], messages[index])}
 	checkRow(20, "let s text = \"a\"", "${s:.256}", "EV102: format precision must be 0 through 255")
 	checkRow(21, "let b byte = 1", "${b:+c}", "EV102: c takes no sign, #, 0 or precision")
 	checkRow(22, "let s text = \"a\"", "${s:.{w}}", "EV102: dynamic precision must name an i64 or i32 binding")
@@ -146,7 +146,7 @@ fn TestM62Case6221ImplicitStdText() {
 fn TestM62Case6223FormatterKeepsSpecs() {
 	fixture_support.Stage("m62-formatted-interpolation", "m62")
 	let names[] text = [] text { "6211-c-table", "6212-integer-specs", "6213-text-specs", "6214-bool-char-cell", "6215-dynamic", "6216-separators", "6217-plain"}
-	for index := 0; index < len(names); index ++ {
+	for var index = 0; index < len(names); index ++ {
 		let path text = "m62/" + names[index] + ".ev"
 		let formatted test.CommandResult = fixture_support.Run([] text { "fmt", "--stdout", path}, 0)
 		fixture_support.Require(formatted.Stdout == fixture_support.ReadFixtureText(path), names[index] + ": ev fmt changed the file")
@@ -155,7 +155,7 @@ fn TestM62Case6223FormatterKeepsSpecs() {
 }
 
 fn TestM62Case6224PrefixHint() {
-	fixture_support.WriteText("hint.ev", "module main\nuse std.cli\nfn main() -> i32 {\n\tlet x int = 255\n\tcli.Out(\"${x:08x}\\n\")\n\treturn 0\n}\n")
+	fixture_support.WriteText("hint.ev", "module main\nuse std.cli\nfn main() -> i32 {\n\tlet x i64 = 255\n\tcli.Out(\"${x:08x}\\n\")\n\treturn 0\n}\n")
 	let hinted test.CommandResult = fixture_support.Run([] text { "build", "-o", "hint.evb", "hint.ev"}, 0)
 	fixture_support.RequireText(hinted.Stderr, "hint.ev:5:10: advice.interpolation-prefix")
 	let quiet test.CommandResult = fixture_support.Run([] text { "build", "--hints", "off", "-o", "quiet.evb", "hint.ev"}, 0)
@@ -165,13 +165,13 @@ fn TestM62Case6224PrefixHint() {
 fn TestM62Case6228ScannerMessages() {
 	let sources[] text = [] text { "$\"${x:08x\"", "$\"${x:08x", "$\"${:x}\"", "$\"${x:{w\""}
 	let messages[] text = [] text { "physical line break in interpolated literal", "physical line break in interpolated literal", "empty interpolation placeholder", "physical line break in interpolated literal"}
-	for index := 0; index < len(sources); index ++ {
+	for var index = 0; index < len(sources); index ++ {
 		let name text = "scan" + text.FormatInt(index) + ".ev"
-		fixture_support.WriteText(name, "module main\nfn main() -> i32 {\n\tlet x int = 1\n\tlet v text = " + sources[index] + "\n\treturn 0\n}\n")
+		fixture_support.WriteText(name, "module main\nfn main() -> i32 {\n\tlet x i64 = 1\n\tlet v text = " + sources[index] + "\n\treturn 0\n}\n")
 		let result test.CommandResult = fixture_support.Run([] text { "check", name}, 1)
 		fixture_support.RequireText(result.Stderr, "EV101: " + messages[index])
 	}
-	fixture_support.WriteText("scan-end.ev", "module main\nfn main() -> i32 {\n\tlet x int = 1\n\tlet v text = $\"${x:08x")
+	fixture_support.WriteText("scan-end.ev", "module main\nfn main() -> i32 {\n\tlet x i64 = 1\n\tlet v text = $\"${x:08x")
 	let unterminated test.CommandResult = fixture_support.Run([] text { "check", "scan-end.ev"}, 1)
 	fixture_support.RequireText(unterminated.Stderr, "EV101: unterminated interpolation placeholder")
 }
@@ -183,9 +183,9 @@ fn TestM62Case6225OneScanner() {
 	let table text = fixture_support.ReadFixtureText("m62/6225-literals.txt")
 	let lines, status = text.Split(table, "\n", 64)
 	fixture_support.Require(status == text.EditStatus.Ok, "6225: table")
-	var program text = "module main\nuse std.cli\n\nfn main() -> i32 {\n\tlet x int = 255\n\tlet w int = 4\n\tlet s text = \"s\"\n\tlet items[] int = [] int { 1, 2, 3}\n\tlet counts map[text] int = map[text] int { \"a:b\": 5}\n"
-	var count int = 0
-	for index := 0; index < len(lines); index ++ {
+	var program text = "module main\nuse std.cli\n\nfn main() -> i32 {\n\tlet x i64 = 255\n\tlet w i64 = 4\n\tlet s text = \"s\"\n\tlet items[] i64 = [] i64 { 1, 2, 3}\n\tlet counts map[text] i64 = map[text] i64 { \"a:b\": 5}\n"
+	var count i64 = 0
+	for var index = 0; index < len(lines); index ++ {
 		if lines[index] != "" {
 			program += "\tcli.Out(" + lines[index] + " + \"\\n\")\n"
 			count ++

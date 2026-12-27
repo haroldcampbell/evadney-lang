@@ -171,7 +171,7 @@ raw.WriteExclusive
 // SliceEffect reports how a known raw host call uses one direct slice
 // argument. The M67 audit consumes this table instead of guessing through an
 // opaque host boundary. Empty means the effect is not reviewed.
-fn SliceEffect(name text, position int) -> text {
+fn SliceEffect(name text, position i64) -> text {
 	let effects map[text] text = map[text] text {
 		"raw.AppendBytes\x001": "read",
 		"raw.ArtifactInvoke\x002": "read",

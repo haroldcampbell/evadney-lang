@@ -24,15 +24,15 @@ type Status enum<i32> {
 }
 
 type Result struct {
-	Value int
+	Value i64
 	Resource Handle
 	Outcome Status
 }
 
-fn Invoke(grant authority.Capability, binding Binding, arguments[] int) -> Result{
+fn Invoke(grant authority.Capability, binding Binding, arguments[] i64) -> Result{
 	return raw.CInvoke(grant, binding, arguments, Handle{})
 }
 
 fn InvokeHandle(grant authority.Capability, binding Binding, handle Handle) -> Result{
-	return raw.CInvoke(grant, binding, [] int {}, handle)
+	return raw.CInvoke(grant, binding, [] i64 {}, handle)
 }

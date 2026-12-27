@@ -3,8 +3,8 @@ use std.test
 
 fn split(value text, delimiter byte) -> [] text {
 	var parts[] text = [] text {}
-	var start int = 0
-	for i := 0; i < len(value); i ++ {
+	var start i64 = 0
+	for var i = 0; i < len(value); i ++ {
 		if value[i] == delimiter {
 			parts = append(parts, value[start: i])
 			start = i + 1
@@ -32,27 +32,27 @@ fn abf3Digest(fixture text) -> text {
 	test.Assert(read)
 	let rows[] text = split(table, '\n')
 	let key text = "m64:" + fixture + "|"
-	for i := 0; i < len(rows); i ++ {
+	for var i = 0; i < len(rows); i ++ {
 		if len(rows[i]) > len(key) && rows[i][: len(key)] == key { return rows[i][len(key):]}
 	}
 	raw.TestFail("no accepted ABF v3 artifact for " + fixture)
 	return ""
 }
 
-fn word(bytes[] byte, at int) -> int {
-	return int(bytes[at]) | int(bytes[at + 1]) << 8 | int(bytes[at + 2]) << 16 | int(bytes[at + 3]) << 24
+fn word(bytes[] byte, at i64) -> i64 {
+	return i64(bytes[at]) | i64(bytes[at + 1]) << 8 | i64(bytes[at + 2]) << 16 | i64(bytes[at + 3]) << 24
 }
 
 // M67 moves source locations in wire's migrated declarations and calls.
 // Compare the rest of the payload, including the compiler generation.
 fn wirePayloadDigest(artifact[] byte) -> text {
 	let payload[] byte = artifact[52:]
-	for index := 0; index < word(payload, 16); index ++ {
-		let section int = 20 + index * 16
+	for var index = 0; index < word(payload, 16); index ++ {
+		let section i64 = 20 + index * 16
 		if word(payload, section) != 8 { continue}
-		let start int = word(payload, section + 4)
-		let end int = start + word(payload, section + 8)
-		for at := start; at < end; at ++ { payload[at] = 0}
+		let start i64 = word(payload, section + 4)
+		let end i64 = start + word(payload, section + 8)
+		for var at = start; at < end; at ++ { payload[at] = 0}
 		return raw.Hex(raw.SHA256(payload))
 	}
 	raw.TestFail("missing source spans in wire fixture")
@@ -64,7 +64,7 @@ fn TestM64PortableCompatibility() {
 	let table, read = raw.ReadText("compatibility.tsv", 4096)
 	test.Assert(read)
 	let rows[] text = split(table, '\n')
-	for i := 0; i < len(rows); i ++ {
+	for var i = 0; i < len(rows); i ++ {
 		let row text = rows[i]
 		if row != "" && row[0] != '#' {
 			let fields[] text = split(row, '|')

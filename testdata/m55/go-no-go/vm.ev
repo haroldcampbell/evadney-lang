@@ -4,32 +4,32 @@ module main
 // runner is written in. Registers are 64-bit slots holding raw values.
 // An instruction is four u16 fields: op, a, b, c.
 
-fn call1(function int, a any) -> int { return native.Call1(function, a)}
-fn call2(function int, a any, b any) -> int { return native.Call2(function, a, b)}
-fn call3(function int, a any, b any, c any) -> int { return native.Call3(function, a, b, c)}
+fn call1(function i64, a any) -> i64 { return native.Call1(function, a)}
+fn call2(function i64, a any, b any) -> i64 { return native.Call2(function, a, b)}
+fn call3(function i64, a any, b any, c any) -> i64 { return native.Call3(function, a, b, c)}
 
-fn allocate(bytes int) -> int {
+fn allocate(bytes i64) -> i64 {
 	return call2(native.Symbol("calloc"), native.Untag(bytes), native.Untag(1))
 }
 
-fn slot(base int, index int) -> int { return native.PointerAdd(base, index * 8)}
+fn slot(base i64, index i64) -> i64 { return native.PointerAdd(base, index * 8)}
 
-fn load(base int, index int) -> int { return native.LoadU64(slot(base, index))}
+fn load(base i64, index i64) -> i64 { return native.LoadU64(slot(base, index))}
 
-fn store(base int, index int, value int) { native.StoreU64(slot(base, index), value)}
+fn store(base i64, index i64, value i64) { native.StoreU64(slot(base, index), value)}
 
 // readFile returns a buffer whose first slot holds the byte length.
-fn readFile(path int) -> int {
-	let fd int = call2(native.Symbol("open"), path, native.Untag(0))
+fn readFile(path i64) -> i64 {
+	let fd i64 = call2(native.Symbol("open"), path, native.Untag(0))
 	if native.Tag(fd) < 0 { return native.Null()}
-	let size int = native.Tag(call3(native.Symbol("lseek"), fd, native.Untag(0), native.Untag(2)))
+	let size i64 = native.Tag(call3(native.Symbol("lseek"), fd, native.Untag(0), native.Untag(2)))
 	call3(native.Symbol("lseek"), fd, native.Untag(0), native.Untag(0))
-	let buffer int = allocate(size + 16)
+	let buffer i64 = allocate(size + 16)
 	store(buffer, 0, size)
-	var done int = 0
-	var reading int = 1
+	var done i64 = 0
+	var reading i64 = 1
 	for reading == 1 {
-		let got int = native.Tag(call3(native.Symbol("read"), fd, native.PointerAdd(buffer, 8 + done), native.Untag(size - done)))
+		let got i64 = native.Tag(call3(native.Symbol("read"), fd, native.PointerAdd(buffer, 8 + done), native.Untag(size - done)))
 		if got <= 0 { reading = 0} else { done = done + got}
 		if done >= size { reading = 0}
 	}
@@ -37,14 +37,14 @@ fn readFile(path int) -> int {
 	return buffer
 }
 
-fn writeNumber(value int) {
-	let buffer int = allocate(32)
-	var at int = 30
+fn writeNumber(value i64) {
+	let buffer i64 = allocate(32)
+	var at i64 = 30
 	native.StoreU8(native.PointerAdd(buffer, 31), 10)
-	var rest int = value
+	var rest i64 = value
 	if rest == 0 { native.StoreU8(native.PointerAdd(buffer, at), 48); at = at - 1}
 	for rest > 0 {
-		let digit int = rest - (rest / 10) * 10
+		let digit i64 = rest - (rest / 10) * 10
 		native.StoreU8(native.PointerAdd(buffer, at), 48 + digit)
 		at = at - 1
 		rest = rest / 10
@@ -52,30 +52,30 @@ fn writeNumber(value int) {
 	call3(native.Symbol("write"), native.Untag(1), native.PointerAdd(buffer, at + 1), native.Untag(31 - at))
 }
 
-fn classes() -> int {
-	let table int = allocate(256)
+fn classes() -> i64 {
+	let table i64 = allocate(256)
 	native.StoreU8(native.PointerAdd(table, 32), 1)
 	native.StoreU8(native.PointerAdd(table, 9), 1)
 	native.StoreU8(native.PointerAdd(table, 10), 1)
 	native.StoreU8(native.PointerAdd(table, 13), 1)
 	native.StoreU8(native.PointerAdd(table, 95), 2)
-	for value := 65; value <= 90; value ++ { native.StoreU8(native.PointerAdd(table, value), 2)}
-	for value := 97; value <= 122; value ++ { native.StoreU8(native.PointerAdd(table, value), 2)}
-	for value := 48; value <= 57; value ++ { native.StoreU8(native.PointerAdd(table, value), 3)}
+	for var value i64 = 65; value <= 90; value ++ { native.StoreU8(native.PointerAdd(table, value), 2)}
+	for var value i64 = 97; value <= 122; value ++ { native.StoreU8(native.PointerAdd(table, value), 2)}
+	for var value i64 = 48; value <= 57; value ++ { native.StoreU8(native.PointerAdd(table, value), 3)}
 	return table
 }
 
 // run executes code until HALT and returns the halting pc.
-fn run(code int, regs int, src int, cls int, tok int, stk int, calls int) -> int {
-	var pc int = 0
-	var depth int = 0
-	var running int = 1
+fn run(code i64, regs i64, src i64, cls i64, tok i64, stk i64, calls i64) -> i64 {
+	var pc i64 = 0
+	var depth i64 = 0
+	var running i64 = 1
 	for running == 1 {
-		let at int = native.PointerAdd(code, pc * 8)
-		let op int = native.LoadU16(at)
-		let a int = native.LoadU16(native.PointerAdd(at, 2))
-		let b int = native.LoadU16(native.PointerAdd(at, 4))
-		let c int = native.LoadU16(native.PointerAdd(at, 6))
+		let at i64 = native.PointerAdd(code, pc * 8)
+		let op i64 = native.LoadU16(at)
+		let a i64 = native.LoadU16(native.PointerAdd(at, 2))
+		let b i64 = native.LoadU16(native.PointerAdd(at, 4))
+		let c i64 = native.LoadU16(native.PointerAdd(at, 6))
 		pc = pc + 1
 		if op < 13 {
 			if op < 7 {
@@ -116,51 +116,51 @@ fn run(code int, regs int, src int, cls int, tok int, stk int, calls int) -> int
 	return pc
 }
 
-fn mix(sum int, value int) -> int {
-	let next int = sum * 31 + value + 7
+fn mix(sum i64, value i64) -> i64 {
+	let next i64 = sum * 31 + value + 7
 	return next - (next / 1000000007) * 1000000007
 }
 
 // Usage: vm CODE BUNDLE REPS CHECK
 fn main() -> i32 {
 	if native.ArgCount() != 5 { return 2}
-	let code int = readFile(native.Arg(1))
-	let bundle int = readFile(native.Arg(2))
+	let code i64 = readFile(native.Arg(1))
+	let bundle i64 = readFile(native.Arg(2))
 	if code == native.Null() { return 3}
 	if bundle == native.Null() { return 3}
-	var reps int = 0
-	let repsText int = native.Arg(3)
-	var reading int = 1
-	var index int = 0
+	var reps i64 = 0
+	let repsText i64 = native.Arg(3)
+	var reading i64 = 1
+	var index i64 = 0
 	for reading == 1 {
-		let digit int = native.LoadU8(native.PointerAdd(repsText, index))
+		let digit i64 = native.LoadU8(native.PointerAdd(repsText, index))
 		if digit == 0 { reading = 0} else { reps = reps * 10 + digit - 48; index = index + 1}
 	}
-	let check int = native.LoadU8(native.Arg(4)) - 48
-	let regs int = allocate(64 * 8)
-	let tok int = allocate(6 * 262146 * 8)
-	let stk int = allocate(256 * 8)
-	let calls int = allocate(256 * 8)
-	let cls int = classes()
-	let program int = native.PointerAdd(code, 8)
-	let files int = load(bundle, 1)
-	var sum int = 0
-	var tokens int = 0
-	for rep := 0; rep < reps; rep ++ {
+	let check i64 = native.LoadU8(native.Arg(4)) - 48
+	let regs i64 = allocate(64 * 8)
+	let tok i64 = allocate(6 * 262146 * 8)
+	let stk i64 = allocate(256 * 8)
+	let calls i64 = allocate(256 * 8)
+	let cls i64 = classes()
+	let program i64 = native.PointerAdd(code, 8)
+	let files i64 = load(bundle, 1)
+	var sum i64 = 0
+	var tokens i64 = 0
+	for var rep = 0; rep < reps; rep ++ {
 		sum = 0
 		tokens = 0
-		var offset int = 2 + files
-		for file := 0; file < files; file ++ {
-			let length int = load(bundle, 2 + file)
-			let src int = native.PointerAdd(bundle, offset * 8)
-			for clear := 0; clear < 64; clear ++ { store(regs, clear, 0)}
+		var offset i64 = 2 + files
+		for var file = 0; file < files; file ++ {
+			let length i64 = load(bundle, 2 + file)
+			let src i64 = native.PointerAdd(bundle, offset * 8)
+			for var clear = 0; clear < 64; clear ++ { store(regs, clear, 0)}
 			store(regs, 1, length)
 			run(program, regs, src, cls, tok, stk, calls)
-			let count int = load(regs, 2)
+			let count i64 = load(regs, 2)
 			if load(regs, 31) != 0 { writeNumber(file); writeNumber(load(regs, 31)); writeNumber(load(regs, 0)); return 4}
 			tokens = tokens + count
 			if check == 1 {
-				for item := 0; item < count * 6; item ++ { sum = mix(sum, load(tok, item))}
+				for var item = 0; item < count * 6; item ++ { sum = mix(sum, load(tok, item))}
 			}
 			offset = offset + (length + 7) / 8
 		}

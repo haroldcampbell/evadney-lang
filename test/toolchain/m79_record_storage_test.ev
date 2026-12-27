@@ -29,7 +29,7 @@ fn TestM79Case7911Reads() { runOutput("7911-reads")}
 // Case 7912: a map key without an entry is not created by a field write.
 fn TestM79Case7912MissingMapKey() {
 	let writes[] text = [] text { "m[\"b\"].N = 3", "m[\"b\"].Inner.N = 3", "set(mut m[\"b\"])"}
-	for index := 0; index < len(writes); index ++ {
+	for var index = 0; index < len(writes); index ++ {
 		fixture_support.WriteText("missing.ev", "module main\ntype P struct { N i32 }\ntype Q struct { N i32 Inner P }\nfn set(q mut Q) { q.N = 4 }\n" +
 		"fn main() -> i32 {\nvar m = map[text]Q{\"a\": Q{N: 1}}\n" + writes[index] + "\nreturn 0 }\n")
 		fixture_support.Run([] text { "build", "-o", "missing.evb", "missing.ev"}, 0)

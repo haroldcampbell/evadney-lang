@@ -5,7 +5,7 @@ use package_fixture
 
 fn stageLocal(project text, order[] text, valueSource text) {
 	fixture_support.Stage("m15/local/ev.json", project + "/ev.json")
-	for i := 0; i < len(order); i ++ {
+	for var i = 0; i < len(order); i ++ {
 		let path text = order[i]
 		var source text = "m15/local/src/" + path
 		if path == "demo/math/value.ev" {
@@ -30,7 +30,7 @@ fn rejectBuild(args[] text, artifact text, diagnostic text) {
 fn TestM15NestedNamespaceOrder() {
 	stageBothOrders("m15/local/src/demo/math/value.ev")
 	let projects[] text = [] text { "local", "reversed"}
-	for i := 0; i < len(projects); i ++ {
+	for var i = 0; i < len(projects); i ++ {
 		let project text = projects[i]
 		fixture_support.Run([] text { "build", "-o", project + ".evb", project}, 0)
 		package_fixture.Require42(project + ".evb")
@@ -41,7 +41,7 @@ fn TestM15NestedNamespaceOrder() {
 fn TestM15DuplicateNamespaceDeclaration() {
 	stageBothOrders("m17/m15/duplicate-value.ev")
 	let projects[] text = [] text { "local", "reversed"}
-	for i := 0; i < len(projects); i ++ {
+	for var i = 0; i < len(projects); i ++ {
 		let project text = projects[i]
 		rejectBuild([] text { "build", "-o", project + ".evb", project}, project + ".evb",
 		"src/demo/math/value.ev:9:4: EV102: duplicate declaration AddTwo")

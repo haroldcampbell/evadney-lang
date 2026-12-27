@@ -5,7 +5,7 @@ use semantic_fixture
 
 fn diff(before text, after text, extra[] text) -> text {
 	var args[] text = [] text { "semantic", "diff", "--before", before + ".json", "--after", after + ".json"}
-	for i := 0; i < len(extra); i ++ {
+	for var i = 0; i < len(extra); i ++ {
 		args = append(args, extra[i])
 	}
 	return fixture_support.Run(args, 0).Stdout
@@ -18,7 +18,7 @@ fn TestM11FingerprintsAndAPIChanges() {
 	let digest text = semantic_fixture.BaseAPI()
 	let projects[] text = [] text { "format", "comment", "body", "signature"}
 	let changes[] text = [] text { "formatting-only", "comment-only", "changed", "signature-and-body"}
-	for i := 0; i < len(projects); i ++ {
+	for var i = 0; i < len(projects); i ++ {
 		let name text = projects[i]
 		let snapshot text = semantic_fixture.Snapshot(name, 0)
 		var expected i32 = 0

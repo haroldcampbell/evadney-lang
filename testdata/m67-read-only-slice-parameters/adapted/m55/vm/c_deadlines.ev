@@ -27,7 +27,7 @@ fn innerOwns() -> i32 {
 fn outerReturns() -> i32 { return innerOwns() + 12}
 
 @complexity("constant") {
-	fn mark(values mut []i32, index int) { values[index] = values[index] + 1}
+	fn mark(values mut []i32, index i64) { values[index] = values[index] + 1}
 }
 
 // Catch arms are skipped; finally and defers run once each.

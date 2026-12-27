@@ -9,7 +9,7 @@ use fixture_support
 fn onVM(source text, name text, arguments[] text) -> test.CommandResult{
 	fixture_support.Run([] text { "build", "-o", name + ".evb", source}, 0)
 	var runArguments[] text = [] text { "run", name + ".evb", "--"}
-	for index := 0; index < len(arguments); index ++ { runArguments = append(runArguments, arguments[index])}
+	for var index = 0; index < len(arguments); index ++ { runArguments = append(runArguments, arguments[index])}
 	return test.RunEv(runArguments)
 }
 
@@ -62,7 +62,7 @@ fn TestM55EQ01AnyTwoOperands() {
 	fixture_support.Stage("m55/eq", "eq")
 	let checked test.CommandResult = test.RunEv([] text { "check", "eq/any_two_operands.ev"})
 	fixture_support.Require(checked.ExitStatus == 1, "check exit " + raw.Decimal(checked.ExitStatus))
-	fixture_support.Require(checked.Stderr == "eq/any_two_operands.ev:8:14: EV102: operator + needs a concrete operand, but both sides are any; convert one first, for example let n int = value\n",
+	fixture_support.Require(checked.Stderr == "eq/any_two_operands.ev:8:14: EV102: operator + needs a concrete operand, but both sides are any; convert one first, for example let n i64 = value\n",
 	"check stderr: " + checked.Stderr)
 }
 
@@ -130,7 +130,7 @@ fn TestM55EQ04IntLiteralContext() {
 
 // checkLiteral checks `let v DECLARATION` in a file of its own, which the
 // formatter could not take, and expects one diagnostic.
-fn checkLiteral(index int, declaration text, expected text) {
+fn checkLiteral(index i64, declaration text, expected text) {
 	let name text = "literal" + raw.Decimal(index) + ".ev"
 	fixture_support.WriteText(name, "module main\n\nfn main() -> i32 {\n\tlet v " + declaration + "\n\treturn 0\n}\n")
 	let checked test.CommandResult = test.RunEv([] text { "check", name})
@@ -142,23 +142,23 @@ fn checkLiteral(index int, declaration text, expected text) {
 // and folding failures in the context's type, are EV102.
 fn TestM55EQ04IntLiteralDiagnostics() {
 	let cases[] text = [] text {
-		"int = 12abc", "14: EV101: invalid digit a in decimal literal 12abc",
-		"int = 0x", "14: EV101: integer literal 0x has no digits",
-		"int = 1__0", "14: EV101: misplaced _ in integer literal 1__0; a single _ may only separate digits",
-		"int = 10_", "14: EV101: misplaced _ in integer literal 10_; a single _ may only separate digits",
-		"int = 0755", "14: EV101: leading zero in integer literal 0755; write 0o755 for octal or 755 for decimal",
-		"int = 0b102", "14: EV101: invalid digit 2 in binary literal 0b102",
-		"[0x10] int", "9: EV101: array length must be a decimal integer",
+		"i64 = 12abc", "14: EV101: invalid digit a in decimal literal 12abc",
+		"i64 = 0x", "14: EV101: integer literal 0x has no digits",
+		"i64 = 1__0", "14: EV101: misplaced _ in integer literal 1__0; a single _ may only separate digits",
+		"i64 = 10_", "14: EV101: misplaced _ in integer literal 10_; a single _ may only separate digits",
+		"i64 = 0755", "14: EV101: leading zero in integer literal 0755; write 0o755 for octal or 755 for decimal",
+		"i64 = 0b102", "14: EV101: invalid digit 2 in binary literal 0b102",
+		"[0x10] i64", "9: EV101: array length must be a decimal integer",
 		"i32 = 0x80000000", "14: EV102: integer literal out of i32 range",
 		"byte = 0x100", "15: EV102: integer literal out of byte range",
 		"i32 = 2147483647 + 1", "14: EV102: constant overflows i32",
-		"int = 9223372036854775807 + 1", "34: EV102: i64 overflow",
-		"int = 1 << 64", "16: EV102: fixed-width shift count out of range",
+		"i64 = 9223372036854775807 + 1", "34: EV102: i64 overflow",
+		"i64 = 1 << 64", "16: EV102: fixed-width shift count out of range",
 		"i64 = 1 << 64", "16: EV102: fixed-width shift count out of range",
 		"= 1 << 40", "12: EV102: fixed-width shift count out of range",
 		"= i64(1 << 40)", "16: EV102: fixed-width shift count out of range",
 	}
-	for index := 0; index < len(cases); index += 2 { checkLiteral(index / 2, cases[index], cases[index + 1])}
+	for var index = 0; index < len(cases); index += 2 { checkLiteral(index / 2, cases[index], cases[index + 1])}
 }
 
 // Arrays (S05 C3, M55-EQ-05): an array's element type name resolves like
@@ -176,12 +176,12 @@ fn TestM55EQ05ArrayLiteralDiagnostics() {
 	let cases[] text = [] text {
 		"[2] i32 = [2] i32 { 1, 2, 3, 4}", "18: EV102: array literal [2]i32 needs exactly 2 elements, found 4",
 		"[2] i32 = [2] i32 { 1}", "18: EV102: array literal [2]i32 needs exactly 2 elements, found 1",
-		"= [3] int { 1, 2}", "10: EV102: array literal [3]i64 needs exactly 3 elements, found 2",
-		"= [2] int {}", "10: EV102: array literal [2]i64 needs exactly 2 elements, found 0",
-		"= [2] int { 0: 1, 1: 2}", "20: EV102: array and slice literal elements take no keys",
-		"= [] int { 2: 7}", "19: EV102: array and slice literal elements take no keys",
+		"= [3] i64 { 1, 2}", "10: EV102: array literal [3]i64 needs exactly 3 elements, found 2",
+		"= [2] i64 {}", "10: EV102: array literal [2]i64 needs exactly 2 elements, found 0",
+		"= [2] i64 { 0: 1, 1: 2}", "20: EV102: array and slice literal elements take no keys",
+		"= [] i64 { 2: 7}", "19: EV102: array and slice literal elements take no keys",
 	}
-	for index := 0; index < len(cases); index += 2 { checkLiteral(100 + index / 2, cases[index], cases[index + 1])}
+	for var index = 0; index < len(cases); index += 2 { checkLiteral(100 + index / 2, cases[index], cases[index + 1])}
 }
 
 // Arrays are values (S05 C5, M55-EQ-05): storing an array from a binding,
@@ -204,15 +204,15 @@ fn TestM55EQ05ZeroArrays() {
 // for every kind of assignment, so check and build agree.
 fn TestM55EQ05ReadOnlyArrays() {
 	let statements[] text = [] text { "a[0] = 7", "a[1] += 1", "a[1]++", "g[1][0] = 9"}
-	for index := 0; index < len(statements); index ++ {
-		checkArrayWrite("let" + raw.Decimal(index) + ".ev", "module main\n\nfn main() -> i32 {\n\tlet a [2]int = [2]int{1, 2}\n" +
-		"\tlet g [2][2]int = [2][2]int{[2]int{1, 2}, [2]int{3, 4}}\n\t" + statements[index] + "\n\treturn i32(a[0] + g[0][0])\n}\n", 6)
-		checkArrayWrite("parameter" + raw.Decimal(index) + ".ev", "module main\n\nfn poke(a [2]int, g [2][2]int) {\n\t" + statements[index] +
-		"\n}\n\nfn main() -> i32 {\n\tpoke([2]int{1, 2}, [2][2]int{[2]int{1, 2}, [2]int{3, 4}})\n\treturn 0\n}\n", 4)
+	for var index = 0; index < len(statements); index ++ {
+		checkArrayWrite("let" + raw.Decimal(index) + ".ev", "module main\n\nfn main() -> i32 {\n\tlet a [2]i64 = [2]i64{1, 2}\n" +
+		"\tlet g [2][2]i64 = [2][2]i64{[2]i64{1, 2}, [2]i64{3, 4}}\n\t" + statements[index] + "\n\treturn i32(a[0] + g[0][0])\n}\n", 6)
+		checkArrayWrite("parameter" + raw.Decimal(index) + ".ev", "module main\n\nfn poke(a [2]i64, g [2][2]i64) {\n\t" + statements[index] +
+		"\n}\n\nfn main() -> i32 {\n\tpoke([2]i64{1, 2}, [2][2]i64{[2]i64{1, 2}, [2]i64{3, 4}})\n\treturn 0\n}\n", 4)
 	}
 }
 
-fn checkArrayWrite(name text, source text, line int) {
+fn checkArrayWrite(name text, source text, line i64) {
 	fixture_support.WriteText(name, source)
 	let checked test.CommandResult = test.RunEv([] text { "check", name})
 	fixture_support.Require(checked.ExitStatus == 1, name + ": check exit " + raw.Decimal(checked.ExitStatus))
@@ -227,21 +227,21 @@ fn TestM55EQ06ByteOverflow() {
 	expect(onVM("eq/byte_overflow.ev", "byte_overflow", [] text {}), fixture_support.ReadFixtureText("eq/byte_overflow.stdout"), "", 0)
 	let failed text = fixture_support.ReadFixtureText("eq/byte_overflow_failure.stdout")
 	let modes[] text = [] text { "add", "subtract", "multiply", "increment", "decrement", "shift", "any", "convert", "negative"}
-	for index := 0; index < len(modes); index ++ {
+	for var index = 0; index < len(modes); index ++ {
 		expect(test.RunEv([] text { "run", "byte_overflow.evb", "--", modes[index]}), failed, "runtime: byte overflow\n", 2)
 	}
 	expect(test.RunEv([] text { "run", "byte_overflow.evb", "--", "count"}), failed, "runtime: fixed-width shift count out of range\n", 2)
 }
 
 fn TestM55EQ06ByteNegation() {
-	fixture_support.WriteText("negate.ev", "module main\n\nfn main() -> i32 {\n\tlet a byte = byte(1)\n\tlet b byte = - a\n\treturn i32(int(b))\n}\n")
+	fixture_support.WriteText("negate.ev", "module main\n\nfn main() -> i32 {\n\tlet a byte = byte(1)\n\tlet b byte = - a\n\treturn i32(i64(b))\n}\n")
 	let checked test.CommandResult = test.RunEv([] text { "check", "negate.ev"})
 	fixture_support.Require(checked.ExitStatus == 1, "check exit " + raw.Decimal(checked.ExitStatus))
 	fixture_support.Require(checked.Stderr == "negate.ev:5:15: EV102: operator - requires a signed integer, not byte\n", "check stderr: " + checked.Stderr)
 }
 
 fn TestM55EQ06ByteLiteralConversion() {
-	fixture_support.WriteText("convert.ev", "module main\n\nfn main() -> i32 {\n\tlet a byte = byte(255)\n\tlet b byte = byte(256)\n\treturn i32(int(a) + int(b))\n}\n")
+	fixture_support.WriteText("convert.ev", "module main\n\nfn main() -> i32 {\n\tlet a byte = byte(255)\n\tlet b byte = byte(256)\n\treturn i32(i64(a) + i64(b))\n}\n")
 	let checked test.CommandResult = test.RunEv([] text { "check", "convert.ev"})
 	fixture_support.Require(checked.ExitStatus == 1, "check exit " + raw.Decimal(checked.ExitStatus))
 	fixture_support.Require(checked.Stderr == "convert.ev:5:20: EV102: integer literal out of byte range\n", "check stderr: " + checked.Stderr)
@@ -274,8 +274,8 @@ fn TestM55EQ03MapKeys() {
 }
 
 fn refusedKey(name text, parameters text, key text, message text) {
-	fixture_support.WriteText(name + ".ev", "module main\n\ntype Point struct {\n\tX int\n}\n\nfn size" + parameters +
-	"() -> int {\n\tlet m map[" + key + "] int = make(map[" + key + "] int)\n\treturn len(m)\n}\n\nfn main() -> i32 { return 0}\n")
+	fixture_support.WriteText(name + ".ev", "module main\n\ntype Point struct {\n\tX i64\n}\n\nfn size" + parameters +
+	"() -> i64 {\n\tlet m map[" + key + "] i64 = make(map[" + key + "] i64)\n\treturn len(m)\n}\n\nfn main() -> i32 { return 0}\n")
 	let checked test.CommandResult = test.RunEv([] text { "check", name + ".ev"})
 	fixture_support.Require(checked.ExitStatus == 1, name + ": check exit " + raw.Decimal(checked.ExitStatus))
 	fixture_support.RequireText(checked.Stderr, "EV102: " + message)

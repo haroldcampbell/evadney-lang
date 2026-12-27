@@ -4,8 +4,8 @@ use fixture_support
 use package_fixture
 use semantic_fixture
 
-fn nextByte(value text, start int, delimiter byte) -> int {
-	var end int = start
+fn nextByte(value text, start i64, delimiter byte) -> i64 {
+	var end i64 = start
 	for end < len(value) && value[end] != delimiter {
 		end ++
 	}
@@ -21,17 +21,17 @@ fn stageCorpus(root text) {
 	fixture_support.Stage("m61/615-diagnostics/generic-restriction.ev",
 	root + "/m61/615-diagnostics/generic-restriction.ev")
 	let noModule[] text = raw.ListFiles(root + "/conformance", ".ev")
-	for i := 0; i < len(noModule); i ++ {
+	for var i = 0; i < len(noModule); i ++ {
 		let source text = fixture_support.ReadFixtureText(noModule[i])
 		fixture_support.WriteText(noModule[i], "module main\n" + source)
 	}
 	let historical[] text = raw.ListFiles(root + "/m2", ".ev")
-	let prefix int = len(root) + len("/m2/")
-	for i := 0; i < len(historical); i ++ {
+	let prefix i64 = len(root) + len("/m2/")
+	for var i = 0; i < len(historical); i ++ {
 		let path text = historical[i]
 		if len(path) > prefix && path[prefix] >= '0' && path[prefix] <= '9' {
 			let source text = fixture_support.ReadFixtureText(path)
-			let firstLine int = nextByte(source, 0, '\n')
+			let firstLine i64 = nextByte(source, 0, '\n')
 			fixture_support.Require(firstLine < len(source), "missing module line in " + path)
 			fixture_support.WriteText(path, "module main" + source[firstLine:])
 		}
@@ -40,8 +40,8 @@ fn stageCorpus(root text) {
 
 fn splitRow(row text) -> [] text {
 	var fields[] text = [] text {}
-	var start int = 0
-	for i := 0; i < len(row); i ++ {
+	var start i64 = 0
+	for var i = 0; i < len(row); i ++ {
 		if row[i] == '|' {
 			fields = append(fields, row[start: i])
 			start = i + 1
@@ -71,7 +71,7 @@ fn TestM61BFrontendSummary() {
 	test.Assert(len(artifact) > 52)
 	let ir text = text(artifact[52:])
 	let markers[] text = [] text { "package main", "func ", "go/ast", "go/parser", "go/types"}
-	for i := 0; i < len(markers); i ++ {
+	for var i = 0; i < len(markers); i ++ {
 		fixture_support.Require(!raw.TextContains(ir, markers[i]), "unexpected implementation marker in ABF: " + markers[i])
 	}
 }
@@ -84,9 +84,9 @@ fn abf3Digests() -> map[text] text {
 	fixture_support.Stage("m55/a3/accepted-abf3.tsv", "accepted-abf3.tsv")
 	let rows text = fixture_support.ReadFixtureText("accepted-abf3.tsv")
 	let digests map[text] text = make(map[text] text)
-	var row int = 0
+	var row i64 = 0
 	for row < len(rows) {
-		let end int = nextByte(rows, row, '\n')
+		let end i64 = nextByte(rows, row, '\n')
 		let fields[] text = splitRow(rows[row: end])
 		fixture_support.Require(len(fields) == 2, "invalid ABF v3 accepted artifact row")
 		digests[fields[0]] = fields[1]
@@ -101,9 +101,9 @@ fn TestM61BPortableArtifactEquivalence() {
 	fixture_support.Stage("m61/622-equivalence/accepted-positive.tsv", "accepted.tsv")
 	let abf3 map[text] text = abf3Digests()
 	let accepted text = fixture_support.ReadFixtureText("accepted.tsv")
-	var row int = 0
+	var row i64 = 0
 	for row < len(accepted) {
-		let end int = nextByte(accepted, row, '\n')
+		let end i64 = nextByte(accepted, row, '\n')
 		let fields[] text = splitRow(accepted[row: end])
 		fixture_support.Require(len(fields) == 2, "invalid accepted artifact row")
 		var relative text = "m2/" + fields[0] + ".ev"
@@ -156,7 +156,7 @@ fn TestM61BPackageDriverAndPublication() {
 	test.Assert(fixture_support.ReadFixtureText("existing.evb") == "preserve\n")
 	let files, listed = raw.ListTree(".")
 	test.Assert(listed)
-	for i := 0; i < len(files); i ++ {
+	for var i = 0; i < len(files); i ++ {
 		fixture_support.Require(!raw.TextContains(files[i], ".ev-"), "publication staging file leaked: " + files[i])
 	}
 }

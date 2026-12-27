@@ -14,7 +14,7 @@ fn show(event trace.Event) {
 
 @rejected_scopes("memory.gc") {
 	fn Critical() {
-		for index := 0; index < 5; index ++ {
+		for var index i64 = 0; index < 5; index ++ {
 			store.Read(authority.Capability{}, "m66-a")
 		}
 	}

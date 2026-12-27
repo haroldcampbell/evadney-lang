@@ -25,7 +25,7 @@ fn sourceFile(root text, relative text) -> (text, bool) {
 	let parts, status = text.Split(relative, "/", 32)
 	if status != text.EditStatus.Ok{ return "", false}
 	var input text = root
-	for i := 0; i < len(parts); i ++ {
+	for var i = 0; i < len(parts); i ++ {
 		if parts[i] == "" || parts[i] == "." || parts[i] == ".." { return "", false}
 		input = path.Join(input, parts[i])
 		let info, observed = fs.Metadata(input)
@@ -52,10 +52,10 @@ fn stageInputs(root text, stage text) -> bool {
 	if status != fs.ReadStatus.Ok{ return failed("cannot read active-source manifest")}
 	let lines, split = text.Split(manifest, "\n", 4096)
 	if split != text.EditStatus.Ok{ return failed("active-source manifest exceeds limit")}
-	for i := 0; i < len(lines); i ++ {
+	for var i = 0; i < len(lines); i ++ {
 		let line text = text.Trim(lines[i])
 		if line == "" || text.HasPrefix(line, "#") { continue}
-		let arrow int = text.Index(line, " -> ")
+		let arrow i64 = text.Index(line, " -> ")
 		if arrow <= 0 { return failed("invalid active-source entry " + line)}
 		let relative text = line[: arrow]
 		let input, valid = sourceFile(root, relative)
@@ -69,7 +69,7 @@ fn stageInputs(root text, stage text) -> bool {
 	let names[] text = [] text { "toolchain/active-sources.txt", "toolchain/host-abi.json",
 		"toolchain/release/VERSION.json", "toolchain/release/PROVENANCE.md", "toolchain/release/LICENSE-NOTICE"}
 	let aliases[] text = [] text { "ACTIVE-SOURCES.txt", "HOST-ABI.json", "VERSION.json", "PROVENANCE.md", "LICENSE-NOTICE"}
-	for i := 0; i < len(names); i ++ {
+	for var i = 0; i < len(names); i ++ {
 		if ! stageFile(path.Join(stage, names[i]), path.Join(stage, aliases[i])) { return false}
 	}
 	return true
@@ -93,7 +93,7 @@ fn checksums(stage text) -> bool {
 	let files, listed = fs.ListTree(stage, 4096)
 	if listed != fs.Status.Ok{ return failed("cannot enumerate staged files")}
 	var records[] text = [] text {}
-	for i := 0; i < len(files); i ++ {
+	for var i = 0; i < len(files); i ++ {
 		let digest, hashed = hash.SHA256File(path.Join(stage, files[i]), 16777216)
 		if hashed != fs.ReadStatus.Ok{ return failed("cannot hash " + files[i])}
 		let hex, encoded = hash.LowerHex(digest)

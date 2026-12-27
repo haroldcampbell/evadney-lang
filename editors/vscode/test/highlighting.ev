@@ -16,8 +16,8 @@ fn increment(value i32) -> i32 {
 	return value + 1
 }
 
-fn total(values ...i32) -> int {
-	let each fn(...i32) -> int = total
+fn total(values ...i32) -> i64 {
+	let each fn(...i32) -> i64 = total
 	return len([] i32 { values...})
 }
 

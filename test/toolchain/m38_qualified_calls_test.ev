@@ -225,7 +225,7 @@ fn rejectValue(path text, token text, message text) {
 fn TestM38Case3814UnresolvedValueNames() {
 	stage("3814")
 	let files[] text = [] text { "concat.ev", "let.ev", "argument.ev", "return.ev", "condition.ev", "arithmetic.ev"}
-	for index := 0; index < len(files); index ++ {
+	for var index = 0; index < len(files); index ++ {
 		rejectValue(files[index], "missing", "unresolved name missing")
 	}
 }

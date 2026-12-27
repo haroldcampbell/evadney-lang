@@ -1,8 +1,8 @@
 module main
 
 type State struct {
-	Values map[text] int
-	Items[] int
+	Values map[text] i64
+	Items[] i64
 }
 
 fn load(state mut State) {
@@ -15,7 +15,7 @@ fn load(state mut State) {
 }
 
 fn main() -> i32 {
-	var state State = State{ Values: make(map[text] int), Items: [] int {}}
+	var state State = State{ Values: make(map[text] i64), Items: [] i64 {}}
 	load(mut state)
 	return i32(len(state.Items)) + i32(state.Items[0]) - 1
 }

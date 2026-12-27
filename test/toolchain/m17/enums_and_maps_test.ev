@@ -9,7 +9,7 @@ fn verify(condition bool, message text) {
 
 fn run(args[] text, extra[] text, expected i32) -> test.CommandResult{
 	var environment[] text = [] text { "LC_ALL=C", "LANG=C", "EV_COMPILER_CACHE", "EV_COMPILER_TRACE", "EV_STDLIB"}
-	for i := 0; i < len(extra); i ++ {
+	for var i = 0; i < len(extra); i ++ {
 		environment = append(environment, extra[i])
 	}
 	let result test.CommandResult = test.RunEvWith(test.Command{ Args: args[:], Environment: environment})
@@ -33,12 +33,12 @@ fn diagnostic(path text, message text, syntaxAllowed bool) {
 	verify(rejected.Stdout == "" && raw.TextContains(rejected.Stderr, message), "missing diagnostic: " + rejected.Stderr)
 	let prefix text = path + ":"
 	var span bool = false
-	for i := 0; i + len(prefix) < len(rejected.Stderr) && ! span; i ++ {
+	for var i = 0; i + len(prefix) < len(rejected.Stderr) && ! span; i ++ {
 		if rejected.Stderr[i: i + len(prefix)] == prefix {
-			let begin int = i + len(prefix)
-			let lineEnd int = digits(rejected.Stderr, begin)
-			let columnStart int = lineEnd + 1
-			let colEnd int = digits(rejected.Stderr, columnStart)
+			let begin i64 = i + len(prefix)
+			let lineEnd i64 = digits(rejected.Stderr, begin)
+			let columnStart i64 = lineEnd + 1
+			let colEnd i64 = digits(rejected.Stderr, columnStart)
 			if lineEnd > begin && colEnd > columnStart && colEnd + 8 <= len(rejected.Stderr) && rejected.Stderr[lineEnd] == ':' {
 				let code text = rejected.Stderr[colEnd: colEnd + 8]
 				span = code == ": EV102:" || (syntaxAllowed && code == ": EV101:")
@@ -48,8 +48,8 @@ fn diagnostic(path text, message text, syntaxAllowed bool) {
 	verify(span, "diagnostic lacks a source span: " + rejected.Stderr)
 }
 
-fn digits(source text, start int) -> int {
-	var end int = start
+fn digits(source text, start i64) -> i64 {
+	var end i64 = start
 	for end < len(source) && source[end] >= '0' && source[end] <= '9' {
 		end ++
 	}
@@ -88,7 +88,7 @@ fn TestM65EnumDeclarationsAndDiagnostics() {
 fn TestM65EnumCacheAndBackingValueAPI() {
 	test.Assert(test.StageFixture("m65/644-cache", "graphs"))
 	let names[] text = [] text { "variant", "backing", "transitive"}
-	for i := 0; i < len(names); i ++ {
+	for var i = 0; i < len(names); i ++ {
 		let graph text = "graphs/" + names[i]
 		let cache text = "EV_COMPILER_CACHE=" + graph + "/cache"
 		let args[] text = [] text { "check", graph + "/main.ev"}
@@ -108,7 +108,7 @@ fn TestM65EnumCacheAndBackingValueAPI() {
 	run(check, [] text {}, 0)
 	let source text = text(contents("project/src/sizing/sizing.ev"))
 	let match text = "Medium: 10"
-	var offset int = 0
+	var offset i64 = 0
 	for offset + len(match) <= len(source) && source[offset: offset + len(match)] != match {
 		offset ++
 	}
@@ -119,13 +119,13 @@ fn TestM65EnumCacheAndBackingValueAPI() {
 }
 
 // markers counts comma-ok map reads: MAPGETOK instructions (M55 A3).
-fn markers(path text, count int) {
+fn markers(path text, count i64) {
 	let listed test.CommandResult = test.RunEv([] text { "inspect", path})
 	verify(listed.ExitStatus == 0, "ev inspect " + path + ": " + listed.Stderr)
 	let artifact text = listed.Stdout
 	let needle text = " MAPGETOK "
-	var found int = 0
-	for i := 0; i + len(needle) <= len(artifact); i ++ {
+	var found i64 = 0
+	for var i = 0; i + len(needle) <= len(artifact); i ++ {
 		if artifact[i: i + len(needle)] == needle {
 			found ++
 		}

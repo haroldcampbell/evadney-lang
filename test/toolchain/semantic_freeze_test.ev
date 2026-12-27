@@ -31,7 +31,7 @@ fn TestM12FreezeAndAPIVerdicts() {
 	let digest text = semantic_fixture.Digest(freezeBaseline())
 	let apiDigest text = semantic_fixture.BaseAPI()
 	let projects[] text = [] text { "base", "format", "comment", "body", "signature"}
-	for i := 0; i < len(projects); i ++ {
+	for var i = 0; i < len(projects); i ++ {
 		let project text = projects[i]
 		if project != "base" {
 			semantic_fixture.Snapshot(project, 0)

@@ -82,9 +82,9 @@ fn modeledUnsafeKey() -> text {
 	digest("source/right/module.ev") + digest("source/sibling/module.ev")
 }
 
-fn count(source text, needle text) -> int {
-	var result int = 0
-	for index := 0; index + len(needle) <= len(source); index ++ {
+fn count(source text, needle text) -> i64 {
+	var result i64 = 0
+	for var index = 0; index + len(needle) <= len(source); index ++ {
 		if source[index: index + len(needle)] == needle { result ++}
 	}
 	return result
@@ -148,7 +148,7 @@ fn TestM50CacheIntegrityAndOptions() {
 	command([] text { "build", "--hints", "off", "-o", "option.evb", "source/main.ev"},
 	[] text { "EV_STDLIB", "EV_COMPILER_CACHE=cache", "EV_COMPILER_TRACE=option.jsonl"}, 0)
 	require(count(read("option.jsonl"), "\"cache\":\"miss\"") == 5, "build option did not invalidate checked results")
-	for index := 0; index < 260; index ++ {
+	for var index i64 = 0; index < 260; index ++ {
 		require(raw.AtomicWrite("cache/junk-" + raw.Decimal(index), [] byte("not an entry\n")), "could not stage eviction fixture")
 	}
 	// Storing entries applies the bound.
@@ -226,8 +226,8 @@ fn rejectAt(label text, target text, cached[] text, clean[] text) -> text {
 	return warm.Stderr
 }
 
-fn indexOf(source text, needle text) -> int {
-	for index := 0; index + len(needle) <= len(source); index ++ {
+fn indexOf(source text, needle text) -> i64 {
+	for var index = 0; index + len(needle) <= len(source); index ++ {
 		if source[index: index + len(needle)] == needle { return index}
 	}
 	return-1
@@ -235,10 +235,10 @@ fn indexOf(source text, needle text) -> int {
 
 fn disposition(trace text, unit text) -> text {
 	let marker text = "{\"unit\":\"" + unit + "\",\"analysis\":\""
-	let start int = indexOf(trace, marker)
+	let start i64 = indexOf(trace, marker)
 	if start < 0 { raw.TestFail("trace has no unit " + unit + "\n" + trace); return ""}
 	let rest text = trace[start + len(marker):]
-	let cacheAt int = indexOf(rest, "\"cache\":\"")
+	let cacheAt i64 = indexOf(rest, "\"cache\":\"")
 	require(cacheAt >= 0, "trace line for " + unit + " has no cache disposition")
 	let tail text = rest[cacheAt + 9:]
 	return tail[: indexOf(tail, "\"")]
@@ -339,7 +339,7 @@ fn TestM50ConcurrentReadOnlyAndFormat() {
 	require(raw.TextContains(read("format.jsonl"), "\"reason\":\"corrupt-quarantined\""), "superseded entry was accepted")
 	let current, currentOK = raw.ListTree("cache")
 	require(currentOK, "could not list cache")
-	for index := 0; index < len(current); index ++ {
+	for var index = 0; index < len(current); index ++ {
 		if current[index][: 1] != "." {
 			require(raw.AtomicWrite("cache/" + current[index], [] byte("truncated")), "could not corrupt entry")
 			break
@@ -392,7 +392,7 @@ fn TestM50BundleFallbackReasons() {
 	require(raw.AtomicWrite("valid/" + entries[0], seed), "could not stage valid bundle")
 	let names[] text = [] text { "absent", "invalid", "valid"}
 	let reasons[] text = [] text { "bundle-absent", "bundle-invalid", "precomputed"}
-	for index := 0; index < len(names); index ++ {
+	for var index = 0; index < len(names); index ++ {
 		let name text = names[index]
 		command([] text { "build", "-o", name + ".evb", "source/main.ev"},
 		[] text { "EV_STDLIB", "EV_COMPILER_BUNDLE=" + name, "EV_COMPILER_CACHE=" + name + "-cache", "EV_COMPILER_TRACE=" + name + ".jsonl"}, 0)

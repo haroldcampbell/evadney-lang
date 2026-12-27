@@ -2,7 +2,7 @@ module main
 use std.cli
 
 type Counter struct {
-	Count int
+	Count i64
 }
 
 type State struct {

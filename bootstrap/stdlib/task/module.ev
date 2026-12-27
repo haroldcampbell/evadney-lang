@@ -25,25 +25,25 @@ type I32Step struct {
 }
 
 type Scope struct {
-	State[] int
+	State[] i64
 	Tasks[] I32Task
-	Failures[] int
-	FailureState[] int
+	Failures[] i64
+	FailureState[] i64
 }
 
 type I32Task struct {
 	Work fn() -> I32Step
-	State[] int
-	Owner[] int
-	Ordinal int
-	Failures[] int
-	FailureState[] int
+	State[] i64
+	Owner[] i64
+	Ordinal i64
+	Failures[] i64
+	FailureState[] i64
 }
 
-fn NewScope(maxLive int) -> (Scope, Status) {
+fn NewScope(maxLive i64) -> (Scope, Status) {
 	if maxLive < 0 || maxLive > 1024 { return Scope{}, Status.Limit}
-	return Scope{ State: [] int { maxLive, 0, 0, 0, 0, 0}, Tasks: make([] I32Task, maxLive),
-		Failures: make([] int, maxLive), FailureState: [] int { 0}}, Status.Ok
+	return Scope{ State: [] i64 { maxLive, 0, 0, 0, 0, 0}, Tasks: make([] I32Task, maxLive),
+		Failures: make([] i64, maxLive), FailureState: [] i64 { 0}}, Status.Ok
 }
 
 fn StartI32(scope Scope, work fn() -> i32) -> (I32Task, Status) {
@@ -66,17 +66,17 @@ fn StartSteppedI32(scope Scope, work fn() -> I32Step) -> (I32Task, Status) {
 	if scope.State[4] != 0 { return I32Task{}, Status.OutOfScope}
 	if scope.State[2] != 0 { return I32Task{}, Status.Cancelled}
 	if scope.State[1] >= scope.State[0]{ return I32Task{}, Status.Limit}
-	var slot int =-1
-	for index := 0; index < len(scope.Tasks); index ++ {
+	var slot i64 =-1
+	for var index = 0; index < len(scope.Tasks); index ++ {
 		if len(scope.Tasks[index].State) == 0 || scope.Tasks[index].State[0] == 5 {
 			slot = index
 			break
 		}
 	}
 	if slot < 0 { return I32Task{}, Status.Limit}
-	let ordinal int = scope.State[5]
+	let ordinal i64 = scope.State[5]
 	scope.State[5] ++
-	let task I32Task = I32Task{ Work: work, State: [] int { 0, 0, 0}, Owner: scope.State,
+	let task I32Task = I32Task{ Work: work, State: [] i64 { 0, 0, 0}, Owner: scope.State,
 		Ordinal: ordinal, Failures: scope.Failures, FailureState: scope.FailureState}
 	scope.Tasks[slot] = task
 	scope.State[1] ++
@@ -87,8 +87,8 @@ fn DriveOne(scope Scope) -> Status{
 	if len(scope.State) != 6 || len(scope.Tasks) != scope.State[0]{ return Status.Deadlock}
 	if scope.State[4] != 0 { return Status.OutOfScope}
 	if scope.State[2] != 0 { return Status.Cancelled}
-	for offset := 0; offset < len(scope.Tasks); offset ++ {
-		let index int = (scope.State[3] + offset) % len(scope.Tasks)
+	for var offset = 0; offset < len(scope.Tasks); offset ++ {
+		let index i64 = (scope.State[3] + offset) % len(scope.Tasks)
 		let task I32Task = scope.Tasks[index]
 		if len(task.State) == 3 && task.State[0] == 0 {
 			task.State[0] = 1
@@ -113,7 +113,7 @@ fn DriveOne(scope Scope) -> Status{
 			} else if result.Next == Step.Yield{
 				task.State[0] = 0
 			} else {
-				task.State[1] = int(result.Value)
+				task.State[1] = i64(result.Value)
 				if result.Next == Step.Error{ task.State[2] = 1}
 				task.State[0] = 2
 			}
@@ -129,7 +129,7 @@ fn JoinI32(task I32Task) -> (i32, Status) {
 	if task.Owner[4] != 0 { return 0, Status.OutOfScope}
 	if task.State[0] == 5 { return 0, Status.AlreadyJoined}
 	if task.State[0] == 0 { return 0, Status.Deadlock}
-	let phase int = task.State[0]
+	let phase i64 = task.State[0]
 	let value i32 = i32(task.State[1])
 	task.State[0] = 5
 	if task.Owner[1] > 0 { task.Owner[1] --}
@@ -145,7 +145,7 @@ fn JoinResultI32(task I32Task) -> (Result<i32, i32>, Status) {
 	if task.Owner[4] != 0 { return Err(0), Status.OutOfScope}
 	if task.State[0] == 5 { return Err(0), Status.AlreadyJoined}
 	if task.State[0] == 0 { return Err(0), Status.Deadlock}
-	let phase int = task.State[0]
+	let phase i64 = task.State[0]
 	let value i32 = i32(task.State[1])
 	let isError bool = task.State[2] != 0
 	task.State[0] = 5
@@ -160,11 +160,11 @@ fn JoinResultI32(task I32Task) -> (Result<i32, i32>, Status) {
 fn Run(scope Scope) -> Status{
 	if len(scope.State) != 6 { return Status.Deadlock}
 	if scope.State[4] != 0 { return Status.OutOfScope}
-	var waiting int = 0
+	var waiting i64 = 0
 	for {
 		var pending bool = false
-		var pendingCount int = 0
-		for index := 0; index < len(scope.Tasks); index ++ {
+		var pendingCount i64 = 0
+		for var index = 0; index < len(scope.Tasks); index ++ {
 			if len(scope.Tasks[index].State) == 3 && scope.Tasks[index].State[0] == 0 {
 				pending = true
 				pendingCount ++
@@ -178,7 +178,7 @@ fn Run(scope Scope) -> Status{
 		} else if status == Status.Ok{
 			waiting = 0
 		} else if status == Status.Failed{
-			for index := 0; index < len(scope.Tasks); index ++ {
+			for var index = 0; index < len(scope.Tasks); index ++ {
 				if len(scope.Tasks[index].State) == 3 && scope.Tasks[index].State[0] == 0 {
 					scope.Tasks[index].State[0] = 4
 				}
@@ -194,7 +194,7 @@ fn Run(scope Scope) -> Status{
 fn Cancel(scope Scope) {
 	if len(scope.State) == 6 && scope.State[4] == 0 {
 		scope.State[2] = 1
-		for index := 0; index < len(scope.Tasks); index ++ {
+		for var index = 0; index < len(scope.Tasks); index ++ {
 			if len(scope.Tasks[index].State) == 3 && scope.Tasks[index].State[0] == 0 {
 				scope.Tasks[index].State[0] = 4
 			}
@@ -202,7 +202,7 @@ fn Cancel(scope Scope) {
 	}
 }
 
-fn Live(scope Scope) -> int {
+fn Live(scope Scope) -> i64 {
 	if len(scope.State) != 6 { return 0}
 	return scope.State[1]
 }
@@ -212,7 +212,7 @@ fn Cancelled(scope Scope) -> bool { return len(scope.State) != 6 || scope.State[
 fn End(scope Scope) -> Status{
 	if len(scope.State) != 6 || scope.State[4] != 0 { return Status.OutOfScope}
 	let outcome Status = Run(scope)
-	for index := 0; index < len(scope.Tasks); index ++ {
+	for var index = 0; index < len(scope.Tasks); index ++ {
 		if len(scope.Tasks[index].State) == 3 && scope.Tasks[index].State[0] != 5 {
 			scope.Tasks[index].State[0] = 5
 		}
@@ -222,19 +222,19 @@ fn End(scope Scope) -> Status{
 	return outcome
 }
 
-fn FailureOrder(scope Scope) -> [] int {
-	if len(scope.FailureState) != 1 || len(scope.Failures) != len(scope.Tasks) { return[] int {}}
-	let count int = scope.FailureState[0]
-	let result[] int = make([] int, count)
+fn FailureOrder(scope Scope) -> [] i64 {
+	if len(scope.FailureState) != 1 || len(scope.Failures) != len(scope.Tasks) { return[] i64 {}}
+	let count i64 = scope.FailureState[0]
+	let result[] i64 = make([] i64, count)
 	copy(result, scope.Failures[: count])
 	return result
 }
 
 fn recordFailure(task I32Task) {
 	if len(task.FailureState) == 1 && len(task.Failures) > 0 {
-		var count int = task.FailureState[0]
+		var count i64 = task.FailureState[0]
 		if count < len(task.Failures) {
-			var position int = count
+			var position i64 = count
 			for position > 0 && task.Failures[position - 1] > task.Ordinal{
 				task.Failures[position] = task.Failures[position - 1]
 				position --

@@ -6,7 +6,7 @@ use compiler.diagnostics
 fn requireRecordWrite(context mut SemanticContext, target BodyNode) {
 	let root BodyNode = recordRoot(target)
 	if ! context.Program.RecordsAudit && root.Kind == "name" && root.Checked != nil && context.Program.Records[root.Checked.Type]{
-		let index int = findBinding(context, root.Token.Value)
+		let index i64 = findBinding(context, root.Token.Value)
 		if index >= 0 {
 			let binding BindingInfo = context.Bindings[index]
 			if ! binding.Mutable && ! binding.WriteGrant{
@@ -43,7 +43,7 @@ fn recordGrant(context mut SemanticContext, argument BodyNode, previous[] text) 
 	let root, path = recordPlace(argument)
 	let span ExpressionInfo = ExpressionInfo{ Start: argument.MutStart, End: argument.End}
 	let name text = root.Token.Value
-	let index int = findBinding(context, name)
+	let index i64 = findBinding(context, name)
 	let detail diagnostics.Detail = diagnostics.Detail{ Kind: "record.permission.place"}
 	if root.Kind != "name" || root.Checked == nil || index < 0 {
 		rejectType(mut context, span, "mut requires a writable record place", detail)
@@ -57,7 +57,7 @@ fn recordGrant(context mut SemanticContext, argument BodyNode, previous[] text) 
 			rejectType(mut context, span, message, detail)
 		} else {
 			let key text = root.Checked.Binding + "." + path
-			for at := 0; at < len(previous); at ++ {
+			for var at = 0; at < len(previous); at ++ {
 				if hasPrefix(key, previous[at]) || hasPrefix(previous[at], key) {
 					rejectType(mut context, span, name + " is passed as mut twice in one call", diagnostics.Detail{ Kind: "record.permission.overlap"})
 					break

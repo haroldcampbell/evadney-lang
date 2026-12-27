@@ -54,7 +54,7 @@ fn RunEvPair(first Command, second Command) -> (CommandResult, CommandResult) {
 	commandResult(secondOut, secondErr, secondStatus, secondOutcome)
 }
 
-fn commandResult(stdout text, stderr text, status int, outcome int) -> CommandResult{
+fn commandResult(stdout text, stderr text, status i64, outcome i64) -> CommandResult{
 	var result CommandOutcome = CommandOutcome.LaunchFailed
 	if outcome == 0 { result = CommandOutcome.Exited}
 	if outcome == 2 { result = CommandOutcome.Signaled}
@@ -71,6 +71,6 @@ fn WorkspaceExists(path text) -> bool {
 	return raw.TestWorkspaceExists(path)
 }
 
-fn SetWorkspaceMode(path text, mode int) -> bool {
+fn SetWorkspaceMode(path text, mode i64) -> bool {
 	return raw.TestSetWorkspaceMode(path, mode)
 }

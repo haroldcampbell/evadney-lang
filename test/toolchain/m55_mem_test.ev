@@ -15,7 +15,7 @@ fn onVM(name text, arguments[] text, environment[] text) -> test.CommandResult{
 		fixture_support.Run([] text { "build", "-o", name + ".evb", "mem/" + name + ".ev"}, 0)
 	}
 	var runArguments[] text = [] text { "run", name + ".evb", "--"}
-	for index := 0; index < len(arguments); index ++ { runArguments = append(runArguments, arguments[index])}
+	for var index = 0; index < len(arguments); index ++ { runArguments = append(runArguments, arguments[index])}
 	return test.RunEvWith(test.Command{ Args: runArguments, Environment: environment[:]})
 }
 
@@ -52,13 +52,13 @@ fn TestM55Case5508PackedLayout() {
 }
 
 // numberAfter reads the decimal number that follows marker in report.
-fn numberAfter(report text, marker text) -> int {
-	var at int = text.Index(report, marker)
+fn numberAfter(report text, marker text) -> i64 {
+	var at i64 = text.Index(report, marker)
 	fixture_support.Require(at >= 0, "no \"" + marker + "\" in " + report)
 	at = at + len(marker)
-	var number int = 0
+	var number i64 = 0
 	for at < len(report) && report[at] >= '0' && report[at] <= '9' {
-		number = number * 10 + int(report[at] - '0')
+		number = number * 10 + i64(report[at] - '0')
 		at ++
 	}
 	return number
@@ -95,10 +95,10 @@ fn TestM55Case5509Collector() {
 
 // mapOf is the reference map line ev inspect prints for a function.
 fn mapOf(listing text, name text) -> text {
-	var at int = text.Index(listing, " " + name + " params ")
+	var at i64 = text.Index(listing, " " + name + " params ")
 	fixture_support.Require(at >= 0, "no function " + name + " in\n" + listing)
 	at = at + text.Index(listing[at:], "\n") + 1
-	let end int = at + text.Index(listing[at:], "\n")
+	let end i64 = at + text.Index(listing[at:], "\n")
 	return text.Trim(listing[at: end])
 }
 
@@ -114,8 +114,8 @@ fn TestM55ReferenceMaps() {
 	let run test.CommandResult = onVM("e_maps", [] text {}, [] text { "EV_VM_HEAP=trace", "EV_VM_GC=stress"})
 	fixture_support.Require(run.ExitStatus == 0, "e_maps: exit " + raw.Decimal(run.ExitStatus) + ": " + run.Stderr)
 	fixture_support.RequireText(run.Stdout, "9900 n:42 1000007 2890\n")
-	var holding int = 0
-	var collections int = 0
+	var holding i64 = 0
+	var collections i64 = 0
 	var rest text = run.Stderr
 	for text.HasPrefix(rest, "gc ") {
 		collections ++

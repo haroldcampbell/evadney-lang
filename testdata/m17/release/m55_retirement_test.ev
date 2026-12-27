@@ -22,12 +22,12 @@ fn TestM55EQ03WalkerStaysRetired() {
 	test.Assert(test.StageFixture("toolchain", "sources/toolchain"))
 	let paths, listed = raw.ListTree("sources")
 	test.Assert(listed)
-	var scanned int = 0
-	for index := 0; index < len(paths); index ++ {
+	var scanned i64 = 0
+	for var index = 0; index < len(paths); index ++ {
 		let source, read = raw.ReadText("sources/" + paths[index], 1048576)
 		if ! read { raw.TestFail("could not read " + paths[index])}
 		let terms[] text = retired()
-		for term := 0; term < len(terms); term ++ {
+		for var term = 0; term < len(terms); term ++ {
 			if raw.TextContains(source, terms[term]) { raw.TestFail(paths[index] + " contains " + terms[term])}
 		}
 		scanned ++

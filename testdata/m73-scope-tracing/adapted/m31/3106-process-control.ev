@@ -20,7 +20,7 @@ fn run(grant authority.Capability, directory text) -> bool {
 	let delay process.Request = process.Request{ Executable: "/bin/sleep", Directory: directory,
 		Args: [] text { "10"}, Environment: [] text {}, TimeoutMS: 1000,
 		Stdout: process.StreamMode.Discard, Stderr: process.StreamMode.Discard, StdoutBytes: 0, StderrBytes: 0}
-	let polls[] int = [] int { 0}
+	let polls[] i64 = [] i64 { 0}
 	let result process.Result = process.RunControlled(grant, delay, [] byte {}, fn() -> bool {
 		polls[0] ++
 		return polls[0] == 2

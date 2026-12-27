@@ -2,8 +2,8 @@ module main
 use std.cli
 
 fn main() -> i32 {
-	let values[] int = make([] int, 3)
-	var index int = 0
+	let values[] i64 = make([] i64, 3)
+	var index i64 = 0
 	for index < 5 {
 		values[index] = index
 		cli.Out("stored " + text(index) + "\n")

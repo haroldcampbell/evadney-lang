@@ -6,7 +6,7 @@ type Job enum { Idle Run(work fn(i32) -> i32, big i64, on bool, b byte)}
 type Out enum { Fine(r Result<i32, text>) Any(v any)}
 fn name(e shapes.Entry) -> text { match e { None{ return "-"} Held(team, at) { return $"${team.Name}${at[0]}"}}}
 fn change(s mut Slot) { s.Entry = shapes.Entry.None}
-fn churn() -> i32 { var n i32 = 0 for i := 0; i < 200000; i ++ { let t = $"x${i}" n += len(t)} return n}
+fn churn() -> i32 { var n i32 = 0 for var i i64 = 0; i < 200000; i ++ { let t = $"x${i}" n += i32(len(t))} return n}
 fn risky(n i32) -> i32 { if n > 1 { throw shapes.Entry.Held(shapes.Team{ Name: "boom"}, [2] i32 { 7, 7})} return n}
 fn main() -> i32 {
 	var team = shapes.Team{ Name: "a"}
@@ -35,6 +35,6 @@ fn main() -> i32 {
 	match Out.Any(12) { Any(x) { let n i32 = x cli.Out($"${n}\n")} default {}}
 	let f = fn() -> text { return name(e)}
 	cli.Out($"${f()}\n")
-	for i := 0; i < 3; i ++ { match e { Held(_, at) { if i == 1 { continue} cli.Out($"${at[1] + i}\n")} None{ break}}}
+	for var i = 0; i < 3; i ++ { match e { Held(_, at) { if i == 1 { continue} cli.Out($"${at[1] + i}\n")} None{ break}}}
 	return 0
 }

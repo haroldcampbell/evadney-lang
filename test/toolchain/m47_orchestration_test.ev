@@ -99,7 +99,7 @@ fn TestM47Case4709WorkerExperimentDecision() {
 
 fn asyncRun(mode text, directory text, extra[] text) -> test.CommandResult{
 	var args[] text = [] text { "run", "async-process.evb", "--", mode, directory}
-	for index := 0; index < len(extra); index ++ { args = append(args, extra[index])}
+	for var index = 0; index < len(extra); index ++ { args = append(args, extra[index])}
 	return test.RunEvWith(test.Command{ Args: args, Environment: [] text { "EV_CAPABILITIES=process.exec"}})
 }
 
@@ -184,7 +184,7 @@ fn TestM47Case4718ArtifactReuseChecksBytes() {
 	test.Assert(firstStatus == 0 && first == "probe\n" && firstDiagnostic == "")
 	test.Assert(secondStatus == firstStatus && second == first && secondDiagnostic == firstDiagnostic)
 	let corrupted[] byte = fixture_support.ReadBytes("memo.evb")
-	let last int = len(corrupted) - 1
+	let last i64 = len(corrupted) - 1
 	corrupted[last] = corrupted[last] ^ byte(1)
 	test.Assert(raw.AtomicWrite("memo.evb", corrupted))
 	let output, diagnostic, status = raw.ArtifactTestCall("memo.evb", "Probe", "replaced", "")

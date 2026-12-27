@@ -5,7 +5,7 @@ module main
 // the call.
 fn main() -> i32 {
 	raw.CLIOut("before\n")
-	let tagged int = native.Tag(21)
+	let tagged i64 = native.Tag(21)
 	raw.CLIOut("after " + raw.Decimal(tagged) + "\n")
 	return 0
 }

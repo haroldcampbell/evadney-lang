@@ -29,7 +29,7 @@ fn Unwrap<T>(l Loadable<T>, fallback T) -> T{
 fn Wrap<T>(v T) -> Pair<T, T> { return Pair{ First: v, Second: v}}
 fn sum(t Tree<i32>) -> i32 {
 	var total = t.Value
-	for i := 0; i < len(t.Children); i ++ { total += sum(t.Children[i])}
+	for var i = 0; i < len(t.Children); i ++ { total += sum(t.Children[i])}
 	return total
 }
 fn show(page Loadable<i32>) -> text {

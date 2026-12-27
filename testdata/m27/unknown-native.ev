@@ -1,7 +1,7 @@
 module main
 
 @rejected_scopes("network") {
-	fn Convert(value int) -> text {
+	fn Convert(value i64) -> text {
 		return raw.Decimal(value)
 	}
 }

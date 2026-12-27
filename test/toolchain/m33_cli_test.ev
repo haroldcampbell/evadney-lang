@@ -34,10 +34,10 @@ fn TestM33VersionFromInstalledRunner() {
 	fixture_support.Require(result.Stderr == "", "version wrote stderr")
 	fixture_support.RequireText(result.Stdout, "ev")
 	fixture_support.RequireText(result.Stdout, "(darwin/arm64) build sha256:")
-	let length int = len(result.Stdout)
+	let length i64 = len(result.Stdout)
 	test.Assert(length > 64 && result.Stdout[length - 1] == '\n')
 	let digest text = result.Stdout[length - 65: length - 1]
-	for index := 0; index < len(digest); index ++ {
+	for var index = 0; index < len(digest); index ++ {
 		let value byte = digest[index]
 		test.Assert((value >= '0' && value <= '9') || (value >= 'a' && value <= 'f'))
 	}

@@ -6,13 +6,13 @@ use std.task
 fn mark(cell actor.Cell) { let value, updated = actor.Increment(cell, 1)}
 
 @complexity("constant") {
-	fn markDeadline(cleaned mut []int) { cleaned[0] ++}
+	fn markDeadline(cleaned mut []i64) { cleaned[0] ++}
 }
 
 fn deadlineExpired() -> i32 { return-1}
 
 @deadline(milliseconds: 1, handler: deadlineExpired)
-fn expires(cleaned mut []int) -> i32 {
+fn expires(cleaned mut []i64) -> i32 {
 	defer markDeadline(mut cleaned)
 	for {}
 	return 0
@@ -50,7 +50,7 @@ fn main() -> i32 {
 	let three, twoOK = actor.Increment(cell, 2)
 	if ! oneOK || ! twoOK || one != 1 || three != 3 || actor.Read(cell) != 3 { return 9}
 
-	let cleaned[] int = [] int { 0}
+	let cleaned[] i64 = [] i64 { 0}
 	let deadlineScope, deadlineCreated = task.NewScope(2)
 	let expiring, expiringStarted = task.StartSteppedI32(deadlineScope, fn() -> task.I32Step{
 		if expires(mut cleaned) == - 1 { return task.I32Step{ Next: task.Step.Failed}}

@@ -26,7 +26,7 @@ fn TestCapabilityRequirementsAndEntryGate() {
 	require(run([] text { "run", "capability.evb", "--", "both"}, granted, 0).Stdout == "both-entered\n42\n", "combined gate")
 
 	let modes[] text = [] text { "missing", "partial", "forged", "wrong"}
-	for index := 0; index < len(modes); index ++ {
+	for var index = 0; index < len(modes); index ++ {
 		let denied test.CommandResult = run([] text { "run", "capability.evb", "--", modes[index]}, granted, 2)
 		require(denied.Stdout == "argument\n", "body ran for " + modes[index] + ": " + denied.Stdout)
 		require(raw.TextContains(denied.Stderr, "authorization denied entering Guarded requiring scope reports.read"), denied.Stderr)

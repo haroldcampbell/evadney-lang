@@ -3,7 +3,7 @@ use std.collections
 
 fn same(value[] byte, expected[] byte) -> bool {
 	if len(value) != len(expected) { return false}
-	for index := 0; index < len(value); index ++ {
+	for var index = 0; index < len(value); index ++ {
 		if value[index] != expected[index]{ return false}
 	}
 	return true

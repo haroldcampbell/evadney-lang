@@ -819,11 +819,12 @@ fn verifyNative(probe NativeProbe) -> bool {
 	}
 	let sources[] text = [] text { probeInput(probe, "tag"),
 		probeInput(probe, "arithmetic"),
+		probeInput(probe, "integers"),
 		probeInput(probe, "calls"),
 		probeInput(probe, "control"),
 		probeInput(probe, "memory"),
 		probeInput(probe, "nativeBackend")}
-	let labels[] text = [] text { "tag", "arithmetic", "calls", "control", "memory", "native-backend"}
+	let labels[] text = [] text { "tag", "arithmetic", "integers", "calls", "control", "memory", "native-backend"}
 	var sourceInventory text = ""
 	for i := 0; i < len(sources); i ++ {
 		let label text = labels[i]
@@ -1033,6 +1034,13 @@ fn verifyNativeRejections(probe NativeProbe) -> bool {
 	! compileProbe(probe, "invalid-register", probeInput(probe, "invalidRegister"), stem + "invalid-register.evb") ||
 	! emitProbe(probe, "invalid-register", stem + "invalid-register.evb", stem + "invalid-register", "", 1) ||
 	! evidenceContains(probe.Report, "emit-invalid-register.stderr", "instruction operands do not fit the AArch64 form") {
+		return false
+	}
+	// Integer arithmetic in native code stops on overflow (M71-ALIAS-02).
+	if ! compileProbe(probe, "overflow", probeInput(probe, "overflow"), stem + "overflow.evb") ||
+	! emitProbe(probe, "overflow", stem + "overflow.evb", stem + "overflow", "", 0) ||
+	! jobExpected(probe.Report, "overflow-run", stem + "overflow", [] text {}, probe.SubjectEnv, 30000, 0, 2) ||
+	! evidenceContains(probe.Report, "overflow-run.stderr", "runtime: i64 overflow") {
 		return false
 	}
 	let paths[] text = [] text { "unsupported.evb", "unresolved-source.evb", "unresolved", "unresolved.tsv", "invalid-register"}

@@ -64,8 +64,11 @@ fn decode(record[] byte) -> ([] byte, bool) {
 	let magic[] byte = [] byte { 'A', 'X', 'I', 'O', 'M', 'S', '1', '\n'}
 	for index := 0; index < 8; index ++ { if record[index] != magic[index]{ return[] byte {}, false}}
 	var length int = 0
-	for index := 8; index < 16; index ++ { length = (length << 8) | int(record[index])}
-	if length > 1048576 || len(record) - 48 != length { return[] byte {}, false}
+	for index := 8; index < 16; index ++ {
+		length = (length << 8) | int(record[index])
+		if length > 1048576 { return[] byte {}, false}
+	}
+	if len(record) - 48 != length { return[] byte {}, false}
 	let value[] byte = record[48:]
 	let digest[] byte = raw.SHA256(value)
 	for index := 0; index < 32; index ++ { if record[16 + index] != digest[index]{ return[] byte {}, false}}

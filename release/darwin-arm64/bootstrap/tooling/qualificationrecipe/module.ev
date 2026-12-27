@@ -646,6 +646,8 @@ fn ProbeInputs() -> map[text] text {
 	inputs["arm64"] = "bootstrap/native/arm64/module.ev"
 	inputs["tag"] = "testdata/m64/638-aarch64/tag.ev"
 	inputs["arithmetic"] = "testdata/m62/627-aarch64/arithmetic.ev"
+	inputs["integers"] = "testdata/m71-explicit-integer-widths/native/integers.ev"
+	inputs["overflow"] = "testdata/m71-explicit-integer-widths/native/overflow.ev"
 	inputs["calls"] = "testdata/m62/627-aarch64/calls.ev"
 	inputs["control"] = "testdata/m62/627-aarch64/control.ev"
 	inputs["memory"] = "testdata/m62/627-aarch64/memory.ev"

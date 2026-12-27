@@ -24,6 +24,15 @@ fn AddImmediate(rd int, rn int, value int) -> int { return immediate12(243269632
 fn AddImmediatePages(rd int, rn int, pages int) -> int { return immediate12(2436890624, rd, rn, pages)} // 91400000
 fn SubImmediate(rd int, rn int, value int) -> int { return immediate12(3506438144, rd, rn, value)} // d1000000
 fn SubImmediatePages(rd int, rn int, pages int) -> int { return immediate12(3510632448, rd, rn, pages)} // d1400000
+// The Set forms also set the flags; Vs() then means the result left 64 bits.
+fn AddSet(rd int, rn int, rm int) -> int { return register3(2868903936, rd, rn, rm)} // ab000000
+fn SubSet(rd int, rn int, rm int) -> int { return register3(3942645760, rd, rn, rm)} // eb000000
+fn AddSetImmediate(rd int, rn int, value int) -> int { return immediate12(2969567232, rd, rn, value)} // b1000000
+fn SubSetImmediate(rd int, rn int, value int) -> int { return immediate12(4043309056, rd, rn, value)} // f1000000
+fn MulHigh(rd int, rn int, rm int) -> int { return register3(2604694528, rd, rn, rm)} // 9b407c00 (SMULH)
+fn MulSub(rd int, ra int, rn int, rm int) -> int { return register3(2600501248 | ra << 10, rd, rn, rm)} // 9b008000, ra - rn * rm
+// CompareShifted compares rn with rm asr bits.
+fn CompareShifted(rn int, rm int, bits int) -> int { return register3(3951034368 | bits << 10, 31, rn, rm)} // eb800000
 fn And(rd int, rn int, rm int) -> int { return register3(2315255808, rd, rn, rm)} // 8a000000
 fn Or(rd int, rn int, rm int) -> int { return register3(2852126720, rd, rn, rm)} // aa000000
 fn Xor(rd int, rn int, rm int) -> int { return register3(3388997632, rd, rn, rm)} // ca000000
@@ -70,6 +79,8 @@ fn MoveNot(rd int, value int) -> int { return wideImmediate(2457862144, rd, valu
 fn Compare(rn int, rm int) -> int { return register3(3942645760, 31, rn, rm)} // eb000000
 fn CompareImmediate(rn int, value int) -> int { return immediate12(4043309056, 31, rn, value)} // f1000000
 fn CompareImmediate32(rn int, value int) -> int { return immediate12(1895825408, 31, rn, value)} // 71000000
+
+fn Vs() -> int { return 6}
 
 fn SetCondition(rd int, condition int) -> int {
 	if rd >> 5 != 0 || condition < 0 || condition > 13 { return-1}

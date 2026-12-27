@@ -5342,14 +5342,16 @@ fn vmNewMap(kind int) -> int {
 }
 
 fn vmHash(kind int, key int) -> int {
-	var hash int = native.Tag(native.RawAnd(native.RawXor(key, native.RawShiftRight(key, native.Untag(31))), native.Untag(1073741823)))
+	// The products wrap, so they are raw words.
+	var mixed int = native.RawAnd(native.RawXor(key, native.RawShiftRight(key, native.Untag(31))), native.Untag(1073741823))
 	if kind == 2 {
 		let value int = key
 		let length int = vmLength(value)
-		hash = length
-		for index := 0; index < length; index ++ { hash = hash * 31 + native.LoadU8(native.PointerAdd(value, 8 + index))}
+		let factor int = native.Untag(31)
+		mixed = native.Untag(length)
+		for index := 0; index < length; index ++ { mixed = native.RawAdd(native.RawMul(mixed, factor), native.Untag(native.LoadU8(native.PointerAdd(value, 8 + index))))}
 	}
-	hash = hash * 1000003
+	let hash int = native.Tag(native.RawMul(mixed, native.Untag(1000003)))
 	return hash ^ (hash >> 20)
 }
 
@@ -6145,7 +6147,7 @@ fn vmWide(vm int, op int, base int, a int, b int, c int) -> bool {
 		if c < 63 {
 			if ! vmWideFits(raw, c) {
 				if c == 32 { return vmFail(vm, "i32 overflow") != 0}
-				return vmFail(vm, "int overflow") != 0
+				return vmFail(vm, "i64 overflow") != 0
 			}
 		}
 		vmSetWord(base, a, raw)
@@ -6403,6 +6405,12 @@ fn vmAnyOp(vm int, base int, op int, a int, b int, c int) -> bool {
 	if op == 111 {
 		let wanted int = vmPointer(base, c)
 		if box == native.Null() {
+			// A match on an enum value that was never set (M75) passes the
+			// whole message; a type name has no space.
+			if textStarts(wanted, "no value") {
+				vmSetPointer(vm, 10, wanted)
+				return false
+			}
 			if vmAnyKind(wanted) == 0 {
 				vmSet(base, a, 0)
 				return true
@@ -6907,21 +6915,33 @@ fn vmExecuteLoop(vm int) -> int {
 					vmSetWord(base, a, vmWord(base, b))
 					continue
 				} else if op == 4 {
-					vmSetWord(base, a, native.RawAdd(vmWord(base, b), vmWord(base, c)))
-					continue
+					let left int = vmWord(base, b)
+					let right int = vmWord(base, c)
+					let sum int = native.RawAdd(left, right)
+					// The sum overflowed when its sign differs from both operands'.
+					if ! native.RawLess(native.RawAnd(native.RawXor(left, sum), native.RawXor(right, sum)), native.Null()) {
+						vmSetWord(base, a, sum)
+						continue
+					}
+					vmFail(vm, "i64 overflow"); status = 2; mode = 0
 				} else if op == 1 {
 					vmSetWord(base, a, native.RawBits(word, 32, 32))
 					continue
 				} else if op == 5 {
-					vmSetWord(base, a, native.RawSub(vmWord(base, b), vmWord(base, c)))
-					continue
+					let left int = vmWord(base, b)
+					let right int = vmWord(base, c)
+					let difference int = native.RawSub(left, right)
+					if ! native.RawLess(native.RawAnd(native.RawXor(left, right), native.RawXor(left, difference)), native.Null()) {
+						vmSetWord(base, a, difference)
+						continue
+					}
+					vmFail(vm, "i64 overflow"); status = 2; mode = 0
 				} else if op == 6 {
-					vmSetWord(base, a, native.RawMul(vmWord(base, b), vmWord(base, c)))
-					continue
+					if vmWideArithmetic(vm, 74, vmWord(base, b), vmWord(base, c), base, a) { continue}
+					status = 2; mode = 0
 				} else if op == 7 {
-					let divisor int = vmWord(base, c)
-					if native.RawEqual(divisor, native.Null()) { vmFail(vm, "division by zero"); status = 2; mode = 0
-					} else { vmSetWord(base, a, native.RawDiv(vmWord(base, b), divisor))}
+					if vmWideArithmetic(vm, 75, vmWord(base, b), vmWord(base, c), base, a) { continue}
+					status = 2; mode = 0
 				} else if op == 2 {
 					vmSetWord(base, a, vmWord(ints, b + c * 65536))
 					continue
@@ -6954,7 +6974,7 @@ fn vmExecuteLoop(vm int) -> int {
 						let dividend int = vmWord(base, b)
 						vmSetWord(base, a, native.RawSub(dividend, native.RawMul(native.RawDiv(dividend, divisor), divisor)))
 					}
-				} else { vmSetWord(base, a, native.RawSub(native.Null(), vmWord(base, b)))}
+				} else if ! vmWideArithmetic(vm, 73, native.Null(), vmWord(base, b), base, a) { status = 2; mode = 0}
 			}
 		} else if op >= 98 {
 			// Fused compare-and-branch (G1): 98-101 compare registers a and b,
@@ -7123,8 +7143,14 @@ fn vmExecuteLoop(vm int) -> int {
 			}
 		} else if op < 45 {
 			if op == 32 {
-				vmSetWord(base, a, native.RawAdd(vmWord(base, b), native.RawBits(word, 48, 16)))
-				continue
+				let left int = vmWord(base, b)
+				let step int = native.RawBits(word, 48, 16)
+				let sum int = native.RawAdd(left, step)
+				if ! native.RawLess(native.RawAnd(native.RawXor(left, sum), native.RawXor(step, sum)), native.Null()) {
+					vmSetWord(base, a, sum)
+					continue
+				}
+				vmFail(vm, "i64 overflow"); status = 2; mode = 0
 			} else if op == 43 {
 				// ADDI32 also checks int-to-i32 conversions (step 0), so it
 				// reads the whole 64-bit word.
@@ -7165,7 +7191,7 @@ fn vmExecuteLoop(vm int) -> int {
 				continue
 			} else if op == 52 {
 				let record int = vmPointer(base, a)
-				if record == native.Null() { vmFail(vm, "unknown field"); status = 2; mode = 0
+				if record == native.Null() { vmFail(vm, "cannot set a field of a missing map entry"); status = 2; mode = 0
 				} else {
 					vmSetWord(record, b + 1, vmWord(base, c))
 					continue

@@ -24,6 +24,7 @@ fn requireRecordWrite(context mut SemanticContext, target BodyNode) {
 // A grant controls writes to the caller's fields. The parameter binding
 // itself stays immutable, so rebinding the name stays a separate operation.
 fn acceptsWriteGrant(program mut FrontProgram, unit UnitInfo, value text) -> bool {
+	if dataEnum(program, value) { return false}
 	return hasPrefix(value, "[]") || program.Records[value] || recordExists(mut program, unit, value)
 }
 

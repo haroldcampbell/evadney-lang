@@ -243,11 +243,12 @@ fn checkSliceNode(context mut SemanticContext, state mut SlicePermissions, node 
 		checkSliceLoop(mut context, mut state, node)
 		return true
 	}
-	if node.Kind == "switch" || node.Kind == "result-match" {
+	if node.Kind == "switch" || node.Kind == "result-match" || node.Kind == "enum-match" {
 		checkSliceNode(mut context, mut state, node.Operands[0])
 		let incoming SlicePermissions = cloneSlicePermissions(state)
 		for index := 1; index < len(node.Operands); index ++ {
 			var arm SlicePermissions = cloneSlicePermissions(incoming)
+			if node.Kind == "enum-match" { bindVariantRoots(context, mut arm, node.Operands[0], node.Operands[index])}
 			checkSliceNode(mut context, mut arm, node.Operands[index])
 			mergeSlicePermissions(mut state, arm)
 		}
@@ -302,6 +303,9 @@ fn checkSliceNode(context mut SemanticContext, state mut SlicePermissions, node 
 			let value BodyNode = node.Operands[index]
 			rejectSliceAccess(mut context, sliceValueRoots(state, value), value, "cannot let an alias escape from")
 		}
+	}
+	if node.Kind == "variant" {
+		for index := 0; index < len(node.Operands); index ++ { checkSliceStorage(mut context, state, node.Operands[index])}
 	}
 	if node.Kind == "composite" {
 		let items[] BodyNode = node.Operands[1].Operands
@@ -440,4 +444,17 @@ fn checkSliceLoop(context mut SemanticContext, state mut SlicePermissions, node 
 	}
 	mergeSlicePermissions(mut state, entry)
 	mergeSlicePermissions(mut state, breaks[0])
+}
+
+// A name bound by a match arm refers into the matched value, so it keeps
+// the read-only origin that value has.
+fn bindVariantRoots(context SemanticContext, state mut SlicePermissions, value BodyNode, arm BodyNode) {
+	let roots[] SliceOrigin = sliceAccessRoots(state, value)
+	if len(roots) > 0 && arm.Variant >= 0 && dataEnum(context.Program, value.Checked.Type) {
+		let record RecordInfo = context.Program.RecordDecls[value.Checked.Type]
+		for index := 0; index < len(arm.Names); index ++ {
+			let type text = record.Fields[record.Variants[arm.Variant].First + index].Type
+			if type != "text" && referenceType(type) && ! hasPrefix(type, "*") { setSliceRoots(mut state, raw.Decimal(arm.Names[index].Start), mut roots)}
+		}
+	}
 }

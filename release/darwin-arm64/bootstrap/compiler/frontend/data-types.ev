@@ -1,0 +1,741 @@
+module compiler.frontend
+
+// Enums with data (M75) and generic records and enums (M78).
+//
+// A data enum is registered as a record: field 0 holds the case, then each
+// variant's fields follow in declaration order, named Variant.field. Copying,
+// layout and collection therefore follow the record rules. A generic type is
+// kept apart as a declaration; each argument list used makes one ordinary
+// record, named module.Name<arguments>.
+
+fn backedDataMessage() -> text { return "an enum with a backing type cannot carry data"}
+
+// declaredTypeForm is the word that says what a type declaration at position
+// declares: struct, enum, = or anything else for a syntax error.
+fn declaredTypeForm(tokens[] FrontToken, position int) -> text {
+	var index int = position + 2
+	if index >= len(tokens) { return ""}
+	if tokens[index].Value != "<" { return tokens[index].Value}
+	var depth int = 0
+	for index < len(tokens) {
+		let value text = tokens[index].Value
+		if value == "<" { depth ++}
+		if value == ">" { depth --}
+		if value == ">>" { depth -= 2}
+		if depth <= 0 || value == "eof" || value == "{" { break}
+		index ++
+	}
+	if index + 1 >= len(tokens) || tokens[index + 1].Value != "struct" && tokens[index + 1].Value != "enum" { return "="}
+	return tokens[index + 1].Value
+}
+
+// readVariantFields reads a variant's (name Type, ...), or nothing.
+fn readVariantFields(cursor mut Cursor, variant text) -> [] FieldInfo{
+	var fields[] FieldInfo = [] FieldInfo{}
+	if cursor.Token.Value != "(" { return fields}
+	let open FrontToken = cursor.Token
+	advance(mut cursor)
+	let seen map[text] bool = make(map[text] bool)
+	for cursor.Token.Value != ")" && cursor.Token.Value != "eof" && ! cursor.Failed{
+		let start int = cursor.Token.Start
+		let name text = identifier(mut cursor)
+		let end int = previousEnd(cursor)
+		let type text = parseType(mut cursor)
+		if seen[name]{ fail(mut cursor, start, end, "duplicate field " + name)}
+		seen[name] = true
+		fields = append(fields, FieldInfo{ Name: name, Type: type, Start: start, End: end})
+		if cursor.Token.Value == "," { advance(mut cursor)} else { break}
+	}
+	expect(mut cursor, ")")
+	if len(fields) == 0 { fail(mut cursor, open.Start, previousEnd(cursor), "variant " + variant + " has no fields; remove the parentheses")}
+	return fields
+}
+
+fn enumCarriesData(declared EnumInfo) -> bool {
+	for index := 0; index < len(declared.Variants); index ++ { if len(declared.Variants[index].Fields) > 0 { return true}}
+	return false
+}
+
+fn dataEnumRecord(declared EnumInfo) -> RecordInfo{
+	var fields[] FieldInfo = [] FieldInfo{ FieldInfo{ Name: "$case", Type: "i64", Start: declared.NameStart, End: declared.NameEnd}}
+	for index := 0; index < len(declared.Variants); index ++ {
+		declared.Variants[index].First = len(fields)
+		let variant VariantInfo = declared.Variants[index]
+		for slot := 0; slot < len(variant.Fields); slot ++ {
+			var field FieldInfo = variant.Fields[slot]
+			field.Name = variant.Name + "." + field.Name
+			fields = append(fields, field)
+		}
+	}
+	return RecordInfo{ Name: declared.Name, Module: declared.Module, Path: declared.Path, Fields: fields, Start: declared.Start, End: declared.End,
+		NameStart: declared.NameStart, NameEnd: declared.NameEnd, Public: declared.Public, Variants: declared.Variants, Parameters: declared.Parameters}
+}
+
+// DataEnum is a data enum's declaration as an enum, for the tools.
+fn DataEnum(record RecordInfo) -> EnumInfo{
+	return EnumInfo{ Name: record.Name, Module: record.Module, Path: record.Path, Variants: record.Variants, Parameters: record.Parameters,
+		Start: record.Start, End: record.End, NameStart: record.NameStart, NameEnd: record.NameEnd, Public: record.Public}
+}
+
+// HasDefaultCase reports a data enum whose first variant carries no data.
+fn HasDefaultCase(record RecordInfo) -> bool { return len(record.Variants) > 0 && len(record.Variants[0].Fields) == 0}
+
+// CaseTag is the number stored for a variant. Zero is the default variant,
+// or, in a type without one, a value that was never set.
+fn CaseTag(record RecordInfo, index int) -> int {
+	if HasDefaultCase(record) { return index}
+	return index + 1
+}
+
+fn dataEnum(program FrontProgram, type text) -> bool {
+	return program.HasDataTypes && program.Records[type] && len(program.RecordDecls[type].Variants) > 0
+}
+
+fn variantIndex(record RecordInfo, name text) -> int {
+	for index := 0; index < len(record.Variants); index ++ { if record.Variants[index].Name == name { return index}}
+	return-1
+}
+
+fn registerRecord(program mut FrontProgram, key text, record RecordInfo) {
+	if len(record.Parameters) > 0 || len(record.Variants) > 0 { program.HasDataTypes = true}
+	if len(record.Parameters) > 0 {
+		program.GenericNames[key] = true
+		program.Generics[key] = record
+	} else {
+		program.Records[key] = true
+		program.RecordDecls[key] = record
+	}
+}
+
+// genericKey is the identity of the generic type a name refers to, or "".
+fn genericKey(program mut FrontProgram, unit UnitInfo, name text) -> text {
+	if ! program.HasDataTypes || contains(name, "<") { return ""}
+	if program.GenericNames[name]{ return name}
+	let key text = typeKey(mut program, unit, name)
+	if key != "" && program.GenericNames[key]{ return key}
+	return ""
+}
+
+fn typeBase(type text) -> text {
+	let angle int = topTypeAngle(type)
+	if angle < 0 { return type}
+	return type[: angle]
+}
+
+fn checkTypeVisible(program mut FrontProgram, unit UnitInfo, declared RecordInfo, start int, end int) {
+	if declared.Module != unit.Module && ! declared.Public{
+		reject(mut program, unit.Path, unit.Source, start, end, "EV102", "private type " + declared.Module + "." + declared.Name, "checker")
+	}
+	if ! packageDeclarationVisible(program, unit.Path, declared.Path, declared.Module + "." + declared.Name) {
+		rejectPackageView(mut program, unit, declared.Path, declared.Module + "." + declared.Name, start, end)
+	}
+}
+
+// checkTypeArguments holds each argument to its parameter's constraint. The
+// caller's own type parameters are in program.TypeScope.
+fn checkTypeArguments(program mut FrontProgram, unit UnitInfo, declared RecordInfo, arguments[] text, start int, end int) {
+	let owner UnitInfo = unitForPath(program, declared.Path)
+	for index := 0; index < len(declared.Parameters) && ! program.Failed; index ++ {
+		let parameter TypeParameterInfo = declared.Parameters[index]
+		if parameter.Constraint == "" { continue}
+		let members[] text = constraintMembers(mut program, owner, parameter.Constraint, make(map[text] bool), parameter.Start, parameter.End)
+		let outer, scoped = program.TypeScope[arguments[index]]
+		if scoped {
+			var possible[] text = [] text {}
+			if outer != "" { possible = constraintMembers(mut program, unit, outer, make(map[text] bool), start, end)}
+			let subset, violating = constraintSubset(possible, members)
+			if outer == "" || ! subset {
+				var reason text = "it has no constraint"
+				if violating != "" { reason = "member " + violating + " is outside the constraint"}
+				reject(mut program, unit.Path, unit.Source, start, end, "EV102", "type parameter " + arguments[index] + " cannot satisfy " + parameter.Constraint + "; " + reason, "checker")
+			}
+		}
+		if ! scoped && ! constraintContains(members, arguments[index]) {
+			reject(mut program, unit.Path, unit.Source, start, end, "EV102", "type argument " + arguments[index] + " does not satisfy " + parameter.Constraint, "checker")
+		}
+	}
+}
+
+// instantiate returns the record for a generic type's argument list, making
+// it on first use. Fields wait until every generic declaration is read.
+fn instantiate(program mut FrontProgram, generic text, arguments[] text) -> text {
+	let suffix text = "<" + join(arguments) + ">"
+	let key text = generic + suffix
+	if program.Records[key]{ return key}
+	let declared RecordInfo = program.Generics[generic]
+	program.Records[key] = true
+	program.RecordDecls[key] = RecordInfo{ Name: declared.Name + suffix, Module: declared.Module, Path: declared.Path, Fields: [] FieldInfo{},
+		Start: declared.Start, End: declared.End, NameStart: declared.NameStart, NameEnd: declared.NameEnd, Public: declared.Public,
+		Variants: declared.Variants, Generic: generic, Arguments: [] text { arguments...}}
+	program.Instances = append(program.Instances, key)
+	if program.GenericsReady{ completeInstance(mut program, key)}
+	return key
+}
+
+fn completeInstance(program mut FrontProgram, key text) {
+	var record RecordInfo = program.RecordDecls[key]
+	let declared RecordInfo = program.Generics[record.Generic]
+	let bindings map[text] text = make(map[text] text)
+	for index := 0; index < len(declared.Parameters); index ++ { bindings[declared.Parameters[index].Name] = record.Arguments[index]}
+	var fields[] FieldInfo = [] FieldInfo{}
+	for index := 0; index < len(declared.Fields); index ++ {
+		var field FieldInfo = declared.Fields[index]
+		field.Type = substituteGenericType(field.Type, bindings)
+		fields = append(fields, field)
+	}
+	record.Fields = fields
+	program.RecordDecls[key] = record
+	for index := 0; index < len(fields); index ++ { instantiateWithin(mut program, fields[index].Type)}
+}
+
+// instantiateWithin makes the instances named inside a canonical type.
+fn instantiateWithin(program mut FrontProgram, type text) {
+	if ! program.HasDataTypes || ! contains(type, "<") || program.Records[type]{
+	} else if hasPrefix(type, "*") { instantiateWithin(mut program, type[1:])
+	} else if hasPrefix(type, "mut ") { instantiateWithin(mut program, type[4:])
+	} else if hasPrefix(type, "...") { instantiateWithin(mut program, type[3:])
+	} else if hasPrefix(type, "map[") {
+		instantiateWithin(mut program, mapKey(type))
+		instantiateWithin(mut program, indexedType(type))
+	} else if hasPrefix(type, "[") { instantiateWithin(mut program, indexedType(type))
+	} else if hasPrefix(type, "fn(") {
+		let params[] text = functionParameters(type)
+		let results[] text = functionResults(type)
+		for index := 0; index < len(params); index ++ { instantiateWithin(mut program, params[index])}
+		for index := 0; index < len(results); index ++ { instantiateWithin(mut program, results[index])}
+	} else {
+		let angle int = topTypeAngle(type)
+		let arguments[] text = splitTypeArguments(type[angle + 1: len(type) - 1])
+		for index := 0; index < len(arguments); index ++ { instantiateWithin(mut program, arguments[index])}
+		if program.GenericNames[type[: angle]]{ instantiate(mut program, type[: angle], arguments)}
+	}
+}
+
+fn typeNameByte(value byte) -> bool { return identifierByte(value) || value == '.' || value == ':' || value == '@' || value == '-'}
+
+// typeMentions reports a canonical type that contains name as a whole name.
+fn typeMentions(type text, name text) -> bool {
+	var start int = 0
+	for index := 0; index <= len(type); index ++ {
+		if index < len(type) && typeNameByte(type[index]) { continue}
+		if type[start: index] == name { return true}
+		start = index + 1
+	}
+	return false
+}
+
+fn mentionsParameter(type text, parameters[] TypeParameterInfo) -> bool {
+	for index := 0; index < len(parameters); index ++ { if typeMentions(type, parameters[index].Name) { return true}}
+	return false
+}
+
+type GenericEdge struct {
+	From text
+	To text
+	Grows bool
+	Owner RecordInfo
+	Field FieldInfo
+}
+
+// genericEdges records how a field's type passes the owner's parameters on
+// to other generic types: unchanged, or inside a larger type.
+fn genericEdges(program mut FrontProgram, owner text, field FieldInfo, type text, known mut []GenericEdge) -> [] GenericEdge{
+	var edges[] GenericEdge = known
+	if ! contains(type, "<") { return edges}
+	if hasPrefix(type, "map[") {
+		edges = genericEdges(mut program, owner, field, mapKey(type), mut edges)
+		return genericEdges(mut program, owner, field, indexedType(type), mut edges)
+	}
+	if hasPrefix(type, "[") { return genericEdges(mut program, owner, field, indexedType(type), mut edges)}
+	if hasPrefix(type, "*") { return genericEdges(mut program, owner, field, type[1:], mut edges)}
+	if hasPrefix(type, "mut ") { return genericEdges(mut program, owner, field, type[4:], mut edges)}
+	var arguments[] text = [] text {}
+	if hasPrefix(type, "fn(") {
+		arguments = functionParameters(type)
+		let results[] text = functionResults(type)
+		for index := 0; index < len(results); index ++ { arguments = append(arguments, results[index])}
+	} else {
+		let angle int = topTypeAngle(type)
+		if angle < 0 { return edges}
+		arguments = splitTypeArguments(type[angle + 1: len(type) - 1])
+		let target text = type[: angle]
+		if program.GenericNames[target]{
+			let declared RecordInfo = program.Generics[owner]
+			let parameters[] TypeParameterInfo = program.Generics[target].Parameters
+			for index := 0; index < len(arguments); index ++ {
+				for at := 0; at < len(declared.Parameters); at ++ {
+					let name text = declared.Parameters[at].Name
+					if typeMentions(arguments[index], name) {
+						edges = append(edges, GenericEdge{ From: owner + "#" + name, To: target + "#" + parameters[index].Name,
+							Grows: arguments[index] != name, Owner: declared, Field: field})
+					}
+				}
+			}
+		}
+	}
+	for index := 0; index < len(arguments); index ++ { edges = genericEdges(mut program, owner, field, arguments[index], mut edges)}
+	return edges
+}
+
+fn edgeReaches(edges[] GenericEdge, from text, wanted text, seen map[text] bool) -> bool {
+	if from == wanted { return true}
+	if seen[from]{ return false}
+	seen[from] = true
+	for index := 0; index < len(edges); index ++ {
+		if edges[index].From == from && edgeReaches(edges, edges[index].To, wanted, seen) { return true}
+	}
+	return false
+}
+
+// checkGenericTypes runs once every generic declaration's fields are read and
+// before any instance gets its own. A parameter that grows on its way back to
+// itself would need instances without end.
+fn checkGenericTypes(program mut FrontProgram) -> bool {
+	if ! program.HasDataTypes{ program.GenericsReady = true; return true}
+	var edges[] GenericEdge = [] GenericEdge{}
+	for at := 0; at < len(program.Units); at ++ {
+		let unit UnitInfo = program.Units[at]
+		for index := 0; index < len(unit.Records); index ++ {
+			let record RecordInfo = unit.Records[index]
+			if len(record.Parameters) == 0 { continue}
+			for item := 0; item < len(record.Parameters); item ++ {
+				var used bool = false
+				for slot := 0; slot < len(record.Fields); slot ++ { used = used || typeMentions(record.Fields[slot].Type, record.Parameters[item].Name)}
+				if ! used {
+					let parameter TypeParameterInfo = record.Parameters[item]
+					reject(mut program, record.Path, unit.Source, parameter.Start, parameter.End, "EV102", "type parameter " + parameter.Name + " is not used by a field of " + record.Name, "checker")
+					return false
+				}
+				if parameterConstraintFails(mut program, unit, record.Parameters[item]) { return false}
+			}
+			let key text = NominalTypeKey(mut program, record.Path, record.Module, record.Name)
+			for slot := 0; slot < len(record.Fields); slot ++ { edges = genericEdges(mut program, key, record.Fields[slot], record.Fields[slot].Type, mut edges)}
+		}
+	}
+	for index := 0; index < len(edges); index ++ {
+		let edge GenericEdge = edges[index]
+		if edge.Grows && edgeReaches(edges, edge.To, edge.From, make(map[text] bool)) {
+			reject(mut program, edge.Owner.Path, unitForPath(program, edge.Owner.Path).Source, edge.Field.Start, edge.Field.End, "EV102",
+			"field " + edge.Field.Name + " of " + edge.Owner.Name + " needs an endless set of types; pass the type parameter on unchanged", "checker")
+			return false
+		}
+	}
+	program.GenericsReady = true
+	// Completing an instance can add more, which complete themselves.
+	let waiting int = len(program.Instances)
+	for index := 0; index < waiting; index ++ { completeInstance(mut program, program.Instances[index])}
+	return !program.Failed
+}
+
+fn parameterConstraintFails(program mut FrontProgram, unit UnitInfo, parameter TypeParameterInfo) -> bool {
+	if parameter.Constraint != "" { constraintMembers(mut program, unit, parameter.Constraint, make(map[text] bool), parameter.Start, parameter.End)}
+	return program.Failed
+}
+
+// withoutDefault names the data enum that leaves type without a default
+// value, or is "".
+fn withoutDefault(program FrontProgram, type text) -> text {
+	if ! program.HasDataTypes{ return ""}
+	var key text = type
+	for fixedArrayLength(key) > 0 { key = indexedType(key)}
+	if ! program.Records[key]{ return ""}
+	let record RecordInfo = program.RecordDecls[key]
+	if len(record.Variants) > 0 {
+		if HasDefaultCase(record) { return ""}
+		return key
+	}
+	for index := 0; index < len(record.Fields); index ++ {
+		let found text = withoutDefault(program, record.Fields[index].Type)
+		if found != "" { return found}
+	}
+	return ""
+}
+
+fn requireDefault(context mut SemanticContext, type text, start int, end int, hint text) {
+	let missing text = withoutDefault(context.Program, type)
+	if missing != "" { rejectDefault(mut context, type, missing, start, end, hint)}
+}
+
+fn rejectDefault(context mut SemanticContext, type text, missing text, start int, end int, hint text) {
+	var message text = sourceName(context.Unit, type) + " has no default value; "
+	if missing == type { message += "its first variant carries data"
+	} else { message += "the first variant of " + sourceName(context.Unit, missing) + " carries data"}
+	if hint != "" { message += "; " + hint}
+	reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", message, "checker")
+}
+
+// noteWanted gives a value the type its context expects, so that a generic
+// type's arguments can be left out.
+fn noteWanted(node mut BodyNode, wanted text) {
+	if node.Kind == "parentheses" { noteWanted(mut node.Operands[0], wanted)
+	} else if node.Kind == "call" || node.Kind == "select" || node.Kind == "composite" { node.Wanted = wanted}
+}
+
+// typeFromContext reports a value whose type arguments may come from its
+// context: a variant of, or a literal of, a generic type written without them.
+fn typeFromContext(context mut SemanticContext, node BodyNode) -> bool {
+	if ! context.Program.HasDataTypes{ return false}
+	if node.Kind == "parentheses" { return typeFromContext(mut context, node.Operands[0])}
+	if node.Kind == "composite" { return node.Declared.Kind == "named" && genericKey(mut context.Program, context.Unit, node.Declared.Canonical) != ""}
+	var selected BodyNode = node
+	if node.Kind == "call" { selected = node.Operands[0]}
+	if selected.Kind != "select" || len(selected.Operands[0].TypeArguments) > 0 { return false}
+	let name text = qualifiedBodyName(selected.Operands[0])
+	return name != "" && findBinding(context, firstNameToken(selected).Value) < 0 && genericKey(mut context.Program, context.Unit, name) != ""
+}
+
+fn anyTypeFromContext(context mut SemanticContext, nodes mut []BodyNode) -> bool {
+	for index := 0; index < len(nodes); index ++ { if typeFromContext(mut context, nodes[index]) { return true}}
+	return false
+}
+
+// inferredInstance completes a generic type's arguments from bindings.
+fn inferredInstance(context mut SemanticContext, generic text, bindings map[text] text, start int, end int) -> text {
+	let declared RecordInfo = context.Program.Generics[generic]
+	var arguments[] text = [] text {}
+	for index := 0; index < len(declared.Parameters); index ++ {
+		let bound text = bindings[declared.Parameters[index].Name]
+		if bound == "" || bound == "result-constructor" || bound == "wide-number" {
+			reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "cannot infer type argument " + declared.Parameters[index].Name + " for " + declared.Name, "checker")
+			return ""
+		}
+		arguments = append(arguments, bound)
+	}
+	context.Program.TypeScope = typeScope(context.Function.TypeParameters)
+	checkTypeArguments(mut context.Program, context.Unit, declared, arguments, start, end)
+	context.Program.TypeScope = make(map[text] text)
+	return instantiate(mut context.Program, generic, arguments)
+}
+
+fn parameterNames(parameters[] TypeParameterInfo) -> map[text] bool {
+	let names map[text] bool = make(map[text] bool)
+	for index := 0; index < len(parameters); index ++ { names[parameters[index].Name] = true}
+	return names
+}
+
+fn checkUnless(context mut SemanticContext, node mut BodyNode, pattern text, parameters[] TypeParameterInfo) -> ExpressionInfo{
+	if mentionsParameter(pattern, parameters) { return checkExpression(mut context, mut node)}
+	return checkExpressionAs(mut context, mut node, pattern)
+}
+
+// dataEnumNamed resolves a name written before a variant: the data enum's
+// key, and whether that is a generic declaration still without arguments.
+fn dataEnumNamed(context mut SemanticContext, node BodyNode) -> (text, bool) {
+	let name text = qualifiedBodyName(node)
+	if name == "" || findBinding(context, firstNameToken(node).Value) >= 0 { return "", false}
+	let start int = firstNameToken(node).Start
+	let generic text = genericKey(mut context.Program, context.Unit, name)
+	if generic != "" {
+		if len(context.Program.Generics[generic].Variants) == 0 { return "", false}
+		if len(node.TypeArguments) == 0 { return generic, true}
+		return expandDeclaredType(mut context.Program, context.Unit, name + "<" + join(node.TypeArguments) + ">", context.Function.TypeParameters, start, node.End), false
+	}
+	var key text = typeKey(mut context.Program, context.Unit, name)
+	if len(context.Program.Aliases) > 0 && ! context.Program.Records[key]{
+		let alias AliasInfo = visibleAlias(mut context.Program, context.Unit, name)
+		if alias.Name != "" && len(alias.Parameters) == 0 { key = expandDeclaredType(mut context.Program, context.Unit, name, context.Function.TypeParameters, start, node.End)}
+	}
+	if ! dataEnum(context.Program, key) { return "", false}
+	if len(node.TypeArguments) > 0 {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, start, node.End, "EV102", name + " takes no type arguments", "checker")
+	}
+	return key, false
+}
+
+fn variantShape(variant VariantInfo) -> text {
+	var shape text = variant.Name + "("
+	for index := 0; index < len(variant.Fields); index ++ {
+		if index > 0 { shape += ", "}
+		shape += variant.Fields[index].Name + " " + variant.Fields[index].Type
+	}
+	return shape + ")"
+}
+
+// checkVariant checks Enum.Variant and Enum.Variant(values...) for an enum
+// with data, and rewrites the node to a "variant" that holds only the values.
+fn checkVariant(context mut SemanticContext, node mut BodyNode) -> (ExpressionInfo, bool) {
+	var selected BodyNode = node
+	if node.Kind == "call" { selected = node.Operands[0]}
+	if selected.Kind != "select" { return ExpressionInfo{}, false}
+	var owner, generic = dataEnumNamed(mut context, selected.Operands[0])
+	if owner == "" { return ExpressionInfo{}, false}
+	let start int = firstNameToken(selected).Start
+	let end int = node.End
+	var result ExpressionInfo = ExpressionInfo{ Type: "any", Start: start, End: end}
+	if context.Program.Failed{ return result, true}
+	var declared RecordInfo = context.Program.RecordDecls[owner]
+	if generic { declared = context.Program.Generics[owner]}
+	checkTypeVisible(mut context.Program, context.Unit, declared, start, end)
+	let position int = variantIndex(declared, selected.Token.Value)
+	if position < 0 {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, selected.Token.Start, selected.Token.End, "EV102", "unknown enum variant " + selected.Token.Value, "checker")
+		return result, true
+	}
+	let variant VariantInfo = declared.Variants[position]
+	let label text = typeBase(declared.Name) + "." + variant.Name
+	var values[] BodyNode = [] BodyNode{}
+	if node.Kind == "call" { values = node.Operands[1:]}
+	var problem text = ""
+	if len(variant.Fields) == 0 && node.Kind == "call" { problem = label + " carries no data; write it without parentheses"
+	} else if len(variant.Fields) > 0 && node.Kind != "call" { problem = label + " needs its data; write " + variantShape(variant)
+	} else if len(values) != len(variant.Fields) || hasSpread(values) {
+		problem = label + " takes " + counted(len(variant.Fields), "value") + ", " + variantShape(variant) + "; found " + raw.Decimal(len(values))
+	}
+	if problem != "" {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", problem, "checker")
+		return result, true
+	}
+	checkWriteGrants(mut context, ExpressionInfo{ Name: variant.Name}, mut values)
+	if generic && node.Wanted != "" && typeBase(node.Wanted) == owner && context.Program.Records[node.Wanted]{ owner = node.Wanted; generic = false}
+	if ! generic { declared = context.Program.RecordDecls[owner]}
+	var checked[] ExpressionInfo = [] ExpressionInfo{}
+	let bindings map[text] text = make(map[text] text)
+	for index := 0; index < len(values) && ! context.Program.Failed; index ++ {
+		let pattern text = declared.Fields[variant.First + index].Type
+		if generic {
+			let info ExpressionInfo = checkUnless(mut context, mut values[index], pattern, declared.Parameters)
+			inferGenericType(pattern, info.Type, parameterNames(declared.Parameters), bindings)
+			checked = append(checked, info)
+		} else { checked = append(checked, checkExpressionAs(mut context, mut values[index], pattern))}
+	}
+	if context.Program.Failed{ return result, true}
+	if generic {
+		owner = inferredInstance(mut context, owner, bindings, start, end)
+		if context.Program.Failed{ return result, true}
+		declared = context.Program.RecordDecls[owner]
+	}
+	for index := 0; index < len(values); index ++ {
+		let wanted text = declared.Fields[variant.First + index].Type
+		if ! checkAssignment(mut context, wanted, mut values, index, checked[index]) {
+			reject(mut context.Program, context.Function.Path, context.Function.Source, checked[index].Start, checked[index].End, "EV102",
+			variant.Fields[index].Name + " of " + label + " must have type " + sourceName(context.Unit, wanted) + ", found " + sourceName(context.Unit, checked[index].Type), "checker")
+		}
+	}
+	node.Kind = "variant"
+	node.Variant = position
+	node.Operands = values
+	result.Type = owner
+	return result, true
+}
+
+// resolveCompositeType completes a record literal's generic type, from the
+// written arguments, the expected type or the values, in that order.
+fn resolveCompositeType(context mut SemanticContext, node mut BodyNode) {
+	let name text = node.Declared.Canonical
+	let start int = node.Token.Start
+	let end int = node.Operands[0].End
+	var resolved text = ""
+	if contains(name, "<") {
+		resolved = expandDeclaredType(mut context.Program, context.Unit, name, context.Function.TypeParameters, start, end)
+	} else {
+		let generic text = genericKey(mut context.Program, context.Unit, name)
+		if generic != "" {
+			let declared RecordInfo = context.Program.Generics[generic]
+			checkTypeVisible(mut context.Program, context.Unit, declared, start, end)
+			if typeBase(node.Wanted) == generic && context.Program.Records[node.Wanted]{ resolved = node.Wanted
+			} else if len(declared.Variants) == 0 {
+				let bindings map[text] text = make(map[text] text)
+				var elements[] BodyNode = node.Operands[1].Operands
+				for index := 0; index < len(elements) && ! context.Program.Failed; index ++ {
+					var pattern text = ""
+					if elements[index].Kind == "keyed" {
+						for slot := 0; slot < len(declared.Fields); slot ++ {
+							if declared.Fields[slot].Name == elements[index].Operands[0].Token.Value{ pattern = declared.Fields[slot].Type}
+						}
+						let info ExpressionInfo = checkUnless(mut context, mut elements[index].Operands[1], pattern, declared.Parameters)
+						if pattern != "" { inferGenericType(pattern, info.Type, parameterNames(declared.Parameters), bindings)}
+					} else {
+						if index < len(declared.Fields) { pattern = declared.Fields[index].Type}
+						let info ExpressionInfo = checkUnless(mut context, mut elements[index], pattern, declared.Parameters)
+						if pattern != "" { inferGenericType(pattern, info.Type, parameterNames(declared.Parameters), bindings)}
+					}
+				}
+				node.ValuesChecked = true
+				if ! context.Program.Failed{ resolved = inferredInstance(mut context, generic, bindings, start, end)}
+			}
+		}
+	}
+	if resolved != "" {
+		node.Declared.Canonical = resolved
+		node.Operands[0].Declared.Canonical = resolved
+	}
+	var key text = node.Declared.Canonical
+	if ! context.Program.Records[key]{ key = typeKey(mut context.Program, context.Unit, key)}
+	if dataEnum(context.Program, key) || context.Program.GenericNames[key]{
+		if ! context.Program.Failed{
+			reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", name + " is an enum; write " + name + "." + "Variant", "checker")
+		}
+	}
+}
+
+fn dataComparisonMessage(context SemanticContext, type text) -> text {
+	return sourceName(context.Unit, type) + " carries data; use match, or compare with a variant that has no data"
+}
+
+fn plainVariant(node BodyNode) -> bool {
+	if node.Kind == "parentheses" { return plainVariant(node.Operands[0])}
+	return node.Kind == "variant" && len(node.Operands) == 0
+}
+
+// caseOperand turns a side of a comparison into its case number.
+fn caseOperand(program FrontProgram, node BodyNode) -> BodyNode{
+	var inner BodyNode = node
+	for inner.Kind == "parentheses" { inner = inner.Operands[0]}
+	let checked ExpressionInfo = ExpressionInfo{ Type: "i64", Start: node.Checked.Start, End: node.Checked.End}
+	if ! plainVariant(inner) { return BodyNode{ Kind: "case", Token: node.Token, End: node.End, Operands: [] BodyNode{ node}, Checked: checked}}
+	let tag int = CaseTag(program.RecordDecls[inner.Checked.Type], inner.Variant)
+	return BodyNode{ Kind: "literal", Token: FrontToken{ Kind: "number", Class: "number", Value: raw.Decimal(tag), Start: node.Token.Start, End: node.Token.End},
+		End: node.End, Checked: checked}
+}
+
+// checkDataComparison accepts value == Enum.Variant for a variant without
+// data, and compares the cases as integers.
+fn checkDataComparison(context mut SemanticContext, node mut BodyNode, index int, left ExpressionInfo, right ExpressionInfo) -> bool {
+	var type text = left.Type
+	if ! dataEnum(context.Program, type) { type = right.Type}
+	let operator text = node.Operators[index].Value
+	if index != 0 || left.Type != right.Type || operator != "==" && operator != "!=" ||
+	! plainVariant(node.Operands[0]) && ! plainVariant(node.Operands[1]) {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, left.Start, right.End, "EV102", dataComparisonMessage(context, type), "checker")
+		return false
+	}
+	node.Operands[0] = caseOperand(context.Program, node.Operands[0])
+	node.Operands[1] = caseOperand(context.Program, node.Operands[1])
+	return true
+}
+
+// checkEnumMatch checks match on an enum: each variant once, or a default.
+fn checkEnumMatch(context mut SemanticContext, node mut BodyNode, type text) -> bool {
+	var variants[] VariantInfo = [] VariantInfo{}
+	var record RecordInfo = RecordInfo{}
+	if hasPrefix(type, "enum:") { variants = enumByIdentity(context.Program, type).Variants
+	} else {
+		record = context.Program.RecordDecls[type]
+		variants = record.Variants
+	}
+	var label text = type
+	if hasPrefix(label, "enum:") { label = label[5:]}
+	label = sourceName(context.Unit, label)
+	let seen map[text] bool = make(map[text] bool)
+	var returned bool = true
+	for index := 1; index < len(node.Operands) && ! context.Program.Failed; index ++ {
+		let arm BodyNode = node.Operands[index]
+		let name text = arm.Token.Value
+		var position int =-1
+		var problem text = ""
+		if seen[name]{ problem = "duplicate match arm " + name}
+		seen[name] = true
+		if name != "default" {
+			for at := 0; at < len(variants); at ++ { if variants[at].Name == name { position = at}}
+			if position < 0 { problem = label + " has no variant " + name
+			} else if problem == "" && len(arm.Names) != len(variants[position].Fields) {
+				if len(variants[position].Fields) == 0 { problem = name + " carries no data; write its arm without parentheses"
+				} else { problem = name + " carries " + counted(len(variants[position].Fields), "value") + "; write " + variantShape(variants[position]) + " with a name or _ for each"}
+			}
+		} else if index != len(node.Operands) - 1 { problem = "default must be the last match arm"}
+		if problem != "" {
+			reject(mut context.Program, context.Function.Path, context.Function.Source, arm.Token.Start, arm.Token.End, "EV102", problem, "checker")
+			return false
+		}
+		node.Operands[index].Variant = position
+		context.Scope ++
+		for at := 0; at < len(arm.Names); at ++ {
+			if arm.Names[at].Value != "_" { bind(mut context, arm.Names[at], record.Fields[variants[position].First + at].Type, false)}
+		}
+		if ! checkBlock(mut context, mut node.Operands[index].Operands[0]) { returned = false}
+		trimBindings(mut context, context.Scope)
+		context.Scope --
+	}
+	if context.Program.Failed{ return false}
+	var missing text = ""
+	for index := 0; index < len(variants); index ++ {
+		if seen[variants[index].Name]{ continue}
+		if missing != "" { missing += ", "}
+		missing += finalName(typeBase(label)) + "." + variants[index].Name
+	}
+	if ! seen["default"]{
+		if len(variants) == 0 { missing = "default"}
+		if missing != "" {
+			reject(mut context.Program, context.Function.Path, context.Function.Source, node.Token.Start, node.End, "EV102", "nonexhaustive match; missing " + missing, "checker")
+			return false
+		}
+	}
+	node.Kind = "enum-match"
+	return returned
+}
+
+// displayType is sourceName for a type that contains type arguments.
+fn displayType(unit UnitInfo, type text) -> text {
+	var result text = ""
+	var start int = 0
+	for index := 0; index <= len(type); index ++ {
+		if index < len(type) && typeNameByte(type[index]) { continue}
+		var name text = type[start: index]
+		if hasPrefix(name, "enum:") { name = name[5:]}
+		if prefixName(name) == unit.Module{ name = finalName(name)}
+		result += name
+		if index < len(type) { result += type[index: index + 1]}
+		start = index + 1
+	}
+	return result
+}
+
+fn genericCallee(context SemanticContext, callable ExpressionInfo) -> bool {
+	return contains(callable.Binding, ".") && len(declaredFunctionForBinding(context.Program, callable.Binding).TypeParameters) > 0
+}
+
+// genericTypeName resolves Name<T> written where a value can be, as in
+// new(Box<i32>), to its type.
+fn genericTypeName(context mut SemanticContext, node BodyNode) -> (ExpressionInfo, bool) {
+	let name text = qualifiedBodyName(node)
+	if name == "" || findBinding(context, firstNameToken(node).Value) >= 0 { return ExpressionInfo{}, false}
+	if genericKey(mut context.Program, context.Unit, name) == "" { return ExpressionInfo{}, false}
+	let start int = firstNameToken(node).Start
+	var written text = name
+	if len(node.TypeArguments) > 0 { written += "<" + join(node.TypeArguments) + ">"}
+	let type text = expandDeclaredType(mut context.Program, context.Unit, written, context.Function.TypeParameters, start, node.End)
+	return ExpressionInfo{ Type: "type:" + type, Name: name, Start: start, End: node.End}, true
+}
+
+fn typeScope(parameters[] TypeParameterInfo) -> map[text] text {
+	let scope map[text] text = make(map[text] text)
+	for index := 0; index < len(parameters); index ++ { scope[parameters[index].Name] = parameters[index].Constraint}
+	return scope
+}
+
+fn counted(count int, noun text) -> text {
+	if count == 1 { return "1 " + noun}
+	return raw.Decimal(count) + " " + noun + "s"
+}
+
+// PublishedGenericRecord reads a generic record's declaration for an API view.
+fn PublishedGenericRecord(source text, module text, name text) -> (RecordInfo, text) {
+	var tokens, ok, start, end, message = lex(source)
+	if ! ok { return RecordInfo{ Name: ""}, message}
+	var depth int = 0
+	for index := 0; index + 2 < len(tokens); index ++ {
+		if tokens[index].Value == "{" { depth ++}
+		if tokens[index].Value == "}" { depth --}
+		if depth == 0 && tokens[index].Value == "type" && tokens[index + 1].Value == name && declaredTypeForm(tokens, index) == "struct" {
+			var cursor Cursor = newCursor(mut tokens, index, 0, 0)
+			let declared RecordInfo = declarationType(mut cursor, "", source, module)
+			if cursor.Failed{ return RecordInfo{ Name: ""}, cursor.Message}
+			return declared, ""
+		}
+	}
+	return RecordInfo{ Name: ""}, ""
+}
+
+// GenericTypeParts splits Name<A, B> into its name and arguments.
+fn GenericTypeParts(value text) -> (text, [] text) {
+	let angle int = topTypeAngle(value)
+	if angle < 0 { return value, [] text {}}
+	return value[: angle], splitTypeArguments(value[angle + 1: len(value) - 1])
+}
+
+// ContainerTypeParts splits a map type into its key and element types, and
+// an array type into its [N] and element type.
+fn ContainerTypeParts(value text) -> (text, text) {
+	if hasPrefix(value, "map[") { return mapKey(value), indexedType(value)}
+	return value[: len(value) - len(indexedType(value))], indexedType(value)
+}

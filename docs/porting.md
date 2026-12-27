@@ -155,11 +155,15 @@ the program.
   `SubImmediate`, `SubImmediatePages`, `Mul`, `SignedDiv`, `And`, `Or`,
   `OrOne`, `Xor`, `ShiftLeft`, `ShiftLeftBy`, `ShiftRightSigned`,
   `ShiftRightBy`
+- **Checked arithmetic:** `AddSet`, `AddSetImmediate`, `SubSet` and
+  `SubSetImmediate` also set the flags; `MulHigh` gives the high half of a
+  product; `MulSub`. The backend branches on `Vs` or `Ne` to stop on overflow
 - **Bit fields:** `ExtractBits`, `ExtractSignedBits`, `InsertBits`
 - **Moves and constants:** `Move`, `MoveLow`, `MoveHigh`, `MoveNot`,
   `MoveKeep`, `AddressPage`, `AddressHere`
 - **Comparison:** `Compare`, `CompareImmediate`, `CompareImmediate32`,
-  `SetCondition`, and the conditions `Eq`, `Ne`, `Ge`, `Lt`, `Gt`, `Le`, `Hi`
+  `CompareShifted`, `SetCondition`, and the conditions `Eq`, `Ne`, `Ge`, `Lt`,
+  `Gt`, `Le`, `Hi`, `Vs`
 - **Loads:** `Load64`, `LoadUnscaled64`, `LoadIndexed64`,
   `LoadIndexedSigned32`, `LoadSignedWord`, `LoadHalfword`, `LoadByte`
 - **Stores:** `Store64`, `Store64Offset`, `StoreUnscaled64`, `StoreWord32`,

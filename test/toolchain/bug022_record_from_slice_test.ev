@@ -1,0 +1,85 @@
+module bug022RecordFromSlice
+use std.test
+use fixture_support
+
+fn types() -> text { return "module main\ntype Item struct {\n\tName text\n\tN i64\n}\ntype Pair struct {\n\tLeft Item\n\tCells [2]Item\n}\ntype Box struct {\n\tNames []text\n}\ntype Outer struct {\n\tInner Box\n}\ntype Table struct {\n\tCells map[text]i64\n}\ntype Hook struct {\n\tRun fn()\n}\ntype Any struct {\n\tHeld interface\n}\ntype Writer struct {\n\tTo *mut i64\n}\ntype Reader struct {\n\tFrom *i64\n}\ntype Shape enum {\n\tDot\n\tNamed(item Item)\n}\ntype Bag enum {\n\tEmpty\n\tFull(names []text)\n}\ntype Slot<T> struct {\n\tValue T\n}\n"}
+
+fn runs(name text, source text) {
+	fixture_support.WriteText("main.ev", types() + source)
+	fixture_support.Run([] text { "build", "-o", name + ".evb", "main.ev"}, 0)
+	fixture_support.Run([] text { "run", name + ".evb"}, 0)
+}
+
+fn accepts(source text) {
+	fixture_support.WriteText("main.ev", types() + source)
+	fixture_support.Run([] text { "check", "main.ev"}, 0)
+}
+
+fn rejects(source text, message text) {
+	fixture_support.WriteText("main.ev", types() + source)
+	let outcome test.CommandResult = fixture_support.Run([] text { "check", "main.ev"}, 1)
+	fixture_support.RequireText(outcome.Stderr, message)
+}
+
+// The report's program, and the same record through a local.
+fn TestBug022RecordPassedToFunction() {
+	runs("p1", "fn show(item Item) -> text { return item.Name }\nfn first(items []Item) -> text { let one Item = items[0]\n return show(items[0]) + show(one) }\nfn main() -> i32 { if first([]Item{Item{Name: \"a\"}}) != \"aa\" { return 1 }\n return 0 }\n")
+}
+
+// Every way out of the slice makes a copy: writing to it leaves the element.
+fn TestBug022EveryWayOutCopies() {
+	let start text = "fn bump(item mut Item) { item.N = 9 }\n"
+	let main text = "fn main() -> i32 { let items []Item = []Item{Item{Name: \"a\", N: 1}, Item{Name: \"b\", N: 2}}\n if f(items) != 9 { return 1 }\n if items[0].N != 1 || items[1].N != 2 { return 2 }\n return 0 }\n"
+	runs("p2", start + "fn f(items []Item) -> i64 { var one Item = items[0]\n one.N = 9\n return one.N }\n" + main)
+	runs("p3", start + "fn f(items []Item) -> i64 { var one Item = items[0]\n bump(mut one)\n return one.N }\n" + main)
+	runs("p4", start + "fn take(items []Item) -> Item { return items[0] }\nfn f(items []Item) -> i64 { var one Item = take(items)\n bump(mut one)\n return one.N }\n" + main)
+	runs("p5", start + "fn take(items []Item) -> Item { let one Item = items[0]\n return one }\nfn f(items []Item) -> i64 { var one Item = take(items)\n one.N = 9\n return one.N }\n" + main)
+	runs("p6", start + "fn f(items []Item) -> i64 { var out []Item = []Item{items[0]}\n out[0].N = 9\n return out[0].N }\n" + main)
+	runs("p7", start + "fn f(items []Item) -> i64 { var out []Item = []Item{}\n out = append(out, items[0])\n out[0].N = 9\n return out[0].N }\n" + main)
+	runs("p8", start + "fn f(items []Item) -> i64 { var out []Item = []Item{}\n out = append(out, items...)\n out[1].N = 9\n return out[1].N }\n" + main)
+	runs("p9", start + "fn f(items []Item) -> i64 { var out []Item = []Item{items...}\n out[1].N = 9\n return out[1].N }\n" + main)
+	runs("p10", start + "fn f(items []Item) -> i64 { var out []Item = items[:]\n out[1].N = 9\n return out[1].N }\n" + main)
+	runs("p11", start + "fn take(items []Item) -> []Item { return items[1:] }\nfn f(items []Item) -> i64 { var out []Item = take(items)\n out[0].N = 9\n return out[0].N }\n" + main)
+	runs("p12", start + "fn f(items []Item) -> i64 { var out []Item = make([]Item, 2)\n copy(out, items)\n out[1].N = 9\n return out[1].N }\n" + main)
+	runs("p13", start + "fn f(items []Item) -> i64 { var out map[text]Item = make(map[text]Item)\n out[\"a\"] = items[0]\n var one Item = out[\"a\"]\n one.N = 9\n return one.N }\n" + main)
+	runs("p14", start + "fn f(items []Item) -> i64 { var one Item = items[0]\n let to *mut Item = &mut one\n to.N = 9\n return one.N }\n" + main)
+	runs("p16", "fn keep(items []Item) -> fn() -> i64 { let one Item = items[0]\n return fn() -> i64 { return one.N } }\nfn main() -> i32 { var items []Item = []Item{Item{N: 1}}\n let kept = keep(items)\n items[0].N = 5\n if kept() != 1 { return 1 }\n return 0 }\n")
+	runs("p15", start + "fn f(items []Item) -> i64 { var pair Pair = Pair{Left: items[0], Cells: [2]Item{items[0], items[1]}}\n pair.Left.N = 4\n pair.Cells[1].N = 5\n return pair.Left.N + pair.Cells[1].N }\n" + main)
+}
+
+// Nested records, fixed arrays, data enums, generic records and read-only
+// pointers hold no way to write to the original.
+fn TestBug022ValuesInsideValues() {
+	accepts("fn take(pair Pair) {}\nfn f(pairs []Pair) -> Pair { take(pairs[0])\n return pairs[0] }\n")
+	accepts("fn take(shape Shape) {}\nfn f(shapes []Shape) -> Shape { take(shapes[0])\n return shapes[0] }\n")
+	accepts("fn take(slot Slot<text>) {}\nfn f(slots []Slot<text>) -> Slot<text> { take(slots[0])\n return slots[0] }\n")
+	accepts("fn take(reader Reader) {}\nfn f(readers []Reader) { take(readers[0]) }\n")
+	accepts("fn name(item Item) -> text { return item.Name }\nfn f(shapes []Shape) -> text { match shapes[0] {\n Named(item) { return name(item) }\n Dot { return \"\" }\n }\n return \"\" }\n")
+}
+
+// A copy that can still reach the original's storage stays read-only.
+fn TestBug022SharedStorageStaysReadOnly() {
+	let shared[] text = [] text { "Box", "Outer", "Table", "Hook", "Any", "Writer", "Bag", "Slot<[]text>"}
+	for var index = 0; index < len(shared); index ++ {
+		let name text = shared[index]
+		rejects("fn take(value " + name + ") {}\nfn f(values []" + name + ") { take(values[0]) }\n", "cannot pass an alias to take from read-only slice parameter values")
+		rejects("fn f(values []" + name + ") -> " + name + " { return values[0] }\n", "cannot let an alias escape from read-only slice parameter values")
+		rejects("fn f(values []" + name + ") -> []" + name + " { return values[:] }\n", "read-only slice parameter values")
+	}
+	rejects("fn f(values []Box) { let one Box = values[0]\n one.Names[0] = \"b\" }\n", "cannot write through read-only slice parameter values")
+	rejects("fn f<T>(values []T) -> T { return values[0] }\nfn g(values []Box) -> Box { return f(values) }\n", "read-only slice parameter values")
+}
+
+// Writing to the element itself still needs a mut parameter.
+fn TestBug022ElementWritesStayRefused() {
+	let start text = "fn bump(item mut Item) { item.N = 9 }\n"
+	rejects(start + "fn f(items []Item) { bump(mut items[0]) }\n", "items is a plain parameter; declare it items mut")
+	rejects(start + "fn f(items []Item) { bump(mut (items[0])) }\n", "items is a plain parameter; declare it items mut")
+	rejects(start + "fn f(pairs []Pair) { bump(mut pairs[0].Left) }\n", "pairs is a plain parameter; declare it pairs mut")
+	rejects(start + "fn f(pairs []Pair) { bump(mut pairs[0].Cells[1]) }\n", "pairs is a plain parameter; declare it pairs mut")
+	rejects("fn f(items []Item) { items[0].N = 9 }\n", "cannot write through read-only slice parameter items")
+	rejects("fn f(items []Item) { items[0] = Item{} }\n", "cannot write through read-only slice parameter items")
+	rejects("fn f(items []Item) { let alias []Item = items\n alias[0].N ++ }\n", "cannot write through read-only slice parameter items")
+	rejects("fn f(items []Item) -> *mut Item { return &mut items[0] }\n", "a pointer can refer to a variable or an allocation, not to a slice element")
+	rejects("fn f(items []Item) -> []Item { return items }\n", "cannot let an alias escape from read-only slice parameter items")
+}

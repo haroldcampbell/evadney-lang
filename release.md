@@ -6,6 +6,14 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## Bug 022 · Records from read-only slices
+
+- **Fixed:** a record, data enum or fixed-size array from a plain `[]T`
+  parameter can be passed to a function, returned, stored or appended when it
+  holds no slice, map, function, `interface` or `*mut` pointer. It was refused
+  with `cannot pass an alias`, although it is always copied. Values that share
+  storage are still refused, and so are writes to the slice's own elements.
+
 ## M86 · Serve web applications
 
 - **New:** `http.Serve` accepts bounded HTTP/1.0 and HTTP/1.1 methods, paths,

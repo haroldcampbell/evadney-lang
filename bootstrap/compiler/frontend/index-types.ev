@@ -6,14 +6,8 @@ use compiler.diagnostics
 // map's key type. The VM trusts these types: a text map looked up with an
 // integer key reads the integer as a text reference.
 
-// indexTypeKnown is false for a raw host or native result, whose type the
-// checker leaves as any; the emitter finds it in its host result table. A
-// dynamic any is known: its value is boxed, so it is neither a collection,
-// a position nor a key until it is converted.
-fn indexTypeKnown(context SemanticContext, node BodyNode, info ExpressionInfo) -> bool {
-	if info.Type == "" { return false}
-	return info.Type != "any" || dynamicNode(context, node)
-}
+// indexTypeKnown is false for a value whose type was already reported.
+fn indexTypeKnown(info ExpressionInfo) -> bool { return info.Type != "" && info.Type != "(unknown)"}
 
 fn indexTypeName(context SemanticContext, type text) -> text {
 	if hasPrefix(type, "enum:") { return sourceName(context.Unit, type[5:])}
@@ -33,7 +27,7 @@ fn indexableType(value text) -> bool { return value == "text" || hasPrefix(value
 // checkIndexedValue checks the value before the brackets of node, an index
 // or a slice expression. Each check reports whether it passed.
 fn checkIndexedValue(context mut SemanticContext, node BodyNode, base ExpressionInfo) -> bool {
-	if ! indexTypeKnown(context, node.Operands[0], base) { return true}
+	if ! indexTypeKnown(base) { return true}
 	let valueType text = normalizeType(base.Type)
 	let slicing bool = node.Kind == "slice"
 	if indexableType(valueType) && !(slicing && hasPrefix(valueType, "map[")) { return true}
@@ -50,7 +44,7 @@ fn checkIndexedValue(context mut SemanticContext, node BodyNode, base Expression
 
 // checkPosition checks an index of a slice, array or text, or a slice bound.
 fn checkPosition(context mut SemanticContext, node BodyNode, position ExpressionInfo, slicing bool) -> bool {
-	if ! indexTypeKnown(context, node, position) { return true}
+	if ! indexTypeKnown(position) { return true}
 	let valueType text = normalizeType(position.Type)
 	if numericFor(context, valueType) || valueType == "wide-number" { return true}
 	var subject text = "index"
@@ -61,12 +55,12 @@ fn checkPosition(context mut SemanticContext, node BodyNode, position Expression
 // checkMapKey checks the key of a map read, write, two-result lookup or
 // delete.
 fn checkMapKey(context mut SemanticContext, wanted text, node mut BodyNode, key ExpressionInfo) -> bool {
-	if ! indexTypeKnown(context, node, key) { return true}
+	if ! indexTypeKnown(key) { return true}
 	if key.Literal > 0 {
 		fixLiteral(mut context, key.Literal, wanted, key.Start, 0)
 	}
 	if concreteInteger(wanted) && literalNumber(key.Type) && checkIntegerLiteral(mut context, mut node, wanted) { return true}
 	if narrows(wanted, key.Type) && signedDecimal(node) == "" { rejectNarrowing(mut context, wanted, key); return false}
-	if key.Type != "any" && (assignable(wanted, key.Type) || widensEnum(context.Program, wanted, key.Type)) { return true}
+	if assignable(wanted, key.Type) || widensEnum(context.Program, wanted, key.Type) { return true}
 	return rejectIndex(mut context, key, "cannot use " + indexTypeName(context, key.Type) + " as " + indexTypeName(context, wanted) + " map key")
 }

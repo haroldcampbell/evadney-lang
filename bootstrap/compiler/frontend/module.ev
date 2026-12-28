@@ -313,7 +313,7 @@ type FrontProgram struct {
 	MacroWork i64
 	HasExceptionSyntax bool
 	// NativeSubset: the program calls native.* intrinsics, so it is built
-	// for the native backend, where any is a raw machine word (M55 S05 B1).
+	// for the native backend, whose shifts work on raw machine words.
 	NativeSubset bool
 	ExceptionDiagnostics map[text] bool
 	ActiveMacros map[text] bool
@@ -379,11 +379,6 @@ type BindingInfo struct {
 	ReadOnly bool
 	Name text
 	Type text
-	// Dynamic: declared any, or bound from such a value (M55 S05 B1); a
-	// raw host result the checker types any is not dynamic.
-	Dynamic bool
-	// Host: bound from a raw or native result, which is not boxed (M81).
-	Host bool
 	Mutable bool
 	Previous i64
 	Scope i64
@@ -2432,7 +2427,6 @@ fn parseTypeSyntax(cursor mut Cursor) -> TypeSyntax{
 		expectTypeClose(mut cursor)
 		name += "<" + join(arguments) + ">"
 	}
-	if name == "any" { return TypeSyntax{ Kind: "any", Canonical: name}}
 	return TypeSyntax{ Kind: "named", Spelling: name, Canonical: normalizeType(name)}
 }
 
@@ -3416,6 +3410,7 @@ fn fail(cursor mut Cursor, start i64, end i64, message text) {
 }
 
 fn removedInt() -> text { return "int was removed; use i64 for sizes and indexes, or a narrower type"}
+fn removedAny() -> text { return "any was removed; use an enum with data, a type parameter or interface"}
 fn normalizeType(value text) -> text {
 	if value == "I32" || value == "int32" { return "i32"}
 	if value == "u8" { return "byte"}
@@ -3423,7 +3418,6 @@ fn normalizeType(value text) -> text {
 	if value == "Byte" { return "byte"}
 	if value == "Text" || value == "string" { return "text"}
 	if value == "Char" || value == "evtypes.Char" { return "char"}
-	if value == "Any" { return "any"}
 	return value
 }
 
@@ -4553,7 +4547,7 @@ fn addParameters(context mut SemanticContext, parameters[] ParameterInfo, scope 
 	for var index = 0; index < len(parameters); index ++ {
 		let parameter ParameterInfo = parameters[index]
 		if ! parameter.WriteGrant && ! parameter.Variadic && hasPrefix(parameter.Type, "[]") { context.SlicePermissionNeeded = true}
-		pushBinding(mut context, BindingInfo{ Name: parameter.Name, Type: parameter.Type, WriteGrant: parameter.WriteGrant, Parameter: true, ReadOnly: ! parameter.WriteGrant && ! parameter.Variadic && ! pointerType(parameter.Type), Dynamic: parameter.Type == "any", Mutable: false, Scope: scope,
+		pushBinding(mut context, BindingInfo{ Name: parameter.Name, Type: parameter.Type, WriteGrant: parameter.WriteGrant, Parameter: true, ReadOnly: ! parameter.WriteGrant && ! parameter.Variadic && ! pointerType(parameter.Type), Mutable: false, Scope: scope,
 			Lambda: context.Lambda, Start: parameter.Start, End: parameter.End})
 	}
 }
@@ -4913,7 +4907,7 @@ fn checkLocalDeclaration(context mut SemanticContext, node mut BodyNode) -> bool
 	for var index = 0; index < len(names); index ++ {
 		var bindingType text = declared
 		if bindingType == "" && index < len(values) { bindingType = values[index].Type}
-		if bindingType == "" { bindingType = "any"}
+		if bindingType == "" { bindingType = "(unknown)"}
 		if declared == "" && ! knownBinding(mut context, names[index], bindingType, mut node.Operands, index) { return false}
 		if declared == "" && bindingType == "result-constructor" {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, names[index].Start, node.End, "EV102", "Ok or Err needs a declared Result<T, E> type", "checker")
@@ -4936,70 +4930,17 @@ fn checkLocalDeclaration(context mut SemanticContext, node mut BodyNode) -> bool
 		if declared == "" && index < len(node.Operands) && len(node.Operands) == len(names) {
 			group = literalGroup(mut context, names[index].Start, mut node.Operands[index], values[index])
 		}
-		var hosted bool = false
-		if declared == "" && len(node.Operands) > 0 {
-			// One call can give several names their values.
-			if len(node.Operands) == len(names) { hosted = hostValue(context, node.Operands[index])} else { hosted = hostValue(context, node.Operands[0])}
-		}
 		bind(mut context, names[index], bindingType, node.Token.Value == "var")
 		if names[index].Value != "_" { bindLiteral(mut context, group)}
 		if widened && names[index].Value != "_" { context.Flow = flowWith(context.Flow, mut variableFact(context, names[index].Value))}
-		var dynamic bool = declared == "any"
-		if declared == "" && len(node.Operands) == len(names) { dynamic = dynamicNode(context, node.Operands[index])}
-		if dynamic && names[index].Value != "_" { context.Bindings[findBinding(context, names[index].Value)].Dynamic = true}
-		if hosted && names[index].Value != "_" { context.Bindings[findBinding(context, names[index].Value)].Host = true}
 	}
 	return false
-}
-
-// dynamicNode reports a checked value that is a dynamic any (M55 S05 B1):
-// a binding declared any or bound from one, a field or element declared
-// any, or the result of an Evadney function declared any. Raw host and
-// native results, which the checker also types any, are not.
-fn dynamicNode(context SemanticContext, node BodyNode) -> bool {
-	if node.Kind == "parentheses" && len(node.Operands) == 1 { return dynamicNode(context, node.Operands[0])}
-	if node.Checked.Type != "any" { return false}
-	if node.Kind == "name" {
-		let index i64 = findBinding(context, node.Token.Value)
-		return index >= 0 && context.Bindings[index].Dynamic == true
-	}
-	if node.Kind == "index" && len(node.Operands) == 2 { return anyElements(node.Operands[0].Checked.Type)}
-	var target BodyNode = node
-	if node.Kind == "call" {
-		if len(node.Operands) == 0 { return false}
-		target = node.Operands[0]
-	} else if node.Kind != "select" { return false}
-	if target.Kind == "select" && len(target.Operands) == 1 && target.Operands[0].Kind == "name" {
-		let prefix text = target.Operands[0].Token.Value
-		if(prefix == "raw" || prefix == "native") && findBinding(context, prefix) < 0 { return false}
-	}
-	return true
-}
-
-// anyElements reports a slice, array or map type whose elements are any.
-fn anyElements(type text) -> bool {
-	var compact text = ""
-	for var index = 0; index < len(type); index ++ {
-		if type[index] != ' ' { compact = compact + type[index: index + 1]}
-	}
-	if len(compact) < 5 || compact[len(compact) - 3:] != "any" { return false}
-	if hasPrefix(compact, "map[") {
-		var depth i64 = 0
-		for var index = 3; index < len(compact); index ++ {
-			if compact[index] == '[' { depth ++}
-			if compact[index] == ']' {
-				depth --
-				if depth == 0 { return compact[index + 1:] == "any"}
-			}
-		}
-		return false
-	}
-	return compact[0] == '[' && compact[len(compact) - 4] == ']'
 }
 
 fn checkCondition(context mut SemanticContext, node mut BodyNode) -> bool {
 	if node.End > context.SyntaxLimit{ return false}
 	let condition ExpressionInfo = checkExpression(mut context, mut node)
+	if plainNil(node) { rejectUnknown(mut context, node); return false}
 	if assignable("bool", condition.Type) { return true}
 	rejectType(mut context, condition, "non-boolean condition", diagnostics.Detail{ Kind: "type.condition",
 		Expected: "bool", Actual: condition.Type, Hint: "Use an explicit comparison to produce a bool."})
@@ -5120,7 +5061,7 @@ fn checkCommaOKIndex(context mut SemanticContext, node mut BodyNode) -> Expressi
 	}
 	let base ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
 	let key ExpressionInfo = checkExpression(mut context, mut node.Operands[1])
-	var element text = "any"
+	var element text = "(unknown)"
 	if ! hasPrefix(base.Type, "map[") {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, base.Start, base.End, "EV102", "two-result index requires a map", "checker")
 	} else {
@@ -5241,7 +5182,7 @@ fn expandExpressions(values mut []ExpressionInfo) -> [] ExpressionInfo{
 }
 
 fn fitUnknown(values mut []ExpressionInfo, count i64) -> [] ExpressionInfo{
-	if len(values) != 1 || values[0].Type != "any" || count <= 1 { return values}
+	if len(values) != 1 || values[0].Type != "(unknown)" || count <= 1 { return values}
 	var expanded[] ExpressionInfo = [] ExpressionInfo{}
 	for var index = 0; index < count; index ++ { expanded = append(expanded, values[0])}
 	return expanded
@@ -5251,7 +5192,7 @@ fn checkExpression(context mut SemanticContext, node mut BodyNode) -> Expression
 	var resolved ExpressionInfo = checkOperand(mut context, mut node)
 	if context.IntegerTypes[resolved.Type]{ resolved.IntegerParameter = resolved.Type}
 	node.Checked = resolved
-	if resolved.Type == "any" { requireKnown(mut context, node, resolved)}
+	requireKnown(mut context, node, resolved)
 	let staticPackageName bool = len(context.Program.PackagePolicies) > 0 && packageFunctionBinding(context.Unit, resolved)
 	if(context.Template || staticPackageName) && ! resolved.Assignable && hasPrefix(resolved.Type, "fn(") && len(resolved.Binding) > 0 {
 		node.StaticName = resolved.RuntimeBinding
@@ -5361,7 +5302,7 @@ fn checkMacroUse(context mut SemanticContext, node mut BodyNode) -> ExpressionIn
 	let callee BodyNode = node.Operands[0]
 	let name text = qualifiedBodyName(callee)
 	let start i64 = firstNameToken(callee).Start
-	var result ExpressionInfo = ExpressionInfo{ Type: "any", Start: start, End: node.End}
+	var result ExpressionInfo = ExpressionInfo{ Type: "(unknown)", Start: start, End: node.End}
 	if name == "" || findBinding(context, firstNameToken(callee).Value) >= 0 {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, start, node.End, "EV102", "expected a visible macro name", "macro")
 		return result
@@ -5412,7 +5353,7 @@ fn checkMacroUse(context mut SemanticContext, node mut BodyNode) -> ExpressionIn
 }
 
 fn checkSplice(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo{
-	var result ExpressionInfo = ExpressionInfo{ Type: "any", Start: node.Operands[0].Token.Start, End: node.End}
+	var result ExpressionInfo = ExpressionInfo{ Type: "(unknown)", Start: node.Operands[0].Token.Start, End: node.End}
 	if context.Template && len(node.Operands) == 2 && node.Operands[1].Kind == "name" {
 		for var index = 0; index < len(context.TemplateParameters); index ++ {
 			let parameter ParameterInfo = context.TemplateParameters[index]
@@ -5448,9 +5389,9 @@ fn checkAssignment(context mut SemanticContext, wanted text, nodes mut []BodyNod
 	var got ExpressionInfo = given
 	if erasesWriteCallback(wanted, got.Type) { return false}
 	if index < len(nodes) && nilNode(nodes[index]) { return checkNil(mut context, wanted, got)}
-	if ! checkGenericAny(mut context, wanted, mut nodes, index, got) { return false}
+	if ! checkGenericInterface(mut context, wanted, got) { return false}
 	if pointerType(got.Type) { got = fixPointerLiteral(mut context, wanted, got)}
-	if pointerType(wanted) && (got.Type == "any" || pointerType(got.Type)) {
+	if pointerType(wanted) && pointerType(got.Type) {
 		return checkPointerValue(mut context, wanted, got)
 	}
 	if got.Literal > 0 {
@@ -5482,7 +5423,6 @@ fn checkAssignment(context mut SemanticContext, wanted text, nodes mut []BodyNod
 		if concreteInteger(wanted) || context.IntegerTypes[wanted] || got.Type == "wide-number" {
 			if checkIntegerLiteral(mut context, mut nodes[index], literalTarget(context, wanted)) { return true}
 		}
-		if concreteInteger(wanted) && wanted != "byte" && got.Type == "any" { nodes[index].FixedCast = fixedWidth(wanted)}
 	}
 	if assignable(wanted, got.Type) || widensEnum(context.Program, wanted, got.Type) { return true}
 	rejectInnerInterface(mut context, wanted, got)
@@ -5589,7 +5529,7 @@ fn hasEnumsImport(unit UnitInfo) -> bool {
 }
 
 fn checkEnumHelper(context mut SemanticContext, node mut BodyNode, helper text, args mut []ExpressionInfo) -> ExpressionInfo{
-	var result ExpressionInfo = ExpressionInfo{ Type: "any", Start: node.Token.Start, End: node.End}
+	var result ExpressionInfo = ExpressionInfo{ Type: "(unknown)", Start: node.Token.Start, End: node.End}
 	if helper == "Value" && len(args) == 1 && hasPrefix(args[0].Type, "enum:") {
 		let declared EnumInfo = context.Program.Enums[args[0].Type]
 		if declared.Backing != "" {
@@ -5884,7 +5824,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 				node.Operands[index] = checkFormatted(mut context, operand, checked, spec)
 			} else if checked.Type == "stdlib.text.Cell" {
 				node.Operands[index] = formatCall(operand, spec, "placeholderCell", mut []BodyNode{ operand, textArgument(" "), intArgument(0), intArgument(0)})
-			} else if checked.Type != "text" && ! concreteInteger(checked.Type) && checked.Type != "bool" && checked.Type != "number" && checked.Type != "any" {
+			} else if checked.Type != "text" && ! concreteInteger(checked.Type) && checked.Type != "bool" && checked.Type != "number" && checked.Type != "(unknown)" {
 				reject(mut context.Program, context.Function.Path, context.Function.Source, checked.Start, checked.End, "EV102", "interpolation placeholder requires text, an integer, bool or text.Cell; got " + checked.Type, "checker")
 			}
 		}
@@ -5893,7 +5833,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 	if node.Kind == "propagate" {
 		if ! context.PropagationAllowed{
 			reject(mut context.Program, context.Function.Path, context.Function.Source, token.Start, node.End, "EV102", "result propagation is only allowed in a one-name local initializer", "checker")
-			return ExpressionInfo{ Type: "any", Start: token.Start, End: node.End}
+			return ExpressionInfo{ Type: "(unknown)", Start: token.Start, End: node.End}
 		}
 		context.PropagationAllowed = false
 		let inner ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
@@ -5910,12 +5850,12 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		}
 		if ! hasPrefix(inner.Type, "tuple(") {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, inner.Start, node.End, "EV102", "result propagation requires a (T, bool) result", "checker")
-			return ExpressionInfo{ Type: "any", Start: inner.Start, End: node.End}
+			return ExpressionInfo{ Type: "(unknown)", Start: inner.Start, End: node.End}
 		}
 		let types[] text = splitTypes(inner.Type[6: len(inner.Type) - 1])
 		if len(types) != 2 || types[1] != "bool" {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, inner.Start, node.End, "EV102", "result propagation requires a (T, bool) result", "checker")
-			return ExpressionInfo{ Type: "any", Start: inner.Start, End: node.End}
+			return ExpressionInfo{ Type: "(unknown)", Start: inner.Start, End: node.End}
 		}
 		if len(context.Function.Results) != 2 || context.Function.Results[0] != types[0] || context.Function.Results[1] != "bool" {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, token.Start, node.End, "EV102", "propagated result must match the enclosing function results", "checker")
@@ -5956,7 +5896,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		if token.Value == "true" || token.Value == "false" {
 			return ExpressionInfo{ Type: "bool", Start: token.Start, End: node.End}
 		}
-		if node.AssignTarget && token.Value == "_" { return ExpressionInfo{ Type: "any", Start: token.Start, End: node.End, Assignable: true, Mutable: true}}
+		if node.AssignTarget && token.Value == "_" { return ExpressionInfo{ Type: "(unknown)", Start: token.Start, End: node.End, Assignable: true, Mutable: true}}
 		if context.Program.HasDataTypes{
 			let written, typed = genericTypeName(mut context, node)
 			if typed { return written}
@@ -6037,8 +5977,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 			}
 			let shared i64 = joinOperands(mut context, mut result, mut right, operator.Value)
 			let leftType text = result.Type
-			let bothDynamic bool = index == 0 && dynamicNode(context, node.Operands[0]) && dynamicNode(context, rightNode)
-			result = binaryExpression(mut context, result, operator, right, bothDynamic)
+			result = binaryExpression(mut context, result, operator, right)
 			if shared > 0 && numeric(result.Type) { result.Type = "number"; result.Literal = shared}
 			var width i64 = fixedWidth(result.Type)
 			if width == 64 {
@@ -6115,7 +6054,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		}
 		let arguments[] ExpressionInfo = checkArgumentsAs(mut context, mut node.Operands[1:], parameters)
 		if ! checkNamedCall(mut context, mut node.Operands[0], callable) {
-			return ExpressionInfo{ Type: "any", Start: callable.Start, End: node.End}
+			return ExpressionInfo{ Type: "(unknown)", Start: callable.Start, End: node.End}
 		}
 		callable = specializeGenericCallable(mut context, callable, named.TypeArguments, arguments)
 		requireKnownArguments(mut context, callable, node)
@@ -6185,7 +6124,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 				let checked ExpressionInfo = checkExpression(mut context, mut item)
 				node.Operands[index] = item
 				if ! context.Template{
-					if keyType == "" { checkPosition(mut context, item, checked, node.Kind == "slice")} else if keyType != "i64" || checked.Type == "any" {
+					if keyType == "" { checkPosition(mut context, item, checked, node.Kind == "slice")} else if keyType != "i64" || checked.Type == "(unknown)" {
 						checkMapKey(mut context, keyType, mut item, checked)
 					}
 				}
@@ -6202,7 +6141,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 			// (M55-EQ-05), as []E(array) is.
 			if fixed { element = "[]" + element} else { element = base.Type}
 		}
-		if element == "" { element = "any"}
+		if element == "" { element = "(unknown)"}
 		if node.Kind == "index" && keyType != "" && ! node.AssignTarget{ requireDefault(mut context, element, base.Start, node.End, "use let value, found = m[key]")}
 		// An element of a fixed array is written through the array, so a
 		// let array or an array parameter is read-only (M55-EQ-05).
@@ -6249,7 +6188,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		}
 		return ExpressionInfo{ Type: node.Declared.Canonical, Start: token.Start, End: node.End}
 	}
-	return ExpressionInfo{ Type: "any", Start: token.Start, End: node.End}
+	return ExpressionInfo{ Type: "(unknown)", Start: token.Start, End: node.End}
 }
 
 // M65 prototype: variadic calls and collection-literal spread.
@@ -6348,7 +6287,7 @@ fn checkVariadicArguments(context mut SemanticContext, callable ExpressionInfo, 
 			checkSpreadSource(mut context, element, actual, "variadic")
 		} else if ! checkAssignment(mut context, element, mut nodes, index, actual) {
 			var message text = "cannot use " + actual.Type + " as " + element + " argument"
-			if spreadable(actual.Type, element) && element != "any" && element != "interface" { message += "; write ... after it to pass its elements"}
+			if spreadable(actual.Type, element) && element != "interface" { message += "; write ... after it to pass its elements"}
 			rejectType(mut context, actual, message, diagnostics.Detail{ Kind: "type.argument", Expected: element, Actual: actual.Type, Argument: index + 1})
 		}
 	}
@@ -6365,7 +6304,7 @@ fn spreadable(source text, element text) -> bool {
 fn checkSpreadSource(context mut SemanticContext, wanted text, actual ExpressionInfo, where text) -> bool {
 	if spreadable(actual.Type, wanted) { return true}
 	var message text = "... needs a [N]" + wanted + " or []" + wanted + "; got " + actual.Type
-	if actual.Type == "any" || actual.Type == "interface" { message = "... needs a typed array or slice; got " + actual.Type}
+	if actual.Type == "interface" { message = "... needs a typed array or slice; got " + actual.Type}
 	if actual.Type == "text" && wanted == "byte" { message += "; convert with []byte(value)"}
 	reject(mut context.Program, context.Function.Path, context.Function.Source, actual.Start, actual.End, "EV102", message, "checker")
 	return false
@@ -6578,7 +6517,7 @@ fn refusedMapKey(context mut SemanticContext, key text) -> text {
 		}
 	}
 	let declared text = typeKey(mut context.Program, context.Unit, key)
-	if key == "any" || pointerType(key) || (declared != "" && context.Program.Records[declared]) {
+	if key == "interface" || pointerType(key) || (declared != "" && context.Program.Records[declared]) {
 		return "map key must be text, bool, an integer or an enum, not " + sourceName(context.Unit, key)
 	}
 	return ""
@@ -6687,7 +6626,7 @@ fn checkSelect(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo
 		// p.field is (*p).field.
 		let star FrontToken = FrontToken{ Kind: "*", Class: "symbol", Value: "*", Start: base.Start, End: base.Start}
 		base = checkDereference(mut context, star, base)
-		if context.Program.Failed{ return ExpressionInfo{ Type: "any", Start: base.Start, End: node.End}}
+		if context.Program.Failed{ return ExpressionInfo{ Type: "(unknown)", Start: base.Start, End: node.End}}
 		node.Operands[0] = BodyNode{ Kind: "unary", Token: star, End: node.Operands[0].End, Operands: [] BodyNode{ node.Operands[0]}, Checked: base}
 	}
 	return selectExpression(mut context, base, node.Token.Value, node.Token.Start, node.Token.End)
@@ -6804,7 +6743,7 @@ fn resolveDeclaration(context mut SemanticContext, name text, start i64, end i64
 	var matches[] FunctionInfo = functionMatches(context.Program, context.Unit, name)
 	if len(matches) > 1 {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "ambiguous name " + finalName(name), "checker")
-		return ExpressionInfo{ Type: "any", Name: name, Start: start, End: end}
+		return ExpressionInfo{ Type: "(unknown)", Name: name, Start: start, End: end}
 	}
 	if len(matches) == 1 {
 		let match FunctionInfo = matches[0]
@@ -6829,7 +6768,7 @@ fn resolveDeclaration(context mut SemanticContext, name text, start i64, end i64
 	let hiddenPath text = hiddenFunctionPath(context.Program, context.Unit, name)
 	if hiddenPath != "" {
 		rejectPackageView(mut context.Program, context.Unit, hiddenPath, hiddenFunctionSymbol(context.Program, context.Unit, name), start, end)
-		return ExpressionInfo{ Type: "any", Name: name, Start: start, End: end}
+		return ExpressionInfo{ Type: "(unknown)", Name: name, Start: start, End: end}
 	}
 	if context.Template{
 		reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "unresolved name in macro template " + name, "macro")
@@ -6847,8 +6786,8 @@ fn resolveDeclaration(context mut SemanticContext, name text, start i64, end i64
 	if name == "cap" || name == "copy" || name == "delete" || name == "new" {
 		return ExpressionInfo{ Type: "builtin:" + name, Name: name, Start: start, End: end}
 	}
-	// nil is a value literal. Keep its existing permissive type.
-	if name == "nil" { return ExpressionInfo{ Type: "any", Name: name, Start: start, End: end}}
+	// nil has no type of its own; its use gives it one (M82-NIL-01).
+	if name == "nil" { return ExpressionInfo{ Type: "(unknown)", Name: name, Start: start, End: end}}
 	// A partial body may mistake the start of a malformed statement for
 	// part of an earlier expression. Preserve the parser's diagnostic.
 	if ! context.Callee && ! context.Program.Failed && context.SyntaxLimit > len(context.Function.Source) {
@@ -6856,10 +6795,11 @@ fn resolveDeclaration(context mut SemanticContext, name text, start i64, end i64
 			reject(mut context.Program, context.Function.Path, context.Function.Source, fieldStart, end, "EV102", "unresolved name " + finalName(name), "checker")
 		} else {
 			let unresolved text = unresolvedValuePrefix(context, name)
+			if unresolved == "any" || unresolved == "Any" { reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", removedAny(), "checker")}
 			reject(mut context.Program, context.Function.Path, context.Function.Source, start, start + len(unresolved), "EV102", "unresolved name " + unresolved, "checker")
 		}
 	}
-	return ExpressionInfo{ Type: "any", Name: name, Start: start, End: end}
+	return ExpressionInfo{ Type: "(unknown)", Name: name, Start: start, End: end}
 }
 
 fn unresolvedValuePrefix(context SemanticContext, name text) -> text {
@@ -7079,8 +7019,8 @@ fn grantsWrite(type text) -> bool {
 }
 
 fn erasesWriteCallback(wanted text, got text) -> bool {
-	if wanted == "any" || wanted == "interface" { return hasPrefix(got, "mut ") || grantsWrite(got)}
-	if(got == "any" || got == "interface") && hasPrefix(wanted, "fn(") {
+	if wanted == "interface" { return hasPrefix(got, "mut ") || grantsWrite(got)}
+	if got == "interface" && hasPrefix(wanted, "fn(") {
 		let parameters[] text = functionParameters(wanted)
 		for var index = 0; index < len(parameters); index ++ {
 			if plainOrWritableSlice(parameters[index]) || hasPrefix(parameters[index], "mut ") || grantsWrite(parameters[index]) { return true}
@@ -7139,10 +7079,11 @@ fn checkWriteGrants(context mut SemanticContext, callable ExpressionInfo, nodes 
 }
 
 fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mut []BodyNode, arguments mut []ExpressionInfo, start i64, end i64) -> ExpressionInfo{
-	if ! spreadAccepted(mut context, callable, arguments) { return ExpressionInfo{ Type: "any", Start: start, End: end}}
+	if ! spreadAccepted(mut context, callable, arguments) { return ExpressionInfo{ Type: "(unknown)", Start: start, End: end}}
+	if callable.Type == "builtin:len" && len(nodes) == 1 && plainNil(nodes[0]) { rejectUnknown(mut context, nodes[0])}
 	if callable.Type == "builtin:len" || callable.Type == "builtin:copy" { return ExpressionInfo{ Type: "i64", Start: start, End: end}}
 	if callable.Type == "builtin:cap" {
-		if len(arguments) != 1 || ! hasPrefix(arguments[0].Type, "[") && arguments[0].Type != "any" {
+		if len(arguments) != 1 || ! hasPrefix(arguments[0].Type, "[") && arguments[0].Type != "(unknown)" {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "cap expects a slice or an array", "checker")
 		}
 		return ExpressionInfo{ Type: "i64", Start: start, End: end}
@@ -7150,7 +7091,7 @@ fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mu
 	if callable.Type == "builtin:new" {
 		if len(arguments) != 1 || ! hasPrefix(arguments[0].Type, "type:") {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "new expects a type, for example new(i32)", "checker")
-			return ExpressionInfo{ Type: "any", Start: start, End: end}
+			return ExpressionInfo{ Type: "(unknown)", Start: start, End: end}
 		}
 		requireDefault(mut context, arguments[0].Type[5:], start, end, "")
 		return ExpressionInfo{ Type: "*mut " + arguments[0].Type[5:], Start: start, End: end}
@@ -7162,7 +7103,7 @@ fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mu
 		return ExpressionInfo{ Type: "text", Start: start, End: end}
 	}
 	if callable.Type == "builtin:append" {
-		if len(arguments) == 0 { return ExpressionInfo{ Type: "any", Start: start, End: end}}
+		if len(arguments) == 0 { return ExpressionInfo{ Type: "(unknown)", Start: start, End: end}}
 		let element text = indexedType(arguments[0].Type)
 		for var index = 1; index < len(arguments) && element != ""; index ++ {
 			if arguments[index].Spread{
@@ -7173,18 +7114,21 @@ fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mu
 		}
 		return ExpressionInfo{ Type: arguments[0].Type, Start: start, End: end}
 	}
-	if callable.Type == "builtin:delete" && len(arguments) == 2 && hasPrefix(arguments[0].Type, "map[") {
-		checkMapKey(mut context, mapKey(arguments[0].Type), mut nodes[1], arguments[1])
+	if callable.Type == "builtin:delete" {
+		if len(arguments) == 2 && hasPrefix(arguments[0].Type, "map[") {
+			checkMapKey(mut context, mapKey(arguments[0].Type), mut nodes[1], arguments[1])
+		}
+		return ExpressionInfo{ Type: "void", Start: start, End: end}
 	}
 	if callable.Type == "builtin:make" {
-		if len(arguments) == 0 { return ExpressionInfo{ Type: "any", Start: start, End: end}}
+		if len(arguments) == 0 { return ExpressionInfo{ Type: "(unknown)", Start: start, End: end}}
 		if hasPrefix(arguments[0].Type, "type:") {
 			if len(arguments) > 1 && hasPrefix(arguments[0].Type, "type:[") && signedDecimal(nodes[1]) != "0" {
 				requireDefault(mut context, indexedType(arguments[0].Type[5:]), start, end, "start from an empty slice and append")
 			}
 			return ExpressionInfo{ Type: arguments[0].Type[5:], Start: start, End: end}
 		}
-		return ExpressionInfo{ Type: "any", Start: start, End: end}
+		return ExpressionInfo{ Type: "(unknown)", Start: start, End: end}
 	}
 	if hasPrefix(callable.Type, "type:") {
 		if len(arguments) == 1 && hasPrefix(arguments[0].Type, "Result<") {
@@ -7196,6 +7140,8 @@ fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mu
 		}
 		if len(arguments) != 1 {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, callable.Start, callable.End, "EV102", "conversion requires one argument", "checker")
+		} else if plainNil(nodes[0]) {
+			if checkNil(mut context, callable.Type[5:], arguments[0]) { rejectUnknown(mut context, nodes[0])}
 		} else if erasesWriteCallback(callable.Type[5:], arguments[0].Type) {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, arguments[0].Start, arguments[0].End,
 			"EV102", "cannot erase the write permission of a slice callback or record callback", "checker")
@@ -7240,7 +7186,7 @@ fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mu
 	}
 	let host text = hostCallType(mut context.Program, callable.Name, arguments)
 	if host != "" { return ExpressionInfo{ Type: host, Start: start, End: end}}
-	return ExpressionInfo{ Type: "any", Start: start, End: end}
+	return ExpressionInfo{ Type: "(unknown)", Start: start, End: end}
 }
 
 fn checkNamedCall(context mut SemanticContext, callee mut BodyNode, callable ExpressionInfo) -> bool {
@@ -7254,10 +7200,11 @@ fn checkNamedCall(context mut SemanticContext, callee mut BodyNode, callable Exp
 	let first FrontToken = firstNameToken(callee)
 	if findBinding(context, first.Value) >= 0 { return true}
 	if first.Value == "true" || first.Value == "false" || first.Value == "nil" { return true}
-	let unresolved bool = callable.Type == "any" && ! callable.Assignable
+	let unresolved bool = callable.Type == "(unknown)" && ! callable.Assignable
 	if ! contains(name, ".") {
 		if ! unresolved || intrinsics.KnownCall(name) { return true}
 		if name == "int" { return rejectCall(mut context, first.Start, first.End, removedInt())}
+		if name == "any" || name == "Any" { return rejectCall(mut context, first.Start, first.End, removedAny())}
 		return rejectCall(mut context, first.Start, first.End, "unresolved call " + name)
 	}
 	let unit UnitInfo = context.Unit
@@ -7326,18 +7273,18 @@ fn lockedImportPolicy(program FrontProgram, unit UnitInfo, prefix text) -> i64 {
 fn selectExpression(context mut SemanticContext, base ExpressionInfo, field text, start i64, end i64) -> ExpressionInfo{
 	if len(ResultTypeArguments(base.Type)) == 2 || base.Type == "result-constructor" {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, base.Start, end, "EV102", "use match or ? to access a Result payload", "checker")
-		return ExpressionInfo{ Type: "any", Start: base.Start, End: end}
+		return ExpressionInfo{ Type: "(unknown)", Start: base.Start, End: end}
 	}
 	if dataEnum(context.Program, base.Type) {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, base.Start, end, "EV102", sourceName(context.Unit, base.Type) + " carries data; read its fields with match", "checker")
-		return ExpressionInfo{ Type: "any", Start: base.Start, End: end}
+		return ExpressionInfo{ Type: "(unknown)", Start: base.Start, End: end}
 	}
 	let fieldType text = recordField(mut context.Program, context.Unit, base.Type, field)
 	if fieldType != "" { return throughBase(base, ExpressionInfo{ Type: fieldType, Name: base.Name + "." + field, Start: base.Start, End: end, Assignable: true, Mutable: true})}
 	return resolveDeclaration(mut context, base.Name + "." + field, base.Start, end, start)
 }
 
-fn binaryExpression(context mut SemanticContext, left ExpressionInfo, operator FrontToken, right ExpressionInfo, bothDynamic bool) -> ExpressionInfo{
+fn binaryExpression(context mut SemanticContext, left ExpressionInfo, operator FrontToken, right ExpressionInfo) -> ExpressionInfo{
 	let start i64 = left.Start
 	let end i64 = right.End
 	if operator.Value == "&^" {
@@ -7345,13 +7292,7 @@ fn binaryExpression(context mut SemanticContext, left ExpressionInfo, operator F
 	}
 	if hasPrefix(left.Type, "Result<") || hasPrefix(right.Type, "Result<") {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "use match or ? to access a Result payload", "checker")
-		return ExpressionInfo{ Type: "any", Start: start, End: end}
-	}
-	// Two any values have no type to operate on: the operation is chosen
-	// from a concrete side (M55 S05 B1). == and != compare type and value.
-	if bothDynamic && operator.Value != "==" && operator.Value != "!=" && operator.Value != "&&" && operator.Value != "||" {
-		reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "operator " + operator.Value + " needs a concrete operand, but both sides are any; convert one first, for example let n i64 = value", "checker")
-		return ExpressionInfo{ Type: "any", Start: start, End: end}
+		return ExpressionInfo{ Type: "(unknown)", Start: start, End: end}
 	}
 	if ! shiftOperator(operator.Value) && !(operator.Value == "+" && (left.Type == "text" || right.Type == "text")) && unrelatedIntegers(context, left.Type, right.Type) {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "neither " + left.Type + " nor " + right.Type + " holds every value of the other; convert one of them", "checker")
@@ -7366,7 +7307,7 @@ fn binaryExpression(context mut SemanticContext, left ExpressionInfo, operator F
 			return ExpressionInfo{ Type: "bool", Start: start, End: end}
 		}
 		reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "invalid enum comparison or operator", "checker")
-		return ExpressionInfo{ Type: "any", Start: start, End: end}
+		return ExpressionInfo{ Type: "(unknown)", Start: start, End: end}
 	}
 	if operator.Value == "&&" || operator.Value == "||" {
 		if ! assignable("bool", left.Type) || ! assignable("bool", right.Type) {
@@ -7385,10 +7326,10 @@ fn binaryExpression(context mut SemanticContext, left ExpressionInfo, operator F
 		if operator.Value != "<<" && operator.Value != ">>" { resultType = widerInteger(resultType, right.Type)}
 		return ExpressionInfo{ Type: resultType, Start: start, End: end}
 	}
-	if left.Type != "any" && right.Type != "any" {
+	if left.Type != "(unknown)" && right.Type != "(unknown)" {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "operator type mismatch", "checker")
 	}
-	return ExpressionInfo{ Type: "any", Start: start, End: end}
+	return ExpressionInfo{ Type: "(unknown)", Start: start, End: end}
 }
 
 fn i32Constant(node BodyNode) -> (i64, bool) {
@@ -7692,6 +7633,8 @@ fn expandTypeValue(program mut FrontProgram, unit UnitInfo, value text, bindings
 		let resolved text = resolveEnumType(mut program, unit, value, start, end)
 		if resolved == "int" {
 			reject(mut program, unit.Path, unit.Source, start, end, "EV102", removedInt(), "checker")
+		} else if resolved == "any" || resolved == "Any" {
+			reject(mut program, unit.Path, unit.Source, start, end, "EV102", removedAny(), "checker")
 		} else if resolved != "" && ! primitive(resolved) && ! hasPrefix(resolved, "enum:") {
 			reject(mut program, unit.Path, unit.Source, start, end, "EV102", "unknown type " + resolved, "checker")
 		}
@@ -7826,7 +7769,7 @@ fn bindName(context mut SemanticContext, token FrontToken, bindingType text, mut
 	if previous >= 0 && context.Bindings[previous].Scope >= context.Scope{
 		reject(mut context.Program, context.Function.Path, context.Function.Source, token.Start, token.End, "EV102", "duplicate declaration " + token.Value, "checker")
 	}
-	pushBinding(mut context, BindingInfo{ Name: token.Value, Type: bindingType, Dynamic: false, Mutable: mutable, Scope: context.Scope,
+	pushBinding(mut context, BindingInfo{ Name: token.Value, Type: bindingType, Mutable: mutable, Scope: context.Scope,
 		Lambda: context.Lambda, Start: token.Start, End: token.End})
 }
 
@@ -7864,8 +7807,8 @@ fn requireMutable(context mut SemanticContext, expression ExpressionInfo) {
 fn sameElement(wanted text, got text) -> bool {
 	if wanted == got { return true}
 	if pointerType(wanted) && pointerType(got) { return pointerMark(wanted) == pointerMark(got) && sameElement(PointerTarget(wanted), PointerTarget(got))}
-	// A box inside names its type and other values do not (M82-IFC-01).
-	if boxedType(wanted) || boxedType(got) { return false}
+	// An interface inside names its type and other values do not (M82-IFC-01).
+	if wanted == "interface" || got == "interface" { return false}
 	return assignable(wanted, got) && !(concreteInteger(wanted) && concreteInteger(got))
 }
 
@@ -7876,9 +7819,9 @@ fn assignable(wanted text, got text) -> bool {
 	}
 	if hasPrefix(wanted, "Result<") || hasPrefix(got, "Result<") || got == "result-constructor" { return false}
 	if hasPrefix(wanted, "enum:") || hasPrefix(got, "enum:") { return false}
+	if wanted == "(unknown)" || got == "(unknown)" { return true}
 	if wanted == "interface" { return referenceType(got)}
-	if got == "interface" { return wanted == "any"}
-	if wanted == "any" || got == "any" { return true}
+	if got == "interface" { return false}
 	if hasPrefix(wanted, "[]") && hasPrefix(got, "[]") { return sameElement(wanted[2:], got[2:])}
 	// The lengths must match.
 	let wantedLength i64 = fixedArrayLength(wanted)
@@ -7912,10 +7855,10 @@ fn assignable(wanted text, got text) -> bool {
 // sliceConvertible reports whether a conversion to wanted accepts a value
 // of type got. A conversion to []E takes a [N]E (copied into a new slice:
 // arrays are values) or a []E with the same element type, text when E is
-// byte, or an untyped any (a raw host result). Other targets are not
+// byte. Other targets are not
 // checked here.
 fn sliceConvertible(wanted text, got text) -> bool {
-	if ! hasPrefix(wanted, "[]") || got == "any" || got == "" { return true}
+	if ! hasPrefix(wanted, "[]") || got == "(unknown)" || got == "" { return true}
 	let element text = normalizeType(wanted[2:])
 	if got == "text" || normalizeType(got) == "text" { return element == "byte"}
 	if ! hasPrefix(got, "[") { return false}
@@ -7947,8 +7890,8 @@ fn unrelatedIntegers(context SemanticContext, left text, right text) -> bool {
 fn newInteger(value text) -> bool { return concreteInteger(value) && value != "i32" && value != "i64" && value != "byte"}
 
 // mixesWithI64 reports a type that an operation with an i64 accepts: an
-// integer, or an any, which is converted to one.
-fn mixesWithI64(context SemanticContext, value text) -> bool { return value == "any" || numericFor(context, value)}
+// integer, or a value whose type was already reported.
+fn mixesWithI64(context SemanticContext, value text) -> bool { return value == "(unknown)" || numericFor(context, value)}
 
 // widerInteger is the type of an operation on two integers: the operand
 // that holds every value of the other (M71-TY-11).
@@ -7957,10 +7900,10 @@ fn widerInteger(left text, right text) -> text {
 	return left
 }
 fn numericFor(context SemanticContext, value text) -> bool { return numeric(value) || context.IntegerTypes[value]}
-fn primitive(value text) -> bool { let normalized text = normalizeType(value); return concreteInteger(normalized) || normalized == "bool" || normalized == "char" || normalized == "text" || normalized == "any" || normalized == "interface"}
+fn primitive(value text) -> bool { let normalized text = normalizeType(value); return concreteInteger(normalized) || normalized == "bool" || normalized == "char" || normalized == "text" || normalized == "interface"}
 fn referenceType(value text) -> bool {
 	if value == "interface" || value == "text" { return true}
-	if value == "any" || value == "number" || concreteInteger(value) || value == "bool" || value == "char" || hasPrefix(value, "enum:") { return false}
+	if value == "(unknown)" || value == "number" || concreteInteger(value) || value == "bool" || value == "char" || hasPrefix(value, "enum:") { return false}
 	return hasPrefix(value, "[]") || hasPrefix(value, "[") || hasPrefix(value, "map[") || hasPrefix(value, "*") || hasPrefix(value, "fn(") || value != ""
 }
 fn comparable(value text) -> bool { return !hasPrefix(value, "[]") && ! hasPrefix(value, "map[") && ! hasPrefix(value, "fn(")}

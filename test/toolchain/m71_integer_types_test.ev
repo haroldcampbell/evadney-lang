@@ -208,7 +208,6 @@ fn TestM71Case7151GenericsAndEnums() {
 	printsWith("enums", "use std.enums\ntype Small enum<u8> { A: 1\nB: 255}\ntype Low enum<i16> { A: -32768\nB: 300}\ntype Big enum<u64> { A: 18446744073709551615\nB: 2}", "let top u64 = 18446744073709551615\nlet found, ok = enums.TryParse(Big, top)\ncli.Out(text(enums.Value(Small.B)) + \" \" + text(enums.Value(Low.A)) + \" \" + text(enums.Value(Big.A)) + $\" ${ok && found == Big.A} ${Low.B == 300}\\n\")", "255 -32768 18446744073709551615 true true\n")
 	refusedWith("backing", "type Small enum<u8> { A: 256}", "", "EV101: expected an in-range byte backing literal")
 	prints("switch", "let a u16 = 5\nswitch a { case 5: cli.Out(\"five \")\ndefault: cli.Out(\"no \")}\nlet b u64 = 18446744073709551615\nswitch b { case 1: cli.Out(\"one\\n\")\ncase 18446744073709551615: cli.Out(\"top\\n\")\ndefault: cli.Out(\"no\\n\")}", "five top\n")
-	prints("any", "let a any = u16(5)\nlet b u16 = a\nlet c any = u64(18446744073709551615)\nlet d u64 = c\ncli.Out($\"${a} ${b} ${c} ${d}\\n\")", "5 5 18446744073709551615 18446744073709551615\n")
 }
 
 // Case 7152: every type prints, an unsigned one unsigned.

@@ -47,7 +47,6 @@ fn TestM82Case8203NoResult() {
 
 fn TestM82Case8204KnownValues() {
 	prints("fn id<T>(x T) -> T { return x }", "let p ?*i64 = nil\nif p == nil { cli.Out(\"nil \") }\nlet xs []i64 = nil\nlet q = id<?*i64>(nil)\nif q == nil { cli.Out(\"q \") }\ncli.Out($\"${len(xs)}\\n\")", "nil q 0")
-	prints("", "let v any = 3\nlet w = v\ncli.Out($\"${w}\\n\")", "3")
 }
 
 fn TestM82Case8205PlainConstraints() {

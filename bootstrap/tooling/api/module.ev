@@ -500,7 +500,6 @@ fn signatureType(source text, moduleName text, packageName text, visible[] text)
 	if value == "bool" { return "Bool", true, ""}
 	if value == "byte" { return "Byte", true, ""}
 	if value == "char" { return "Char", true, ""}
-	if value == "any" { return "Any", true, ""}
 	if text.HasPrefix(value, "fn(") {
 		let parameters, results = frontend.FunctionTypeParts(value)
 		let normalizedParameters, parametersOK, parameterError = signatureTypes(parameters, moduleName, packageName, visible)

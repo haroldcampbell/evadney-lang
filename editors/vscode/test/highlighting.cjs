@@ -45,7 +45,8 @@ async function main() {
     "}",
     "fn attach(list ?*mut Node, done *mut i64) {",
     "  let node = list ?? &mut Node{}",
-    "}"
+    "}",
+    "let any interface = value"
   ];
   let state = INITIAL;
   const tokens = lines.map((line) => {
@@ -115,6 +116,9 @@ async function main() {
   check("return Twice!", "|>", "keyword.operator.evadney");
   check("fn attach", "?*", "keyword.operator.evadney");
   check("fn attach", "mut", "storage.modifier.evadney");
+  // any is no type since M82 (case 8253).
+  check("let any", "any", "source.evadney");
+  check("let any", "interface", "support.type.primitive.evadney");
   check("let node", "??", "keyword.operator.evadney");
   check("let node", "&", "keyword.operator.evadney");
   check("let node", "mut", "storage.modifier.evadney");

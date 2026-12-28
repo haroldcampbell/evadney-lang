@@ -102,7 +102,7 @@ fn TestM71Case7137Default() {
 	// Two waiting locals used together get one type.
 	prints("linked", "var last = 0\nvar i = 2147483647\nlast = i\nwide(i)\nlast ++\ncli.Out($\"${last}\")", "2147483648")
 	prints("fixed", "var n = 3_000_000_000\ncli.Out($\"${wide(n)}\")", "3000000000")
-	let large[] text = [] text { "var n = 3_000_000_000", "let t = $\"${3_000_000_000}\"", "let a any = 3_000_000_000", "let s i32 = 1\nlet n = s + 3_000_000_000", "let n = 1 + 3_000_000_000", "var i = 0\nfor i < 3_000_000_000 { i ++}"}
+	let large[] text = [] text { "var n = 3_000_000_000", "let t = $\"${3_000_000_000}\"", "let s i32 = 1\nlet n = s + 3_000_000_000", "let n = 1 + 3_000_000_000", "var i = 0\nfor i < 3_000_000_000 { i ++}"}
 	for var index = 0; index < len(large); index ++ { refused("large" + raw.Decimal(index), large[index], "EV102: integer literal out of i32 range")}
 }
 

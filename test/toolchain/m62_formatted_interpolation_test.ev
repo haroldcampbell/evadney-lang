@@ -7,10 +7,16 @@ use fixture_support
 // The expected files are written by .ai/m62/gen_s01.py in the parent
 // repository from Python, Rust and Swift references.
 fn matches(name text) {
-	fixture_support.Run([] text { "build", "-o", name + ".evb", "m62/" + name + ".ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", name + ".evb", sourcePath(name)}, 0)
 	let result test.CommandResult = fixture_support.Run([] text { "run", name + ".evb"}, 0)
 	let expected text = fixture_support.ReadFixtureText("m62/" + name + ".out")
 	fixture_support.Require(result.Stdout == expected && result.Stderr == "", name + ": output differs from " + name + ".out")
+}
+
+fn sourcePath(name text) -> text {
+	if name != "6217-plain" { return "m62/" + name + ".ev"}
+	fixture_support.StageWithoutAny("m62-formatted-interpolation/6217-plain.ev", "6217-plain.ev")
+	return "6217-plain.ev"
 }
 
 fn TestM62Cases6201And6202Bases() {
@@ -103,9 +109,9 @@ fn checkRow(index i64, declaration text, placeholder text, message text) {
 }
 
 fn TestM62Case6218TypeDiagnostics() {
-	let declarations[] text = [] text { "let s text = \"a\"", "let x i64 = 1", "let s text = \"a\"", "let s text = \"a\"", "let s text = \"a\"", "let x i64 = 1", "let v any = 1", "let ok bool = true"}
+	let declarations[] text = [] text { "let s text = \"a\"", "let x i64 = 1", "let s text = \"a\"", "let s text = \"a\"", "let s text = \"a\"", "let x i64 = 1", "let v interface = \"a\"", "let ok bool = true"}
 	let placeholders[] text = [] text { "${s:x}", "${x:c}", "${s:+}", "${s:#}", "${s:05}", "${x:.3}", "${v:5}", "${ok:.2}"}
-	let messages[] text = [] text { "EV102: format type x needs an integer; got text", "EV102: format type c needs a byte; got i64", "EV102: + needs a number; got text", "EV102: # needs a number; got text", "EV102: 0 needs a number; got text", "EV102: precision applies to text; got i64", "EV102: format spec needs text, bool, text.Cell or an integer; got any", "EV102: precision applies to text; got bool"}
+	let messages[] text = [] text { "EV102: format type x needs an integer; got text", "EV102: format type c needs a byte; got i64", "EV102: + needs a number; got text", "EV102: # needs a number; got text", "EV102: 0 needs a number; got text", "EV102: precision applies to text; got i64", "EV102: format spec needs text, bool, text.Cell or an integer; got interface", "EV102: precision applies to text; got bool"}
 	for var index = 0; index < len(placeholders); index ++ { checkRow(index, declarations[index], placeholders[index], messages[index])}
 	fixture_support.WriteText("enum.ev", "module main\nuse std.cli\n\ntype Color enum {\n\tRed\n}\n\nfn main() -> i32 {\n\tlet c Color = Color.Red\n\tcli.Out($\"${c:5}\\n\")\n\treturn 0\n}\n")
 	let rejected test.CommandResult = fixture_support.Run([] text { "check", "enum.ev"}, 1)
@@ -147,7 +153,7 @@ fn TestM62Case6223FormatterKeepsSpecs() {
 	fixture_support.Stage("m62-formatted-interpolation", "m62")
 	let names[] text = [] text { "6211-c-table", "6212-integer-specs", "6213-text-specs", "6214-bool-char-cell", "6215-dynamic", "6216-separators", "6217-plain"}
 	for var index = 0; index < len(names); index ++ {
-		let path text = "m62/" + names[index] + ".ev"
+		let path text = sourcePath(names[index])
 		let formatted test.CommandResult = fixture_support.Run([] text { "fmt", "--stdout", path}, 0)
 		fixture_support.Require(formatted.Stdout == fixture_support.ReadFixtureText(path), names[index] + ": ev fmt changed the file")
 		fixture_support.Run([] text { "fmt", "--check", path}, 0)

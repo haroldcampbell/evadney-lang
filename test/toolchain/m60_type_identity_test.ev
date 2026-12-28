@@ -127,7 +127,7 @@ fn TestM60Case6006LiteralValuesChecked() {
 	rejects("collection element must have type text")
 	program("", types, "\tvar list[] P = [] P{}\n\tlist = append(list, \"a\")\n\treturn 0")
 	rejects("append requires an element of type P")
-	program("", types + "\ntype Node struct {\n\tValue any\n\tNext[] Node\n\tVisit fn(i32) -> i32\n}\n\nfn twice(n i32) -> i32 { return n + n}\n",
-	"\tlet node Node = Node{ Value: 5, Next: nil, Visit: twice}\n\tlet mixed[] any = [] any { 1, \"a\", true, P{ Name: \"p\"}}\n\treturn node.Visit(i32(len(mixed))) + P{ \"a\", 34}.Size")
+	program("", types + "\ntype Node struct {\n\tValue interface\n\tNext[] Node\n\tVisit fn(i32) -> i32\n}\n\nfn twice(n i32) -> i32 { return n + n}\n",
+	"\tlet node Node = Node{ Value: \"v\", Next: nil, Visit: twice}\n\tlet mixed[] interface = [] interface{ \"a\", \"b\", [] i32 { 1}, P{ Name: \"p\"}}\n\treturn node.Visit(i32(len(mixed))) + P{ \"a\", 34}.Size")
 	prints("42\n")
 }

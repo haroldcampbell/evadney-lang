@@ -4628,7 +4628,7 @@ fn writeFailureDetail(detail i64) {
 // caller base, deadline the callee owns, 1 when the callee is a defer
 // thunk]. Slots 64 and 65 hold the generation-5 adapter table and count.
 
-fn vmGeneration() -> i64 { return 8}
+fn vmGeneration() -> i64 { return 9}
 fn vmAllocate(bytes i64) -> i64 { return sys.Allocate(bytes + 8)}
 
 // vmFree frees a block from vmAllocate.
@@ -6641,126 +6641,18 @@ fn vmRequire(vm i64, capability i64, descriptor i64) -> bool {
 // fails.
 // vmNativeOp stops the run at an instruction above the fused branches.
 // NATIVE (108) is a native-subset intrinsic, built for the native backend;
-// the VM refuses it as an unknown host function.
-fn vmNativeOp(vm i64, op i64, a i64) -> i64 {
+// the VM refuses it as an unknown host function. FAIL (111) carries its
+// message in register a.
+fn vmNativeOp(vm i64, base i64, op i64, a i64) -> i64 {
 	if op == 108 {
 		vmSetPointer(vm, 10, vmConcat(textOf("unknown host function "), vmPointer(vmPointer(vmPointer(vm, 34), a),-1)))
 		return 0
 	}
-	return vmFail(vm, "unsupported instruction")
-}
-
-// vmAnyOp runs the dynamic any instructions (M55 S05 B1; see the
-// emitter's list): AEQ (109), ATOA (110) and UNBOX (111). A box is a
-// record of its type name (word 1) and its value (word 2); nil is no box.
-fn vmAnyOp(vm i64, base i64, op i64, a i64, b i64, c i64) -> bool {
-	let box i64 = vmPointer(base, b)
-	if op == 109 {
-		vmSet(base, a, vmAnyEqual(box, vmPointer(base, c)))
-		return true
-	}
-	if op == 110 {
-		if box == native.Null() {
-			vmSetPointer(base, a, vmTextFrom("<nil>", 5))
-			return true
-		}
-		let kind i64 = vmAnyKind(vmPointer(box, 1))
-		if kind == 1 { vmSetPointer(base, a, vmTypedText(vmTypeCode(vmPointer(box, 1)), vmWord(box, 2)))
-		} else if kind == 2 {
-			if vmGet(box, 2) == 0 { vmSetPointer(base, a, vmTextFrom("false", 5))} else { vmSetPointer(base, a, vmTextFrom("true", 4))}
-		} else if kind == 3 { vmSetWord(base, a, vmWord(box, 2))
-		} else {
-			vmSetPointer(vm, 10, textWith(vmConcat(textOf("cannot convert any value of type "), vmPointer(box, 1)), " to text"))
-			return false
-		}
-		return true
-	}
 	if op == 111 {
-		let wanted i64 = vmPointer(base, c)
-		if box == native.Null() {
-			// A match on an enum value that was never set (M75) passes the
-			// whole message; a type name has no space.
-			if textStarts(wanted, "no value") {
-				vmSetPointer(vm, 10, wanted)
-				return false
-			}
-			if vmAnyKind(wanted) == 0 {
-				vmSet(base, a, 0)
-				return true
-			}
-			vmSetPointer(vm, 10, vmConcat(textOf("any value is nil, not "), wanted))
-			return false
-		}
-		let tag i64 = vmPointer(box, 1)
-		let word i64 = vmWord(box, 2)
-		if vmTypesAgree(tag, wanted) {
-			vmSetWord(base, a, word)
-			return true
-		}
-		if vmAnyKind(tag) == 1 && vmAnyKind(wanted) == 1 {
-			let type i64 = vmTypeCode(wanted)
-			if ! vmConverts(type, word, vmTypeCode(tag) == 8) { return vmTypeOverflow(vm, type)}
-			vmSetWord(base, a, word)
-			return true
-		}
-		vmSetPointer(vm, 10, vmConcat(textWith(vmConcat(textOf("any value of type "), tag), " is not "), wanted))
-		return false
-	}
-	return vmFail(vm, "unsupported instruction") != 0
-}
-
-// vmTypesAgree compares two boxes' type names. Generic code does not know its
-// type parameters, so the emitter names *T, []T, [N]T, map[K]T and a function
-// type by kind alone, and that name agrees with any type of the kind.
-fn vmTypesAgree(left i64, right i64) -> bool {
-	if vmTextEqual(left, right) == 1 { return true}
-	let shape i64 = vmTypeShape(left)
-	if shape == 0 || shape != vmTypeShape(right) { return false}
-	return vmErasedType(left) || vmErasedType(right)
-}
-
-// vmTypeShape is 1 for a pointer, 2 a slice, 3 a fixed array, 4 a map, 5 a
-// function and 0 for any other type name.
-fn vmTypeShape(tag i64) -> i64 {
-	if textStarts(tag, "*") { return 1}
-	if textStarts(tag, "[]") { return 2}
-	if textStarts(tag, "[") { return 3}
-	if textStarts(tag, "map[") { return 4}
-	if textStarts(tag, "fn(") { return 5}
-	return 0
-}
-
-fn vmErasedType(tag i64) -> bool {
-	return vmTextIs(tag, "*_") || vmTextIs(tag, "[]_") || vmTextIs(tag, "[_]_") || vmTextIs(tag, "map[_]_") || vmTextIs(tag, "fn(_)")
-}
-
-// vmAnyKind classifies a box's type name: 1 an integer type, 2 bool,
-// 3 text, 0 any other.
-fn vmAnyKind(tag i64) -> i64 {
-	if vmTypeCode(tag) != 0 { return 1}
-	if vmTextIs(tag, "bool") { return 2}
-	if vmTextIs(tag, "text") { return 3}
-	return 0
-}
-
-// vmAnyEqual compares two boxes: both nil, or the same type (any two
-// integer types count as one) and the same value, texts by content.
-fn vmAnyEqual(left i64, right i64) -> i64 {
-	if left == native.Null() || right == native.Null() {
-		if left == right { return 1}
+		vmSetPointer(vm, 10, vmPointer(base, a))
 		return 0
 	}
-	let leftTag i64 = vmPointer(left, 1)
-	let rightTag i64 = vmPointer(right, 1)
-	let kind i64 = vmAnyKind(leftTag)
-	if ! vmTypesAgree(leftTag, rightTag) {
-		if kind != 1 || vmAnyKind(rightTag) != 1 { return 0}
-	}
-	if kind == 3 { return vmTextEqual(vmPointer(left, 2), vmPointer(right, 2))}
-	if ! native.RawEqual(vmWord(left, 2), vmWord(right, 2)) { return 0}
-	// A u64 past the i64 range has the bits of a negative number.
-	if native.RawLess(vmWord(left, 2), native.Null()) && kind == 1 { if(vmTypeCode(leftTag) == 8) != (vmTypeCode(rightTag) == 8) { return 0}}
-	return 1
+	return vmFail(vm, "unsupported instruction")
 }
 
 fn vmLateOp(vm i64, base i64, depth i64, op i64, a i64, b i64, c i64, pc i64) -> i64 {
@@ -7314,9 +7206,7 @@ fn vmExecuteLoop(vm i64) -> i64 {
 				if ! vmTypedOp(vm, base, native.Field(word, 0), a, b, c) { status = 2; mode = 0}
 			} else if op > 111 {
 				if ! vmNarrowOp(vm, base, native.Field(word, 0), a, b, c) { status = 2; mode = 0}
-			} else if op > 108 {
-				if ! vmAnyOp(vm, base, native.Field(word, 0), a, b, c) { status = 2; mode = 0}
-			} else { vmNativeOp(vm, native.Field(word, 0), a); status = 2; mode = 0}
+			} else { vmNativeOp(vm, base, native.Field(word, 0), a); status = 2; mode = 0}
 		} else if op == 97 {
 			// A drop hint only counts for EV_VM_HEAP's report.
 			if vmGet(vm, 59) != 0 { vmDropHint(vm, vmWord(base, a))}

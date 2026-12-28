@@ -177,7 +177,7 @@
         },
         {
           "name": "support.type.primitive.evadney",
-          "match": "(?:(?<=\\.\\.\\.)|(?<![A-Za-z0-9_.]))(?:i8|i16|i32|i64|u8|u16|u32|u64|byte|bool|text|char|any)(?![A-Za-z0-9_])"
+          "match": "(?:(?<=\\.\\.\\.)|(?<![A-Za-z0-9_.]))(?:i8|i16|i32|i64|u8|u16|u32|u64|byte|bool|text|char|interface)(?![A-Za-z0-9_])"
         },
         {
           "name": "constant.language.evadney",

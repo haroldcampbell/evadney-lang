@@ -77,17 +77,11 @@ fn rejectUnchecked(context mut SemanticContext, info ExpressionInfo) {
 // checkPointerValue decides whether a value can be stored as the pointer type
 // wanted, and says why not.
 fn checkPointerValue(context mut SemanticContext, wanted text, got ExpressionInfo) -> bool {
-	if got.Type == "any" {
-		// The box says only that it holds a pointer, not that it may write.
-		if ! writablePointer(wanted) { return true}
-		rejectPointer(mut context, got, "an any value cannot become " + sourceName(context.Unit, wanted) + ", because any does not record write permission")
-	} else {
-		if pointerAssignable(wanted, got.Type) { return true}
-		if optionalPointer(got.Type) && ! optionalPointer(wanted) && pointerAssignable("?" + wanted, got.Type) { rejectUnchecked(mut context, got)
-		} else if writablePointer(wanted) && ! writablePointer(got.Type) && sameElement(PointerTarget(wanted), PointerTarget(got.Type)) {
-			if got.Demoted{ rejectPointer(mut context, got, demotedMessage(context, got.ReadOnly))
-			} else { rejectPointer(mut context, got, pointerName(got) + " is a read-only pointer (" + sourceName(context.Unit, got.Type) + ") and cannot become " + sourceName(context.Unit, wanted) + "; take a writable pointer with &mut")}
-		}
+	if pointerAssignable(wanted, got.Type) { return true}
+	if optionalPointer(got.Type) && ! optionalPointer(wanted) && pointerAssignable("?" + wanted, got.Type) { rejectUnchecked(mut context, got)
+	} else if writablePointer(wanted) && ! writablePointer(got.Type) && sameElement(PointerTarget(wanted), PointerTarget(got.Type)) {
+		if got.Demoted{ rejectPointer(mut context, got, demotedMessage(context, got.ReadOnly))
+		} else { rejectPointer(mut context, got, pointerName(got) + " is a read-only pointer (" + sourceName(context.Unit, got.Type) + ") and cannot become " + sourceName(context.Unit, wanted) + "; take a writable pointer with &mut")}
 	}
 	return false
 }
@@ -133,7 +127,7 @@ fn requirePointerWrite(context mut SemanticContext, pointer ExpressionInfo) -> b
 }
 
 fn checkDereference(context mut SemanticContext, operator FrontToken, inner ExpressionInfo) -> ExpressionInfo{
-	var result ExpressionInfo = ExpressionInfo{ Type: "any", Name: inner.Name, Start: operator.Start, End: inner.End, Assignable: true, Mutable: true}
+	var result ExpressionInfo = ExpressionInfo{ Type: "(unknown)", Name: inner.Name, Start: operator.Start, End: inner.End, Assignable: true, Mutable: true}
 	if optionalPointer(inner.Type) { rejectUnchecked(mut context, inner)
 	} else if pointerType(inner.Type) {
 		result.Type = PointerTarget(inner.Type)
@@ -153,7 +147,7 @@ fn checkDereference(context mut SemanticContext, operator FrontToken, inner Expr
 fn checkAddress(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo{
 	let inner ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
 	let target BodyNode = node.Operands[0]
-	var result ExpressionInfo = ExpressionInfo{ Type: "any", Name: inner.Name, Start: node.Token.Start, End: inner.End}
+	var result ExpressionInfo = ExpressionInfo{ Type: "(unknown)", Name: inner.Name, Start: node.Token.Start, End: inner.End}
 	if target.Kind == "name" {
 		let index i64 = findBinding(context, target.Token.Value)
 		if index >= 0 && context.Bindings[index].WriteGrant{

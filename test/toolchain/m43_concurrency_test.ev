@@ -58,7 +58,7 @@ fn TestM43Case4312ChannelTransferEffectAndDeadlineConformance() {
 	fixture_support.StageSlicePermissionFixture("m43-concurrency/channel_transfer.ev", "channel_transfer.ev")
 	fixture_support.Stage("m43-concurrency/invalid_channel_type.ev", "invalid_channel_type.ev")
 	fixture_support.Stage("m43-concurrency/writable_capture.ev", "writable_capture.ev")
-	fixture_support.Stage("m43-concurrency/opaque_capture.ev", "opaque_capture.ev")
+	fixture_support.StageWithoutAny("m43-concurrency/opaque_capture.ev", "opaque_capture.ev")
 	fixture_support.Stage("m73-scope-tracing/adapted/m43-concurrency/capability_capture.ev", "capability_capture.ev")
 	fixture_support.Stage("m43-concurrency/scope_widening.ev", "scope_widening.ev")
 	fixture_support.Run([] text { "build", "-o", "channel_transfer.evb", "channel_transfer.ev"}, 0)

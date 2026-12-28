@@ -467,7 +467,7 @@ fn checkVariant(context mut SemanticContext, node mut BodyNode) -> (ExpressionIn
 	if owner == "" { return ExpressionInfo{}, false}
 	let start i64 = firstNameToken(selected).Start
 	let end i64 = node.End
-	var result ExpressionInfo = ExpressionInfo{ Type: "any", Start: start, End: end}
+	var result ExpressionInfo = ExpressionInfo{ Type: "(unknown)", Start: start, End: end}
 	if context.Program.Failed{ return result, true}
 	var declared RecordInfo = context.Program.RecordDecls[owner]
 	if generic { declared = context.Program.Generics[owner]}

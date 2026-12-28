@@ -155,7 +155,7 @@ fn TestM63IncrementalCache() {
 fn TestM63SharedBodiesAndDeterministicABF() {
 	test.Assert(test.StageFixture("m63/634-shared-bodies", "bodies"))
 	command([] text { "build", "-o", "braces.evb", "bodies/main.ev"}, [] text { "EV_COMPILER_CACHE"}, 0)
-	require(digest("braces.evb") == "8767e4d4fe3321a467df33fc0c58d058503102a074ca1d1e397d018d9b1fc46d", "ABF v3 digest " + digest("braces.evb"))
+	require(digest("braces.evb") == "34253976de6de0675aff94cd5bf61e1cf154e6e0c4bd84261a17d278d13e9ed8", "ABF v3 digest " + digest("braces.evb"))
 	test.Assert(command([] text { "run", "braces.evb"}, [] text {}, 0).Stdout == "42\n")
 	command([] text { "build", "-o", "closure.evb", "bodies/closure.ev"}, [] text { "EV_COMPILER_TRACE=closure.jsonl"}, 0)
 	trace("closure", "\"body_parses\":2,")

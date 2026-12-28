@@ -1,0 +1,48 @@
+module main
+use std.cli
+
+// M55-EQ-06, S05 C6: byte arithmetic traps on overflow, as i32 and i64
+// do. + - * that leave 0-255, ++ and -- past either end, and a shift
+// count outside 0-7 fail; << drops the bits shifted out (M71). / % & | ^ cannot leave the range. byte(n) of an
+// n outside 0-255 fails too (C7); byte(n & 255) keeps the low 8 bits.
+// The argument picks
+// a failure.
+
+fn main() -> i32 {
+	let args[] text = cli.Args()
+	var mode text = ""
+	if len(args) > 0 { mode = args[0]}
+	let a byte = byte(200)
+	let b byte = a + byte(55)
+	let c byte = b - b
+	let d byte = byte(15) * byte(17)
+	let s byte = byte(1) << 7
+	cli.Out($"${i64(b)} ${i64(c)} ${i64(d)} ${i64(s)} ${i64(b >> 4)} ${i64(a / byte(3))} ${i64(a % byte(3))}\n")
+	cli.Out($"${i64(byte(12) & byte(10))} ${i64(byte(12) | byte(10))} ${i64(byte(12) ^ byte(10))}\n")
+	var x byte = byte(250)
+	x += byte(4)
+	x ++
+	x --
+	x ++
+	var bytes[] byte = [] byte { byte(1), byte(2)}
+	bytes[0] ++
+	bytes[1] *= byte(100)
+	let boxed byte = 250
+	let y byte = boxed + byte(5)
+	let wide i64 = i64(x) + 1
+	cli.Out($"${i64(x)} ${i64(bytes[0])} ${i64(bytes[1])} ${i64(y)} ${i64(byte(wide & 255))} ${i64(byte(i64(x)))}\n")
+	var step byte = byte(1)
+	var count i64 = 0
+	var low byte = c
+	if mode == "add" { step = x}
+	if mode == "subtract" { cli.Out($"${i64(c - step)}\n")}
+	if mode == "multiply" { step = byte(2)}
+	if mode == "increment" { x ++}
+	if mode == "decrement" { low --}
+	if mode == "count" { count = 8}
+	if mode == "convert" { cli.Out($"${i64(byte(wide))}\n")}
+	if mode == "negative" { cli.Out($"${i64(byte(0 - wide))}\n")}
+	if mode == "value" { cli.Out($"${i64(boxed + byte(6))}\n")}
+	cli.Out($"${i64(x - byte(1) + step)} ${i64(d * step)} ${i64(s << count)} ${i64(byte(1) >> count)}\n")
+	return 0
+}

@@ -36,7 +36,6 @@ fn TestM74Case7404Pointers() { runOutput("7404-pointers")}
 fn TestM74Case7404Conversions() {
 	refused("fn f(p *mut i64) { }", "var x i64 = 1\nf(&x)", "x is a read-only pointer (*i64) and cannot become *mut i64; take a writable pointer with &mut")
 	refused("", "var x i64 = 1\nlet a = []*mut i64{&mut x}\nlet b []*i64 = a", "cannot use []*mut i64 as []*i64")
-	refused("", "var x i64 = 1\nlet a any = &mut x\nlet b *mut i64 = a", "an any value cannot become *mut i64, because any does not record write permission")
 	refused("", "let p ?i32 = 3", "only a pointer can be optional; write ?*T")
 }
 

@@ -86,7 +86,7 @@ fn TestM67Case6731ReturningSlices() {
 
 fn TestM67Case6732AuthorityEscapes() {
 	rejects("type Box struct { data[] i32 }\nfn F(values[] i32) -> Box { return Box{data: values} }\n", "cannot store an alias")
-	rejects("fn F(values[] i32) { let boxed any = values }\n", "cannot box an alias")
+	rejects("fn F(values[] i32) { let boxed interface = values }\n", "cannot box an alias")
 	rejects("fn F(values[] i32) -> fn() -> i32 { return fn() -> i32 { return values[0] } }\n", "cannot let an alias escape")
 	accepts("fn F(values[] i32) -> i32 { let read = fn() -> i32 { return values[0] }; return read() }\n")
 }
@@ -163,9 +163,9 @@ fn TestM67Case6733ShallowCopiesPreserveNestedPermission() {
 }
 
 fn TestM67Case6740WriteCallbackModeCannotBeErased() {
-	rejects("fn W(values mut []i32) {}\nfn F() { let boxed any = W }\n", "fn(mut []i32)")
-	rejects("fn F(boxed any) { let reader fn([]i32) = boxed }\n", "fn([]i32)")
-	rejects("fn F(boxed any) {}\nfn G() { let reader fn([]i32) = F }\n", "fn([]i32)")
+	rejects("fn W(values mut []i32) {}\nfn F() { let boxed interface = W }\n", "fn(mut []i32)")
+	rejects("fn F(boxed interface) { let reader fn([]i32) = boxed }\n", "fn([]i32)")
+	rejects("fn F(boxed interface) {}\nfn G() { let reader fn([]i32) = F }\n", "fn([]i32)")
 	fixture_support.Require(raw.MkdirAll("ops", 493) && raw.MkdirAll("callback/src", 493), "could not create callback packages")
 	fixture_support.WriteText("ops/ev.json", "{\"schema\":1,\"package\":\"example.test/ops\",\"release\":\"1.0.0\",\"dependencies\":{},\"apiViews\":{}}\n")
 	fixture_support.WriteText("ops/module.ev", "module ops\ntype Task struct { Apply fn(mut []i32) }\nfn Change(values mut []i32) { values[0] ++ }\nfn Callback() -> fn(mut []i32) { return Change }\n")

@@ -36,20 +36,40 @@ fn hostCallType(program mut FrontProgram, name text, arguments[] ExpressionInfo)
 }
 
 // requireKnown rejects a checked expression without a known type. nil takes
-// its type from its use, and a value declared any has the type any. A syntax
-// error later in the body is reported instead.
+// its type from its use. A syntax error later in the body is reported instead.
 fn requireKnown(context mut SemanticContext, node BodyNode, result ExpressionInfo) {
-	if result.Type == "any" && ! context.Program.Failed && ! context.Callee && ! context.Template && ! node.AssignTarget &&
-	context.SyntaxLimit > len(context.Function.Source) && node.Kind != "missing" && ! plainNil(node) && ! usesAny(context, node) {
-		rejectType(mut context, ExpressionInfo{ Type: "unknown", Start: node.Token.Start, End: node.End},
-		"the type of this value is not known; give it a declared type", diagnostics.Detail{ Kind: "type.unknown"})
+	if result.Type == "(unknown)" && ! context.Program.Failed && ! context.Callee && ! context.Template && ! node.AssignTarget &&
+	context.SyntaxLimit > len(context.Function.Source) && node.Kind != "missing" && ! plainNil(node) {
+		rejectUnknown(mut context, node)
+	}
+	checkBareNil(mut context, node)
+}
+
+fn rejectUnknown(context mut SemanticContext, node BodyNode) {
+	rejectType(mut context, ExpressionInfo{ Type: "unknown", Start: node.Token.Start, End: node.End},
+	"the type of this value is not known; give it a declared type", diagnostics.Detail{ Kind: "type.unknown"})
+}
+
+// checkBareNil rejects nil as an operand that gives it no type. A comparison
+// with == or != and ?? take the type of the other side.
+fn checkBareNil(context mut SemanticContext, node BodyNode) {
+	var typed bool = context.Program.Failed || context.Template || node.Kind != "unary" && node.Kind != "interpolation" && node.Kind != "binary"
+	if ! typed && node.Kind == "binary" {
+		let operator text = node.Operators[0].Value
+		typed = operator == "==" || operator == "!=" || operator == "??"
+	}
+	for var index = 0; ! typed && index < len(node.Operands); index ++ {
+		if plainNil(node.Operands[index]) {
+			rejectUnknown(mut context, node.Operands[index])
+			typed = true
+		}
 	}
 }
 
 // knownBinding rejects a name declared without a type whose value has none:
 // nil, or a call without a result.
 fn knownBinding(context mut SemanticContext, name FrontToken, type text, nodes mut []BodyNode, index i64) -> bool {
-	if name.Value == "_" || type != "any" && type != "void" || index >= len(nodes) || context.Program.Failed || context.Template{ return true}
+	if name.Value == "_" || type != "(unknown)" && type != "void" || index >= len(nodes) || context.Program.Failed || context.Template{ return true}
 	let node BodyNode = nodes[index]
 	let unknown ExpressionInfo = ExpressionInfo{ Type: "unknown", Start: node.Token.Start, End: node.End}
 	if type == "void" {
@@ -65,7 +85,7 @@ fn knownBinding(context mut SemanticContext, name FrontToken, type text, nodes m
 // inferred from nil.
 fn requireKnownArguments(context mut SemanticContext, callable ExpressionInfo, node BodyNode) {
 	for var index = 0; index < len(callable.TypeBindings) && ! context.Program.Failed; index ++ {
-		if callable.TypeBindings[index].Type == "any" && len(node.Operands[0].TypeArguments) == 0 && nilArgument(node) && ! usesAny(context, node) {
+		if callable.TypeBindings[index].Type == "(unknown)" && len(node.Operands[0].TypeArguments) == 0 && nilArgument(node) {
 			rejectType(mut context, ExpressionInfo{ Type: "unknown", Start: node.Operands[0].Token.Start, End: node.End},
 			"cannot infer type argument " + callable.TypeBindings[index].Parameter + " from nil; write it", diagnostics.Detail{ Kind: "type.unknown"})
 		}
@@ -96,14 +116,4 @@ fn PlainParameters(program mut FrontProgram, unit UnitInfo, function FunctionInf
 fn plainNil(node BodyNode) -> bool {
 	if node.Kind == "parentheses" { return plainNil(node.Operands[0])}
 	return node.Kind == "name" && node.Token.Value == "nil"
-}
-
-fn usesAny(context SemanticContext, node BodyNode) -> bool {
-	// A name's value was checked where the name was declared.
-	if node.Kind == "name" && findBinding(context, node.Token.Value) >= 0 { return node.Checked != nil && node.Checked.Type == "any"}
-	if node.Checked != nil && dynamicNode(context, node) { return true}
-	for var index = 0; index < len(node.Operands); index ++ {
-		if usesAny(context, node.Operands[index]) { return true}
-	}
-	return false
 }

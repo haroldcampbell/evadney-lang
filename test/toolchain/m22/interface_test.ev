@@ -26,7 +26,7 @@ fn TestInterfaceRejectsValueTypes() {
 	let scalar test.CommandResult = run([] text { "check", "m22/scalar.ev"}, 1)
 	require(raw.TextContains(scalar.Stderr, "cannot use number as interface"), scalar.Stderr)
 	let dynamic test.CommandResult = run([] text { "check", "m22/any.ev"}, 1)
-	require(raw.TextContains(dynamic.Stderr, "cannot use any as interface"), dynamic.Stderr)
+	require(raw.TextContains(dynamic.Stderr, "any was removed; use an enum with data, a type parameter or interface"), dynamic.Stderr)
 	let enumeration test.CommandResult = run([] text { "check", "m22/enum.ev"}, 1)
 	require(raw.TextContains(enumeration.Stderr, "as interface"), enumeration.Stderr)
 	let concrete test.CommandResult = run([] text { "check", "m22/concrete.ev"}, 1)

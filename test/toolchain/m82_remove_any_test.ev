@@ -1,0 +1,70 @@
+module m82RemoveAny
+use std.test
+use std.text
+use fixture_support
+
+// M82 S03: any is no type. The name is free for a program's own use.
+
+fn refused(source text) {
+	fixture_support.WriteText("refused.ev", "module main\nuse std.cli\nfn id<T>(x T) -> T { return x }\ntype Box<T> struct { V T }\n" + source + "\n")
+	let commands[] text = [] text { "check", "build"}
+	for var index = 0; index < len(commands); index ++ {
+		let result test.CommandResult = test.RunEv([] text { commands[index], "refused.ev"})
+		fixture_support.Require(result.ExitStatus == 1, commands[index] + " accepted:\n" + source)
+		let message text = "EV102: any was removed; use an enum with data, a type parameter or interface\n"
+		fixture_support.Require(text.HasSuffix(result.Stderr, message) && ! raw.TextContains(result.Stderr[: len(result.Stderr) - 1], "\n"), source + ":\n" + result.Stderr)
+	}
+}
+
+// Case 8250: every type position, reported once.
+fn TestM82Case8250Positions() {
+	let rest text = "\nfn main() -> i32 { return 0 }"
+	let declared[] text = [] text { "fn f(v any) {}", "fn f(v Any) {}", "fn f(v ...any) {}", "fn f(p *any) {}", "fn f(p ?*mut any) {}", "fn f(v mut []any) {}",
+		"fn f() -> any { return 3 }", "fn f() -> (i32, any) { return 3, 3 }", "fn f() -> Result<any, text> { return Ok(1) }",
+		"type R struct { V any }", "type R struct { V []any }", "type R struct { V [2]any }", "type R struct { V map[text]any }", "type R struct { V map[any]i32 }",
+		"type E enum { A B(v any) }", "type G<T> struct { V any W T }", "type A = any", "type H = fn(any) -> i32", "type H = fn(i32) -> any",
+		"fn f<T: any>(x T) {}", "constraint C = any | i32\nfn f<T: C>(x T) {}"}
+	for var index = 0; index < len(declared); index ++ { refused(declared[index] + rest)}
+	let bodies[] text = [] text { "let v any = 3", "var v any", "let v = []any{1}", "let v = make([]any, 1)", "let v = map[text]any{}", "let n = id<any>(3)",
+		"let b = Box<any>{V: 1}", "let p = new(any)", "let v = any(3)", "let g = fn(x any) -> i32 { return 1 }"}
+	for var index = 0; index < len(bodies); index ++ { refused("fn main() -> i32 {\n" + bodies[index] + "\nreturn 0\n}")}
+}
+
+fn prints(source text, wanted text) {
+	fixture_support.WriteText("free.ev", "module main\nuse std.cli\n" + source + "\n")
+	fixture_support.Run([] text { "build", "-o", "free.evb", "free.ev"}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", "free.evb"}, 0)
+	fixture_support.Require(ran.Stdout == wanted + "\n0\n", source + ":\n" + ran.Stdout)
+	test.Assert(raw.Remove("free.evb"))
+}
+
+// Case 8251: any names a variable, a function, a field or a parameter.
+fn TestM82Case8251FreeName() {
+	prints("fn main() -> i32 { let any = 3\ncli.Out($\"${any + 1}\\n\")\nreturn 0 }", "4")
+	prints("fn any(n i32) -> i32 { return n }\nfn main() -> i32 { let v = any(3) + any(4)\nif any(1) < any(2) { cli.Out($\"${any(3)} ${v}\\n\") }\nreturn 0 }", "3 7")
+	prints("type R struct { any i32 }\nfn f(any R) -> i32 { return any.any }\nfn main() -> i32 { var r = R{any: 3}\nr.any += 2\ncli.Out($\"${f(r)}\\n\")\nreturn 0 }", "5")
+}
+
+// Case 8252: an artifact of the generation that had any is refused, and no
+// instruction of any is left.
+fn TestM82Case8252Generation() {
+	fixture_support.WriteText("one.ev", "module main\nfn main() -> i32 { return 1 }\n")
+	fixture_support.Run([] text { "build", "-o", "one.evb", "one.ev"}, 0)
+	var bytes[] byte = fixture_support.ReadBytes("one.evb")
+	fixture_support.Require(bytes[56] == 9, "generation byte")
+	bytes[56] = 8
+	let digest[] byte = raw.SHA256(bytes[52:])
+	for var index = 0; index < len(digest); index ++ { bytes[20 + index] = digest[index]}
+	test.Assert(raw.AtomicWrite("eight.evb", bytes))
+	let ran test.CommandResult = fixture_support.Run([] text { "run", "eight.evb"}, 2)
+	fixture_support.RequireText(ran.Stderr, "generation 8")
+	let inspected test.CommandResult = test.RunEv([] text { "inspect", "eight.evb"})
+	fixture_support.RequireText(inspected.Stderr, "artifact from compiler generation 8; this ev reads generation 9")
+	// A match on a missing map entry is the one instruction that stays.
+	fixture_support.WriteText("unset.ev", "module main\ntype E enum { A(n i32) B(s text) }\nfn main() -> i32 {\nlet m = map[text]E{}\nlet e, ok = m[\"x\"]\nmatch e { A(n) { return n } B(s) { return 2 } }\nreturn 0\n}\n")
+	fixture_support.Run([] text { "build", "-o", "unset.evb", "unset.ev"}, 0)
+	fixture_support.RequireText(fixture_support.Run([] text { "run", "unset.evb"}, 2).Stderr, "runtime: no value of type main.E; test found before using a map entry")
+	let listing text = fixture_support.Run([] text { "inspect", "unset.evb"}, 0).Stdout
+	fixture_support.RequireText(listing, "FAIL")
+	fixture_support.Require(!raw.TextContains(listing, "BOX"), "an instruction of any is left")
+}

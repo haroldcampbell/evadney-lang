@@ -57,8 +57,8 @@ fn TestM82Case8230InnerTypes() {
 	refuses(declarations() + "", "let xs map[text]interface = map[text]Box{\"a\": Box{N: 1}}", "cannot use map[text]main.Box as map[text]interface")
 	refuses(declarations() + "", "var b = Box{N: 1}\nlet x *interface = &b", "cannot use ")
 	refuses(declarations() + "fn make1(b Box) -> Box { return b }", "let f fn(Box) -> interface = make1", "cannot use fn(main.Box)->(main.Box) as fn(main.Box)->(interface)")
-	refuses(declarations() + "", "let xs []any = []i64{1}", "cannot use []i64 as []any")
-	refuses(declarations() + "", "let xs []i64 = []any{1}", "cannot use []any as []i64")
+	refuses(declarations() + "", "let xs []interface = []i64{1}", "cannot use []i64 as []interface")
+	refuses(declarations() + "", "let xs []i64 = []interface{\"a\"}", "cannot use []interface as []i64")
 }
 
 fn TestM82Case8231InterfaceRoutes() {
@@ -74,4 +74,36 @@ fn TestM82Case8232GenericBodies() {
 	refuses(declarations() + "fn f<T>(x T) -> interface { return x }", "show(f(1))", "T cannot become an interface value in a generic function, which does not know T; convert it in the caller")
 	refuses(declarations() + "fn f<T>(x []T) -> interface { return x }", "show(f([]i32{1}))", "[]T cannot become an interface value in a generic function, which does not know T; convert it in the caller")
 	refuses(declarations() + "fn f<T>(x *T) { show(x) }", "var n = 1\nf(&n)", "*T cannot become an interface value in a generic function, which does not know T; convert it in the caller")
+}
+
+// Case 8222: nil is no operand, condition or conversion of its own.
+fn TestM82Case8222NilWithoutAType() {
+	let unknown text = "the type of this value is not known; give it a declared type"
+	let bodies[] text = [] text { "if nil { return 1 }", "for nil { }", "let x = !nil", "let x = true && nil", "let x = 1 < nil",
+		"cli.Out($\"${nil}\")", "let x = len(nil)", "let x = nil + 1", "let x []i32 = append(nil, 1)", "nil()"}
+	for var index = 0; index < len(bodies); index ++ { refuses("", bodies[index], unknown)}
+	refuses("", "let x = -(nil)", "numeric unary operator requires a number")
+	refuses("", "let x = i32(nil)", "i32 cannot be nil")
+	refuses("", "let x = text(nil)", "text cannot be nil")
+	refuses("", "let x = []i32(nil)", unknown)
+}
+
+// Case 8233: a type parameter that stands for interface, and generic bodies
+// that do not convert a T (from M81).
+fn TestM82Case8233InterfaceArguments() {
+	prints(declarations() + "fn pair<T>(x T) -> (T, bool) { return x, true }", "let i interface = Box{N: 1}\nlet v, ok = pair(i)\nshow(v)\nlet w = id(id(i))\nshow(w)\ncli.Out($\"${ok}\\n\")", "Box Box true")
+	prints(declarations() + "fn apply<T>(f fn(T) -> T, x T) -> T { return f(x) }\nfn same(x interface) -> interface { return x }", "let i interface = \"a\"\nshow(apply(same, i))\nshow(apply(same, Box{N: 1}))\ncli.Out(\"\\n\")", "text Box ")
+	// A type that only looks like the parameter's name is not one.
+	prints(declarations() + "type Tag struct { N i32 }\nfn f<T>(v Tag, s T) -> interface { return v }", "show(f(Tag{N: 5}, 1))\ncli.Out(\"\\n\")", "Tag ")
+}
+
+// Case 8234: a closure in a generic function can declare a T, and copies it;
+// std.bits works for each integer type (both from M81).
+fn TestM82Case8234GenericCode() {
+	prints(declarations() + "fn f<T>(xs mut []T) {\nlet g = fn(ys mut []T) { let y T = ys[0]\nys[1] = y }\ng(mut xs)\n}", "var r = []Box{Box{N: 1}, Box{N: 2}}\nf(mut r)\nr[0].N = 9\ncli.Out($\"${r[1].N}\\n\")", "1")
+	let types[] text = [] text { "i8", "i16", "i32", "i64", "byte", "u16", "u32", "u64"}
+	for var index = 0; index < len(types); index ++ {
+		let n text = "let x " + types[index] + " = 5\nlet y " + types[index] + " = 2\n"
+		prints("", n + "let c, ok = bits.CheckedAdd(x, y)\ncli.Out($\"${bits.WrappingAdd(x, y)} ${bits.SaturatingSub(x, y)} ${c}\\n\")", "7 3 7")
+	}
 }

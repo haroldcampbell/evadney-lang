@@ -4,9 +4,18 @@ use fixture_support
 
 fn runOutput(name text, source text) {
 	fixture_support.Stage("m78-generic-types", "m78")
-	fixture_support.Run([] text { "build", "-o", name + ".evb", "m78/" + source}, 0)
+	outputs(name, "m78/" + source)
+}
+
+fn expectedOutput(name text) -> text {
+	fixture_support.Stage("m78-generic-types/" + name + ".expected", name + ".wanted")
+	return fixture_support.ReadFixtureText(name + ".wanted")
+}
+
+fn outputs(name text, path text) {
+	fixture_support.Run([] text { "build", "-o", name + ".evb", path}, 0)
 	let ran test.CommandResult = fixture_support.Run([] text { "run", name + ".evb"}, 0)
-	let wanted text = fixture_support.ReadFixtureText("m78/" + name + ".expected")
+	let wanted text = expectedOutput(name)
 	fixture_support.Require(ran.Stdout == wanted, "output of " + name + ":\n" + ran.Stdout + "\nexpected:\n" + wanted)
 }
 
@@ -72,7 +81,10 @@ fn TestM78Case7801Types() { runOutput("7801-types", "7801-types.ev")}
 
 // Cases 7803 and 7806: instances shared by modules, and copies taken from
 // a generic function's result.
-fn TestM78Case7803Modules() { runOutput("7803-modules", "7803-modules/main.ev")}
+fn TestM78Case7803Modules() {
+	fixture_support.StageWithoutAny("m78-generic-types/7803-modules", "modules")
+	outputs("7803-modules", "modules/main.ev")
+}
 
 // Case 7801: unused and repeated parameters, and an enum without data.
 fn TestM78Case7801Declarations() {
@@ -116,7 +128,10 @@ fn TestM78Case7807Recursion() {
 // Formatting a checked-in fixture changes nothing.
 fn TestM78Case7830Formatter() {
 	fixture_support.Stage("m78-generic-types", "m78")
+	test.Assert(raw.Remove("m78/7803-modules/main.ev"))
 	fixture_support.Run([] text { "fmt", "--check", "m78"}, 0)
+	fixture_support.StageWithoutAny("m78-generic-types", "adapted")
+	fixture_support.Run([] text { "fmt", "--check", "adapted"}, 0)
 }
 
 // Case 7831: type parameters are part of a package's contract.

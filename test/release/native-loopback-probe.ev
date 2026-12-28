@@ -2,14 +2,16 @@ module main
 
 fn symbol(name text) -> i64 { return native.Symbol(name)}
 fn call0(function i64) -> i64 { return native.Call0(function)}
-fn call1(function i64, a any) -> i64 { return native.Call1(function, a)}
-fn call2(function i64, a any, b any) -> i64 { return native.Call2(function, a, b)}
-fn call3(function i64, a any, b any, c any) -> i64 { return native.Call3(function, a, b, c)}
-fn call6(function i64, a any, b any, c any, d any, e any, f any) -> i64 {
+// An address is a text or a pointer the system returned.
+constraint Address = text | i64
+fn call1<A: Address>(function i64, a A) -> i64 { return native.Call1(function, a)}
+fn call2<A: Address, B: Address>(function i64, a A, b B) -> i64 { return native.Call2(function, a, b)}
+fn call3<A: Address, B: Address, C: Address>(function i64, a A, b B, c C) -> i64 { return native.Call3(function, a, b, c)}
+fn call6(function i64, a i64, b i64, c i64, d i64, e i64, f i64) -> i64 {
 	return native.Call6(function, a, b, c, d, e, f)
 }
 
-fn diagnostic(message any) {
+fn diagnostic(message text) {
 	let length i64 = call1(symbol("strlen"), message)
 	call3(symbol("write"), native.Untag(2), message, length)
 }
@@ -46,7 +48,7 @@ fn startServer(processID i64, address i64) -> bool {
 	return native.Tag(status) == 0
 }
 
-fn matches(buffer i64, count i64, status any, body any) -> bool {
+fn matches(buffer i64, count i64, status text, body text) -> bool {
 	if count < 12 { return false}
 	if count == 4095 { return false}
 	if call3(symbol("memcmp"), buffer, status, native.Untag(12)) != native.Null() { return false}
@@ -55,7 +57,7 @@ fn matches(buffer i64, count i64, status any, body any) -> bool {
 	return call2(symbol("strcmp"), native.PointerAdd(separator, 4), body) == native.Null()
 }
 
-fn exchange(address i64, request any, status any, expectedBody any) -> i64 {
+fn exchange(address i64, request text, status text, expectedBody text) -> i64 {
 	let descriptor i64 = call3(symbol("socket"), native.Untag(2), native.Untag(1), native.Untag(0))
 	if native.Tag(descriptor) < 0 { return 0 - 1}
 	if native.Tag(call3(symbol("connect"), descriptor, address, native.Untag(16))) != 0 {

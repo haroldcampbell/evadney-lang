@@ -22,6 +22,10 @@ fn sourcePath(name text) -> text {
 		fixture_support.StageSlicePermissionFixture("m65-variadics-and-spread/" + source, source)
 		return source
 	}
+	if name == "6524-callee-storage" {
+		fixture_support.StageWithoutAny("m65-variadics-and-spread/6524-callee-storage.ev", "callee.ev")
+		return "callee.ev"
+	}
 	return "m65/" + name + ".ev"
 }
 
@@ -73,9 +77,9 @@ fn TestM65Case6532MacroTemplate() {
 // program places one statement in main after the shared declarations.
 fn program(statement text) -> text {
 	return "module main\n\nfn Sum(values ...i32) -> i64 { return len(values) }\n\nfn Pair(a i32, rest ...i32) -> i64 { return len(rest) }\n\n" +
-	"fn Plain(values []i32) -> i64 { return len(values) }\n\nfn Rows(rows ...[2]i32) -> i64 { return len(rows) }\n\nfn Log(values ...any) -> i64 { return len(values) }\n\n" +
+	"fn Plain(values []i32) -> i64 { return len(values) }\n\nfn Rows(rows ...[2]i32) -> i64 { return len(rows) }\n\nfn Log(values ...interface) -> i64 { return len(values) }\n\n" +
 	"type Point struct {\n\tX i32\n}\n\nfn main() -> i32 {\n\tlet s []i32 = []i32{1}\n\tlet w []i64 = []i64{1}\n\tlet a [2]i32 = [2]i32{1, 2}\n" +
-	"\tlet m [3][2]i32 = [3][2]i32{a, a, a}\n\tlet t text = \"ab\"\n\tvar x any = 1\n\tlet b [][]i32 = [][]i32{s}\n\t" + statement + "\n\treturn 0\n}\n"
+	"\tlet m [3][2]i32 = [3][2]i32{a, a, a}\n\tlet t text = \"ab\"\n\tvar x interface = \"ab\"\n\tlet b [][]i32 = [][]i32{s}\n\t" + statement + "\n\treturn 0\n}\n"
 }
 
 // rejectRow requires the diagnostic from check, and the same diagnostic
@@ -110,7 +114,7 @@ fn TestM65Case6509SpreadDiagnostics() {
 	let anywhere text = "EV102: ... spreads only a call's variadic arguments, append's elements or a slice or array literal's elements"
 	let messages[] text = [] text {
 		"EV102: ... needs a [N]i32 or []i32; got []i64", "EV102: ... needs a [N]byte or []byte; got text; convert with []byte(value)",
-		"EV102: ... needs a typed array or slice; got any", "EV102: a spread in [3]i32 needs a fixed array, whose length is known; got []i32",
+		"EV102: ... needs a typed array or slice; got interface", "EV102: a spread in [3]i32 needs a fixed array, whose length is known; got []i32",
 		"EV102: array literal [5]i32 needs exactly 5 elements, found 3", "EV102: ... needs a [N]i32 or []i32; got [][]i32", anywhere, anywhere, anywhere,
 		"EV102: append's first argument is the slice it grows and cannot be spread", "EV102: ... needs a variadic parameter; len has none",
 		"EV102: ... needs a variadic parameter; copy has none", "EV102: ... needs a variadic parameter; the conversion has none", "EV101: expected expression",
@@ -131,7 +135,7 @@ fn TestM65Cases6522To6525And6528CallDiagnostics() {
 		"EV102: wrong argument count: Pair needs at least 1", "EV102: ... needs a variadic parameter; Plain has none",
 		"EV102: cannot use fn(...i32)->(i64) as fn([]i32)->(i64)", "EV102: cannot use fn([]i32)->(i64) as fn(...i32)->(i64)",
 		"EV102: cannot use []i32 as i32 argument" + hint, "EV101: variadic parameter a must be the last parameter",
-		"EV102: ... needs a [N]any or []any; got []i32",
+		"EV102: ... needs a [N]interface or []interface; got []i32",
 	}
 	for var index = 0; index < len(statements); index ++ { rejectRow(20 + index, program(statements[index]), messages[index])}
 	let accepted[] text = [] text { "let r = Log(s)", "let r = Rows(m...)", "let f fn(...i32) -> i64 = Sum", "let r = Sum(1, s..., 2, a...)"}
@@ -212,7 +216,7 @@ fn TestM65Cases6510And6531Lowering() {
 	stage()
 	fixture_support.Run([] text { "build", "-o", "lowering.evb", "m65/6510-lowering.ev"}, 0)
 	let listing text = fixture_support.Run([] text { "inspect", "lowering.evb"}, 0).Stdout
-	fixture_support.Require(text.HasPrefix(listing, "ABF v3 generation 8,"), "6531: the ABF generation changed")
+	fixture_support.Require(text.HasPrefix(listing, "ABF v3 generation 9,"), "6531: the ABF generation changed")
 	let literal text = joined(instructions(listing, "literalCall"))
 	let variadic text = joined(instructions(listing, "variadicCall"))
 	fixture_support.Require(len(literal) > 0 && literal == variadic, "6531: Sum(1, 2, 3) differs from Plain([]i32{1, 2, 3}):\n" + literal + "--\n" + variadic)

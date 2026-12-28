@@ -16,7 +16,7 @@ fn runOutput(name text) {
 fn program(path text, statement text) {
 	fixture_support.WriteText(path, "module main\n\ntype Point struct {\n\tX i32\n}\n\ntype Color enum { Red Green }\n\ntype Unit enum<text> { Metre: \"m\" }\n\n" +
 	"fn main() -> i32 {\n" +
-	"\tvar number i32 = 1\n\tvar flag bool = true\n\tvar word text = \"abc\"\n\tvar boxed any = 1\n" +
+	"\tvar number i32 = 1\n\tvar flag bool = true\n\tvar word text = \"abc\"\n\tvar boxed interface = \"a\"\n" +
 	"\tvar array [2]i32 = [2]i32{1, 2}\n\tvar slice []i32 = []i32{1, 2}\n" +
 	"\tvar names map[text]i32 = map[text]i32{\"a\": 1}\n\tvar ids map[i32]i32 = map[i32]i32{1: 1}\n" +
 	"\tvar units map[Unit]i32 = map[Unit]i32{Unit.Metre: 1}\n\tvar point Point = Point{X: 1}\n\tlet pointer = &number\n" +
@@ -80,7 +80,7 @@ fn TestM77Case7704IndexedValue() {
 	rejected("let x = point[0]", "cannot index Point")
 	rejected("let x = Color.Red[0]", "cannot index Color")
 	rejected("let x = main[0]", "cannot index fn()->(i32)")
-	rejected("let x = boxed[0]", "cannot index any")
+	rejected("let x = boxed[0]", "cannot index interface")
 	rejected("let x = slice[0][0]", "cannot index i32")
 }
 
@@ -89,14 +89,14 @@ fn TestM77Case7705SlicedValue() {
 	rejected("let x = pointer[0:1]", "cannot slice *i32; use a slice for indexed data")
 	rejected("let x = names[0:1]", "cannot slice map[text]i32")
 	rejected("let x = number[:1]", "cannot slice i32")
-	rejected("let x = boxed[0:]", "cannot slice any")
+	rejected("let x = boxed[0:]", "cannot slice interface")
 }
 
 // Case 7706: a position in an array, a slice or text is an integer.
 fn TestM77Case7706ArrayPositions() {
 	rejected("let x = array[\"a\"]", "index must be an integer, found text")
 	rejected("let x = array[true]", "index must be an integer, found bool")
-	rejected("let x = array[boxed]", "index must be an integer, found any")
+	rejected("let x = array[boxed]", "index must be an integer, found interface")
 	rejected("array[\"a\"] = 5", "index must be an integer, found text")
 	rejected("array[flag]++", "index must be an integer, found bool")
 	rejected("let x = array[\"a\":]", "slice bound must be an integer, found text")
@@ -108,7 +108,7 @@ fn TestM77Case7706SlicePositions() {
 	rejected("let x = slice[Color.Green]", "index must be an integer, found Color")
 	rejected("let x = slice[slice]", "index must be an integer, found []i32")
 	rejected("let x = slice[pointer]", "index must be an integer, found *i32")
-	rejected("let x = slice[boxed]", "index must be an integer, found any")
+	rejected("let x = slice[boxed]", "index must be an integer, found interface")
 	rejected("slice[\"a\"] = 5", "index must be an integer, found text")
 	rejected("slice[flag] += 5", "index must be an integer, found bool")
 	rejected("let x = slice[flag:]", "slice bound must be an integer, found bool")
@@ -124,8 +124,8 @@ fn TestM77Case7707MapKeys() {
 	rejected("names[number] += 2", "cannot use i32 as text map key")
 	rejected("let x, present = names[number]", "cannot use i32 as text map key")
 	rejected("delete(names, number)", "cannot use i32 as text map key")
-	rejected("let x = names[boxed]", "cannot use any as text map key")
-	rejected("let x, present = names[boxed]", "cannot use any as text map key")
+	rejected("let x = names[boxed]", "cannot use interface as text map key")
+	rejected("let x, present = names[boxed]", "cannot use interface as text map key")
 	rejected("let x = ids[\"a\"]", "cannot use text as i32 map key")
 	rejected("let x = units[\"m\"]", "cannot use text as Unit map key")
 	rejected("units[\"m\"] = 2", "cannot use text as Unit map key")

@@ -4,7 +4,7 @@ use compiler.diagnostics
 // acceptsNil reports whether a variable of a type can be empty (M82-NIL-01):
 // an optional pointer, slice, map, function or record.
 fn acceptsNil(context SemanticContext, type text) -> bool {
-	if type == "any" || type == "" { return true}
+	if type == "(unknown)" || type == "" { return true}
 	if primitive(type) || type == "number" || hasPrefix(type, "enum:") || hasPrefix(type, "Result<") || type == "result-constructor" { return false}
 	if pointerType(type) { return optionalPointer(type)}
 	if fixedArrayLength(type) > 0 || dataEnum(context.Program, type) { return false}
@@ -23,9 +23,6 @@ fn checkNil(context mut SemanticContext, wanted text, got ExpressionInfo) -> boo
 	return false
 }
 
-// boxedType reports a type whose values name their own type when stored.
-fn boxedType(type text) -> bool { return type == "interface" || type == "any"}
-
 // rejectInnerInterface explains why a slice of one type is not a slice of
 // interface: its elements are stored without their type (M82-IFC-01).
 fn rejectInnerInterface(context mut SemanticContext, wanted text, got ExpressionInfo) {
@@ -33,4 +30,43 @@ fn rejectInnerInterface(context mut SemanticContext, wanted text, got Expression
 		rejectType(mut context, got, "cannot use " + sourceName(context.Unit, got.Type) + " as []interface; copy the elements one by one",
 		diagnostics.Detail{ Kind: "type.interface", Expected: wanted, Actual: got.Type})
 	}
+}
+
+// checkGenericInterface reports whether got may be stored as wanted in the
+// current function. An interface value names its value's type. Every use of
+// a generic function runs one body, which does not know its type parameters,
+// so a value whose type mentions one cannot become an interface there; the
+// caller converts it, where each type parameter is known.
+fn checkGenericInterface(context mut SemanticContext, wanted text, got ExpressionInfo) -> bool {
+	if len(context.Function.TypeParameters) == 0 || wanted != "interface" || got.Type == "interface" { return true}
+	let parameter text = mentionedParameter(context.Function, got.Type)
+	if parameter == "" { return true}
+	let message text = sourceName(context.Unit, got.Type) + " cannot become an interface value in a generic function, which does not know " + parameter + "; convert it in the caller"
+	rejectType(mut context, got, message, diagnostics.Detail{ Kind: "type.generic-interface", Expected: wanted, Actual: got.Type})
+	return false
+}
+
+// mentionedParameter is the first type parameter of function that type
+// mentions, or "".
+fn mentionedParameter(function FunctionInfo, type text) -> text {
+	var start i64 = 0
+	for start < len(type) {
+		var end i64 = start
+		for end < len(type) && typeNameByte(type[end]) { end ++}
+		if end == start { start ++; continue}
+		for var index = 0; index < len(function.TypeParameters); index ++ {
+			if function.TypeParameters[index].Name == type[start: end]{ return function.TypeParameters[index].Name}
+		}
+		start = end
+	}
+	return ""
+}
+
+// BoundType is a generic function's parameter or result type at one call,
+// with each type parameter replaced by the type it stands for there.
+fn BoundType(type text, bindings[] TypeBinding) -> text {
+	if len(bindings) == 0 { return type}
+	let types map[text] text = make(map[text] text)
+	for var index = 0; index < len(bindings); index ++ { types[bindings[index].Parameter] = bindings[index].Type}
+	return substituteGenericType(type, types)
 }

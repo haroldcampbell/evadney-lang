@@ -173,7 +173,7 @@ fn directSliceRoots(origins mut []SliceOrigin) -> [] SliceOrigin{
 
 fn sliceValueRoots(state SlicePermissions, node BodyNode) -> [] SliceOrigin{
 	if node.Checked == nil || node.Checked.Type == "text" || node.Checked.IntegerParameter != "" ||
-	(!referenceType(node.Checked.Type) && node.Checked.Type != "any") { return[] SliceOrigin{}}
+	(!referenceType(node.Checked.Type) && node.Checked.Type != "(unknown)") { return[] SliceOrigin{}}
 	if pointerType(node.Checked.Type) || fixedArrayLength(node.Checked.Type) > 0 && ! sliceElementSharesReferences(node.Checked.Type) {
 		return[] SliceOrigin{}
 	}
@@ -323,7 +323,7 @@ fn checkSliceNode(context mut SemanticContext, state mut SlicePermissions, node 
 fn sliceElementSharesReferences(value text) -> bool {
 	var element text = indexedType(value)
 	for hasPrefix(element, "[") && ! hasPrefix(element, "[]") { element = indexedType(element)}
-	return element == "any" || element != "text" && referenceType(element) && ! pointerType(element)
+	return element != "text" && referenceType(element) && ! pointerType(element)
 }
 
 fn checkSliceStorage(context mut SemanticContext, state SlicePermissions, node BodyNode) {
@@ -408,7 +408,7 @@ fn checkSliceAssignment(context mut SemanticContext, state mut SlicePermissions,
 		if node.Kind == "declare" { targetType = node.Declared.Canonical
 		} else if targets[index].Checked != nil { targetType = targets[index].Checked.Type}
 		if index < len(origins) {
-			if targetType == "any" || targetType == "interface" {
+			if targetType == "interface" {
 				rejectSliceAccess(mut context, origins[index], values[index], "cannot box an alias of")
 			}
 			setSliceRoots(mut state, key, mut origins[index])

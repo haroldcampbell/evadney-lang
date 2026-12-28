@@ -6,7 +6,6 @@ bootstrap/compiler/cache/module.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/contracts/module.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/diagnostics/module.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/driver/module.ev -> compiler.evb,toolchain.evb
-bootstrap/compiler/frontend/any-types.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/append-placement.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/data-types.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/index-types.ev -> compiler.evb,toolchain.evb

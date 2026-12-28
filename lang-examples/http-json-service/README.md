@@ -2,7 +2,9 @@
 
 This package runs a bounded echo service. It requires host-granted network
 authority, accepts only JSON `POST` bodies up to 256 bytes, admits at most 16
-handlers, times work out after 150 ms and drains for 300 ms on `SIGTERM`.
+connections, and limits each response to 256 bytes. The timeout fields are
+required configuration, but the current server does not enforce handler or
+shutdown deadlines.
 
 ```sh
 ev build -o "$out/http-json-service" ./lang-examples/http-json-service

@@ -6,6 +6,41 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M86 · Serve web applications
+
+- **New:** `http.Serve` accepts bounded HTTP/1.0 and HTTP/1.1 methods, paths,
+  queries, headers and byte bodies. It polls up to 1,024 non-blocking connections
+  together, with read and write deadlines, while handlers run one at a time.
+- **New:** `http.Routes` matches methods, literal paths and decoded `{name}`
+  segments. `http.PathValue` reads a match. The router supplies 400, 404 and 405
+  responses, including a stable `Allow` header and `HEAD` for `GET`.
+- **New:** `http.CookieValue`, `http.SetCookie` and `http.ExpireCookie` read and
+  write validated cookies. `http.Response.Next` streams bounded parts without
+  blocking other clients.
+- **New:** set `Config.TLS` to a PEM certificate chain and key to serve TLS 1.2
+  or 1.3. TLS uses the macOS system LibreSSL library and network authority.
+- **Breaking:** `Serve` no longer applies JSON rules to every handler. Wrap an
+  existing JSON handler with `http.JSONOnly(handle)` to keep JSON-only `POST`,
+  request validation, response validation, and `application/json`.
+- **Breaking:** rebuild every program that uses `http.Serve`. An older artifact
+  stops with a message asking you to rebuild it with this `ev`, instead of being
+  run with the changed host-call arguments.
+- **Breaking:** a malformed `Config.Address` returns `http.Status.InvalidConfig`.
+  It returned `ServeFailed`.
+- **Fixed:** an idle, slow, flooding, or non-reading client no longer blocks all
+  other clients or prevents a prompt `SIGTERM` shutdown.
+- **Fixed:** HTTP header names, including `content-length`, match without regard
+  to letter case. Request bodies no longer depend on packet timing.
+- **Fixed:** an early 400, 413, 431 or 501 response is drained for a bounded time,
+  so an upload in progress receives the answer before the connection closes.
+- **Fixed:** a safe handler returned by a function or passed through a parameter
+  builds. Large and recursive safe handlers are no longer refused by the
+  exception-boundary check. Throwing handlers and stream callbacks remain build
+  errors.
+- **Fixed:** the VM frees its exception-handler table after a host callback.
+  Every host callback leaked about 512 KB, so a server could grow by a gigabyte
+  after about 2,000 requests. This also affected process and tracing callbacks.
+
 ## M85 · `==` compares values
 
 - **Fixed:** `==` and `!=` compare two records field by field, and two fixed arrays
@@ -896,7 +931,7 @@ Qualified as `batch-8-f4c2146`. Added bounded byte-text operations, filesystem s
 
 ## Batch 7 · P002 renderer · 2026-12-10
 
-Qualified as `p002-10c9eb5` on the Batch 6 toolchain. The standalone renderer provides `check` and `preview`, strict template data, named slots and partials, graph and render limits, and escaping for supported HTML contexts. See the [renderer sources and fixtures](products/html-views/).
+Qualified as `p002-10c9eb5` on the Batch 6 toolchain. The standalone renderer provides `check` and `preview`, strict template data, named slots and partials, graph and render limits, and escaping for supported HTML contexts. See the [renderer sources and fixtures](https://github.com/haroldcampbell/evadney-examples/tree/main/html-views).
 
 ## Batch 6 · 2026-12-10
 

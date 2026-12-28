@@ -6,8 +6,8 @@ use std.trace
 type Failure struct { Message text}
 type Holder struct { Answer http.Response}
 
-fn bad(state text) -> http.Part { throw Failure{ Message: state}}
-fn handle(request http.Request) -> http.Response {
+fn bad(state text) -> http.Part{ throw Failure{ Message: state}}
+fn handle(request http.Request) -> http.Response{
 	let holder Holder = Holder{ Answer: http.Response{ Status: 200, Next: bad}}
 	return holder.Answer
 }

@@ -3,7 +3,7 @@ use std.authority
 use std.http
 use std.trace
 
-type Failure struct { Message text }
+type Failure struct { Message text}
 alias type Work = fn() -> i64
 
 fn apply(work Work) -> i64 { return work()}

@@ -14,8 +14,8 @@ fn callback(request http.Request) -> http.Response{
 	return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("ok")}
 }
 
-fn configured(enabled bool) -> [] http.Route {
-	var routes[] http.Route = [] http.Route {}
+fn configured(enabled bool) -> [] http.Route{
+	var routes[] http.Route = [] http.Route{}
 	if enabled { routes = append(routes, http.Route{ Method: "GET", Pattern: "/", Handle: callback})}
 	return routes
 }

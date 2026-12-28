@@ -5,7 +5,7 @@ use std.trace
 
 type Failure struct { Message text}
 
-fn bad(state text) -> http.Part { throw Failure{ Message: state}}
+fn bad(state text) -> http.Part{ throw Failure{ Message: state}}
 fn set(answer mut http.Response) { answer.Next = bad}
 
 fn handle(request http.Request) -> http.Response{

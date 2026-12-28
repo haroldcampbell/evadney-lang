@@ -5,8 +5,8 @@ use std.trace
 
 type Failure struct { Message text}
 
-fn bad(state text) -> http.Part { throw Failure{ Message: state}}
-fn handle(request http.Request) -> http.Response { return http.Response{ 200, "", [] http.Header{}, [] byte{}, bad}}
+fn bad(state text) -> http.Part{ throw Failure{ Message: state}}
+fn handle(request http.Request) -> http.Response{ return http.Response{ 200, "", [] http.Header{}, [] byte {}, bad}}
 
 fn main() -> i32 {
 	let network, allowed = authority.Request(trace.SystemScope.Network)

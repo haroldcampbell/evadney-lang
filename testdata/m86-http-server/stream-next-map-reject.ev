@@ -5,8 +5,8 @@ use std.trace
 
 type Failure struct { Message text}
 
-fn bad(state text) -> http.Part { throw Failure{ Message: state}}
-fn handle(request http.Request) -> http.Response {
+fn bad(state text) -> http.Part{ throw Failure{ Message: state}}
+fn handle(request http.Request) -> http.Response{
 	let answers map[text] http.Response = map[text] http.Response{ "answer": http.Response{ Status: 200, Next: bad}}
 	let answer, found = answers["answer"]
 	return answer

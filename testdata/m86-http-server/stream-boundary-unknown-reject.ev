@@ -3,11 +3,11 @@ use std.authority
 use std.http
 use std.trace
 
-type Failure struct { Message text }
+type Failure struct { Message text}
 
-fn next(state text) -> http.Part { return http.Part{ Done: true}}
+fn next(state text) -> http.Part{ return http.Part{ Done: true}}
 
-fn selected() -> fn(text) -> http.Part { return next}
+fn selected() -> fn(text) -> http.Part{ return next}
 
 fn unused() { throw Failure{ Message: "exception syntax makes an unknown Next fail closed"}}
 

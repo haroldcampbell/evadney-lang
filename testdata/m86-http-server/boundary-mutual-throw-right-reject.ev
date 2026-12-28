@@ -3,7 +3,7 @@ use std.authority
 use std.http
 use std.trace
 
-type Failure struct { Message text }
+type Failure struct { Message text}
 
 fn left(n i64) -> i64 {
 	if n <= 0 { throw Failure{ Message: "left"}}

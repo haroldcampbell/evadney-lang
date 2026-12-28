@@ -3,7 +3,7 @@ use std.authority
 use std.http
 use std.trace
 
-type StreamFailure struct { Message text }
+type StreamFailure struct { Message text}
 
 fn next(state text) -> http.Part{
 	throw StreamFailure{ Message: state}
@@ -13,7 +13,7 @@ fn response(nextPart fn(text) -> http.Part) -> http.Response{
 	return http.Response{ Status: 200, Next: nextPart}
 }
 
-fn identity(value http.Response) -> http.Response { return value}
+fn identity(value http.Response) -> http.Response{ return value}
 
 fn handle(request http.Request) -> http.Response{
 	return identity(response(next))

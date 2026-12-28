@@ -6,7 +6,7 @@ type Box struct {
 	Read fn() -> i64
 }
 
-fn keep(items[] i64) -> Box {
+fn keep(items[] i64) -> Box{
 	let read = fn() -> i64 { return items[0]}
 	return Box{ Read: read}
 }

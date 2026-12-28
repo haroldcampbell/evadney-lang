@@ -4,7 +4,7 @@ use std.authority
 use std.http
 use std.trace
 
-type Abort struct { Code i32 }
+type Abort struct { Code i32}
 
 fn safe(request http.Request) -> http.Response{
 	return http.Response{ Status: 200}

@@ -313,6 +313,8 @@ type AdapterRecord struct {
 }
 
 type Emitter struct {
+	// Jumps taken when the values a comparison reads differ (M85).
+	Different[] i64
 	Owned map[text] bool
 	// Created marks the local records that no path can find unset (M79).
 	Created map[text] bool
@@ -2935,6 +2937,9 @@ fn binary(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 			e.Next = saved
 			patch(mut e, skip, here(e))
 			leftType = "bool"
+		} else if deepEquality(mut e, node, index) != "" {
+			if ! valueEquality(mut e, node, deepEquality(mut e, node, index), left, destination) { return false}
+			leftType = "bool"
 		} else if immediateStep(mut e, operator, generic, width, leftType, right, destination, left, start) {
 			leftType = operationKind(leftType, typeKind(known(mut e, right)), width)
 		} else {
@@ -2958,6 +2963,112 @@ fn binary(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 		}
 		left = destination
 	}
+	return true
+}
+
+// deepEquality is the type whose parts == compares: a record, a fixed array
+// or a type parameter that can stand for text. It is "" for any other
+// comparison, and for one with nil.
+fn deepEquality(e mut Emitter, node frontend.BodyNode, index i64) -> text {
+	if index != 0 || node.Operators[0].Value != "==" && node.Operators[0].Value != "!=" { return ""}
+	if len(node.GenericOperations) > 0 && node.GenericOperations[0] != "" { return ""}
+	let type text = known(mut e, node.Operands[0])
+	if record(e, type) < 0 && ! isFixedArray(type) && lookup(e, "$width:" + type) < 0 { return ""}
+	if typeKind(known(mut e, node.Operands[1])) == "(unknown)" { return ""}
+	return type
+}
+
+// valueEquality sets target to whether two values of a type are equal, part
+// by part, stopping at the first difference (M85).
+fn valueEquality(e mut Emitter, node frontend.BodyNode, type text, given i64, target i64) -> bool {
+	let saved i64 = e.Next
+	var left i64 = given
+	// The left value is the one before a call on the right side changes it.
+	if place(node.Operands[0]) && mentionsCall(node.Operands[1]) {
+		left = temp(mut e)
+		if record(e, type) >= 0 || isFixedArray(type) { copyValue(mut e, type, given, left)} else { emit(mut e, 3, left, given, 0)}
+	}
+	let right, ok = operand(mut e, node.Operands[1])
+	if ! ok { return false}
+	e.Different = [] i64 {}
+	if ! equalParts(mut e, node, type, left, right) { return false}
+	var equal i64 = 1
+	if node.Operators[0].Value == "!=" { equal = 0}
+	emitTarget(mut e, 1, target, equal)
+	let done i64 = emitTarget(mut e, 15, 0, 0)
+	patchAll(mut e, e.Different, here(e))
+	emitTarget(mut e, 1, target, 1 - equal)
+	patch(mut e, done, here(e))
+	e.Next = saved
+	return true
+}
+
+fn mentionsCall(node frontend.BodyNode) -> bool {
+	if node.Kind == "call" { return true}
+	for var index = 0; index < len(node.Operands); index ++ { if mentionsCall(node.Operands[index]) { return true}}
+	return false
+}
+
+// equalParts goes on when two values are equal; e.Different collects the jumps
+// taken when they are not. An unset record has handle 0, and its fields read
+// as zero values.
+fn equalParts(e mut Emitter, node frontend.BodyNode, type text, left i64, right i64) -> bool {
+	let saved i64 = e.Next
+	let position i64 = record(e, type)
+	if position >= 0 {
+		let same i64 = emit(mut e, 98, left, right, 0)
+		let fields[] frontend.FieldInfo = e.Records[position].Fields
+		for var slot = 0; slot < len(fields); slot ++ {
+			let first i64 = temp(mut e)
+			let second i64 = temp(mut e)
+			emit(mut e, 51, first, left, slot)
+			emit(mut e, 51, second, right, slot)
+			if ! equalParts(mut e, node, fields[slot].Type, first, second) { return false}
+			e.Next = saved
+		}
+		patch(mut e, same, here(e))
+		return true
+	}
+	if isFixedArray(type) {
+		let same i64 = emit(mut e, 98, left, right, 0)
+		let first i64 = temp(mut e)
+		let second i64 = temp(mut e)
+		emit(mut e, 3, first, left, 0)
+		emit(mut e, 3, second, right, 0)
+		if ! readArray(mut e, node, type, first) || ! readArray(mut e, node, type, second) { return false}
+		let length i64 = temp(mut e)
+		let index i64 = temp(mut e)
+		let one i64 = temp(mut e)
+		let other i64 = temp(mut e)
+		emit(mut e, 27, length, first, 0)
+		loadInteger(mut e, index, 0)
+		let top i64 = here(e)
+		let exit i64 = emit(mut e, 101, length, index, 0)
+		emit(mut e, 28, one, first, index)
+		emit(mut e, 28, other, second, index)
+		if ! equalParts(mut e, node, elementType(type), one, other) { return false}
+		emit(mut e, 32, index, index, 1)
+		emitTarget(mut e, 15, 0, top)
+		patch(mut e, exit, here(e))
+		patch(mut e, same, here(e))
+		e.Next = saved
+		return true
+	}
+	let width i64 = lookup(e, "$width:" + type)
+	var isText i64 =-1
+	var done i64 =-1
+	if typeKind(type) != "text" && ! textEnum(mut e, type) {
+		if width >= 0 { isText = emit(mut e, 104, width, 0, 0)}
+		e.Different = append(e.Different, emit(mut e, 99, left, right, 0))
+		if width < 0 { return true}
+		done = emitTarget(mut e, 15, 0, 0)
+		patch(mut e, isText, here(e))
+	}
+	let equal i64 = temp(mut e)
+	emit(mut e, 25, equal, left, right)
+	e.Different = append(e.Different, emitTarget(mut e, 17, equal, 0))
+	if done >= 0 { patch(mut e, done, here(e))}
+	e.Next = saved
 	return true
 }
 
@@ -3116,7 +3227,7 @@ fn compareBranch(e mut Emitter, node frontend.BodyNode, when bool) -> (i64, bool
 	for var index = 0; index < len(relations); index ++ {
 		if node.Operators[last].Value == relations[index]{ relation = index}
 	}
-	if relation < 0 { return 0, false, true}
+	if relation < 0 || last == 0 && deepEquality(mut e, node, 0) != "" { return 0, false, true}
 	// The operators before the comparison form its left side: a + 1 < b.
 	var width i64 = 0
 	var leftKind text = typeKind(known(mut e, node.Operands[0]))
@@ -4331,7 +4442,8 @@ fn emitWidth(e mut Emitter, function frontend.FunctionInfo, parameter text, call
 	let bindings[] frontend.TypeBinding = callee.Checked.TypeBindings
 	for var index = 0; index < len(bindings); index ++ {
 		let bound text = bindings[index].Type
-		if bindings[index].Parameter == parameter && typeCode(typeKind(bound)) > 0 { return loadWidth(mut e, bound, register)}
+		let decided bool = typeCode(typeKind(bound)) > 0 || typeKind(bound) == "text" || lookup(e, "$width:" + bound) >= 0
+		if bindings[index].Parameter == parameter && decided { return loadWidth(mut e, bound, register)}
 	}
 	for var index = 0; index < len(function.TypeParameters); index ++ {
 		if function.TypeParameters[index].Name == parameter && index < len(callee.TypeArguments) {
@@ -4351,6 +4463,7 @@ fn emitWidth(e mut Emitter, function frontend.FunctionInfo, parameter text, call
 fn loadWidth(e mut Emitter, type text, register i64) -> bool {
 	let kind text = typeKind(type)
 	if typeCode(kind) > 0 { loadInteger(mut e, register, typeCode(kind))
+	} else if kind == "text" { loadInteger(mut e, register,-1)
 	} else {
 		let known i64 = lookup(e, "$width:" + type)
 		if known >= 0 { emit(mut e, 3, register, known, 0)} else { loadInteger(mut e, register, 0)}

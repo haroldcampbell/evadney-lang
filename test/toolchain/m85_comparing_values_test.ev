@@ -1,0 +1,109 @@
+module m85ComparingValues
+use std.test
+use std.text
+use fixture_support
+
+// M85: == and != compare values part by part, and a comparison that has no
+// answer is refused.
+
+fn preamble() -> text {
+	return "module main\nuse std.cli\n\ntype P struct { X i64 }\ntype Q struct { X i64 }\ntype Tags struct { L []text }\ntype Deep struct { A i64 In Tags }\n" +
+	"type Call struct { F fn() -> i64 }\ntype Any struct { V interface }\ntype D enum { No Yes(n i64) }\ntype Case struct { E D }\ntype Out struct { R Result<i64, text> }\n" +
+	"type Grid struct { G [2]Tags }\ntype Node struct { N i64 Next ?*Node }\ntype UserId i64\nconstraint Key = text | i64\n"
+}
+
+// refused requires check and build to report one error, with this message.
+fn refused(source text, message text) {
+	fixture_support.WriteText("refused.ev", preamble() + source + "\n")
+	let commands[] text = [] text { "check", "build"}
+	for var index = 0; index < len(commands); index ++ {
+		let result test.CommandResult = test.RunEv([] text { commands[index], "refused.ev"})
+		fixture_support.Require(result.ExitStatus == 1, commands[index] + " accepted:\n" + source)
+		fixture_support.Require(text.HasSuffix(result.Stderr, ": " + message + "\n") && ! raw.TextContains(result.Stderr[: len(result.Stderr) - 1], "\n"), source + ":\n" + result.Stderr)
+	}
+}
+
+fn refusedIn(statement text, message text) { refused("fn main() -> i32 {\n" + statement + "\nreturn 0\n}", message)}
+
+fn prints(source text, wanted text) {
+	fixture_support.WriteText("prints.ev", preamble() + source + "\n")
+	fixture_support.Run([] text { "build", "-o", "prints.evb", "prints.ev"}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", "prints.evb"}, 0)
+	fixture_support.Require(ran.Stdout == wanted + "\n0\n", source + ":\n" + ran.Stdout)
+	test.Assert(raw.Remove("prints.evb"))
+}
+
+// Case 8501: records, nested records, fixed arrays, unset values, conditions
+// and constrained type parameters.
+fn TestM85Case8501Values() {
+	fixture_support.Stage("m85-comparing-values/8501-values.ev", "8501-values.ev")
+	fixture_support.Stage("m85-comparing-values/8501-values.expected", "8501-values.expected")
+	fixture_support.Run([] text { "check", "8501-values.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "case.evb", "8501-values.ev"}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", "case.evb"}, 0)
+	fixture_support.Require(ran.Stdout == fixture_support.ReadFixtureText("8501-values.expected"), ran.Stdout)
+	fixture_support.Run([] text { "fmt", "--check", "8501-values.ev"}, 0)
+}
+
+// Case 8502: a type with a part that has no == is refused, with the part.
+fn TestM85Case8502Incomparable() {
+	refusedIn("let r = Tags{} == Tags{}", "EV102: cannot compare Tags with ==; its field L has type []text, which has no ==")
+	refusedIn("let r = Deep{} != Deep{}", "EV102: cannot compare Deep with !=; its field In.L has type []text, which has no ==")
+	refusedIn("let r = Grid{} == Grid{}", "EV102: cannot compare Grid with ==; its field G.L has type []text, which has no ==")
+	refusedIn("let r = Call{} == Call{}", "EV102: cannot compare Call with ==; its field F has type fn()->(i64), which has no ==")
+	refusedIn("let r = Any{} == Any{}", "EV102: cannot compare Any with ==; its field V has type interface, which has no ==")
+	refusedIn("let r = Case{} == Case{}", "EV102: cannot compare Case with ==; its field E has type D, which has no ==")
+	refusedIn("let v Result<i64, text> = Ok(1)\nlet r = Out{R: v} == Out{R: v}", "EV102: cannot compare Out with ==; its field R has type Result<i64,text>, which has no ==")
+	refusedIn("let xs = []i64{1}\nlet r = xs == xs", "EV102: cannot compare []i64 with ==; compare the lengths and then the elements")
+	refusedIn("let a = [1][]i64{[]i64{1}}\nlet r = a == a", "EV102: cannot compare [1][]i64 with ==; its elements have type []i64, which has no ==")
+	refusedIn("let m = map[text]i64{}\nlet r = m == m", "EV102: cannot compare map[text]i64 with ==")
+	refusedIn("let f = fn() -> i64 { return 1 }\nlet r = f == f", "EV102: cannot compare fn()->(i64) with ==")
+	refusedIn("let i interface = \"a\"\nlet r = i == i", "EV102: cannot compare interface with ==")
+}
+
+// Case 8503: two different types never compare.
+fn TestM85Case8503DifferentTypes() {
+	refusedIn("let r = P{} == Q{}", "EV102: cannot compare P with Q")
+	refusedIn("let r = P{} == 1", "EV102: cannot compare P with a number")
+	refusedIn("let r = \"a\" == 1", "EV102: cannot compare text with a number")
+	refusedIn("let r = \"a\" != true", "EV102: cannot compare text with bool")
+	refusedIn("let a = [1]i64{1}\nlet b = [2]i64{1, 2}\nlet r = a == b", "EV102: cannot compare [1]i64 with [2]i64")
+	refusedIn("let i interface = \"a\"\nlet r = i == \"a\"", "EV102: cannot compare interface with text")
+	refusedIn("var p = P{}\nvar n i64 = 1\nlet r = &p == &n", "EV102: cannot compare *P with *i64")
+}
+
+// Case 8504: only integers, characters, text and bool have an order.
+fn TestM85Case8504Order() {
+	refusedIn("let r = P{} < P{}", "EV102: cannot order P with <")
+	refusedIn("let a = [1]i64{1}\nlet r = a >= a", "EV102: cannot order [1]i64 with >=")
+	refusedIn("let xs = []i64{1}\nlet r = xs > xs", "EV102: cannot order []i64 with >")
+	refused("fn less<T: Key>(a T, b T) -> bool { return a < b }\nfn main() -> i32 { return 0 }", "EV102: cannot order T with <")
+}
+
+// Case 8505: a generic function compares its type parameter by value, and
+// needs a constraint to do so.
+fn TestM85Case8505TypeParameters() {
+	refused("fn same<T>(a T, b T) -> bool { return a == b }\nfn main() -> i32 { return 0 }",
+	"EV102: cannot compare T with ==; give T a constraint whose types all compare, such as <T: i64 | text>")
+	refused("fn same<T: P | text>(a T, b T) -> bool { return a == b }\nfn main() -> i32 { return 0 }",
+	"EV102: cannot compare T with ==; give T a constraint whose types all compare, such as <T: i64 | text>")
+	prints("fn find<T: Key>(xs []T, x T) -> i64 { for var i = 0; i < len(xs); i++ { if xs[i] == x { return i } }\nreturn -1 }\n" +
+	"fn join(a text, b text) -> text { return a + b }\n" +
+	"fn main() -> i32 { cli.Out($\"${find([]text{\"xy\", \"ab\"}, join(\"a\", \"b\"))} ${find([]i64{5, 7}, 7)} ${find<text>([]text{\"xy\"}, \"ab\")}\\n\")\nreturn 0 }", "1 1 -1")
+}
+
+// Case 8506: the left side is the value before a call on the right changes it,
+// and a pointer compares by what it refers to.
+fn TestM85Case8506OrderAndPointers() {
+	prints("fn change(p mut P) -> P { p.X = 9\nreturn P{X: 1} }\n" +
+	"fn main() -> i32 { var p = P{X: 1}\nlet before = p == change(mut p)\nvar a = P{}\nvar b = P{}\n" +
+	"let one = Node{N: 1, Next: nil}\nlet two = Node{N: 1, Next: &Node{N: 1, Next: nil}}\n" +
+	"cli.Out($\"${before} ${p.X} ${&a == &b} ${&a == &a} ${one == two} ${two == two} ${one == Node{N: 1, Next: nil}}\\n\")\nreturn 0 }", "true 9 false true false true true")
+}
+
+// Case 8507: nil still asks whether a value was set, and a fixed array is not
+// a map key.
+fn TestM85Case8507NilAndKeys() {
+	prints("fn main() -> i32 { var u P\nvar xs []i64\nlet i interface = \"a\"\ncli.Out($\"${u == nil} ${u == P{}} ${P{} == nil} ${xs == nil} ${i == nil}\\n\")\nreturn 0 }", "true true false true false")
+	refusedIn("let m = map[[2]i64]i64{}", "EV102: map key must be comparable")
+}

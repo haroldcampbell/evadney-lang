@@ -7357,6 +7357,7 @@ fn binaryExpression(context mut SemanticContext, left ExpressionInfo, operator F
 		return ExpressionInfo{ Type: "bool", Start: start, End: end}
 	}
 	if operator.Value == "==" || operator.Value == "!=" || operator.Value == "<" || operator.Value == "<=" || operator.Value == ">" || operator.Value == ">=" {
+		checkComparison(mut context, left, operator.Value, right)
 		return ExpressionInfo{ Type: "bool", Start: start, End: end}
 	}
 	if operator.Value == "+" && (left.Type == "text" || right.Type == "text") { return ExpressionInfo{ Type: "text", Start: start, End: end}}
@@ -7955,7 +7956,7 @@ fn referenceType(value text) -> bool {
 	if value == "(unknown)" || value == "number" || concreteInteger(value) || value == "bool" || value == "char" || hasPrefix(value, "enum:") || newType(value) { return false}
 	return hasPrefix(value, "[]") || hasPrefix(value, "[") || hasPrefix(value, "map[") || hasPrefix(value, "*") || hasPrefix(value, "fn(") || value != ""
 }
-fn comparable(value text) -> bool { return !hasPrefix(value, "[]") && ! hasPrefix(value, "map[") && ! hasPrefix(value, "fn(")}
+fn comparable(value text) -> bool { return !hasPrefix(value, "[") && ! hasPrefix(value, "map[") && ! hasPrefix(value, "fn(")}
 
 fn indexedType(value text) -> text {
 	if hasPrefix(value, "[]") { return value[2:]}

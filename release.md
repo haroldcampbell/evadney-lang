@@ -6,6 +6,20 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M85 · `==` compares values
+
+- **Fixed:** `==` and `!=` compare two records field by field, and two fixed arrays
+  element by element. They compared where the values were stored, so a record was not
+  equal to its own copy. A record that was never set equals one with zero fields.
+- **Fixed:** in a generic function, `==` on `T: text | i64` compares texts by value.
+- **Breaking:** a comparison without a useful answer is EV102. That is a slice, map,
+  function or interface value; a record or array with such a part, or with a `Result`
+  or an enum with data (the message names the field); two different types, such as
+  `"a" == 1`; and a type parameter without a constraint whose types all compare.
+  Comparing with `nil` is unchanged.
+- **Fixed:** `ev check` refuses `<` on types without an order, and a fixed array as a
+  map key. Only `ev build` did.
+
 ## M84 · New types, and `alias type`
 
 - **New:** `type UserId i64` declares a new type. Its base is an integer type,

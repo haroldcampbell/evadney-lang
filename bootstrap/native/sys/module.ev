@@ -460,7 +460,8 @@ fn Listen(host i64, port i64) -> i64 {
 			// writing to one that has gone fails without a signal.
 			setSocket(file, 4)
 			setSocket(file, 4130)
-			var status i64 = number(native.Call3(function(82, "bind"), native.Untag(file), address, native.Untag(16)))
+			var status i64 =-1
+			if setNonblocking(file) { status = number(native.Call3(function(82, "bind"), native.Untag(file), address, native.Untag(16)))}
 			if status == 0 { status = number(native.Call2(function(83, "listen"), native.Untag(file), native.Untag(16)))}
 			if status != 0 { Close(file); file =-1}
 		}
@@ -468,7 +469,13 @@ fn Listen(host i64, port i64) -> i64 {
 	Free(address)
 	return file
 }
-fn Accept(file i64) -> i64 { return checked(native.Call3(function(84, "accept"), native.Untag(file), native.Null(), native.Null()))}
+fn Accept(file i64) -> i64 {
+	let client i64 = checked(native.Call3(function(84, "accept"), native.Untag(file), native.Null(), native.Null()))
+	if client < 0 { return client}
+	if setNonblocking(client) { return client}
+	Close(client)
+	return-1
+}
 // setSocket turns on an option of SOL_SOCKET.
 fn setSocket(file i64, option i64) {
 	let enabled i64 = Allocate(8)
@@ -476,8 +483,18 @@ fn setSocket(file i64, option i64) {
 	native.Call5(function(81, "setsockopt"), native.Untag(file), native.Untag(65535), native.Untag(option), enabled, native.Untag(4))
 	Free(enabled)
 }
-fn Receive(file i64, at i64, count i64) -> i64 { return checkedLong(native.Call4(function(85, "recv"), native.Untag(file), at, native.Untag(count), native.Untag(128)))}
-fn Send(file i64, at i64, count i64) -> i64 { return checkedLong(native.Call4(function(86, "send"), native.Untag(file), at, native.Untag(count), native.Untag(128)))}
+// setNonblocking uses Darwin's fixed-arity kernel wrapper, not variadic
+// fcntl. Readback makes a successful return insufficient by itself.
+fn setNonblocking(file i64) -> bool {
+	let fcntl i64 = function(90, "__fcntl")
+	let flags i64 = number(native.Call3(fcntl, native.Untag(file), native.Untag(3), native.Null()))
+	if flags < 0 { return false}
+	if number(native.Call3(fcntl, native.Untag(file), native.Untag(4), native.Untag(flags | 4))) < 0 { return false}
+	let observed i64 = number(native.Call3(fcntl, native.Untag(file), native.Untag(3), native.Null()))
+	return observed >= 0 && observed & 4 != 0
+}
+fn Receive(file i64, at i64, count i64) -> i64 { return checkedLong(native.Call4(function(85, "recv"), native.Untag(file), at, native.Untag(count), native.Null()))}
+fn Send(file i64, at i64, count i64) -> i64 { return checkedLong(native.Call4(function(86, "send"), native.Untag(file), at, native.Untag(count), native.Null()))}
 
 // Dynamic libraries, for SQLite and the C interface.
 

@@ -716,6 +716,17 @@ fn unknownBoundary(program frontend.FrontProgram) -> [] text {
 	return[] text {}
 }
 
+fn conservativeBoundary(program frontend.FrontProgram, paths[] text) -> [] text {
+	var result[] text = [] text {}
+	var unknown bool = false
+	for var index = 0; index < len(paths); index ++ {
+		if paths[index] == "?" { unknown = true
+		} else { result = append(result, paths[index])}
+	}
+	if unknown { result = exceptionUnion(mut result, unknownBoundary(program))}
+	return result
+}
+
 fn boundaryExceptions(scan mut ExceptionScan, body frontend.BodyNode, value frontend.BodyNode,
 visiting map[text] bool) -> [] text {
 	if value.Kind == "parentheses" {
@@ -781,7 +792,8 @@ fn checkExceptionBoundary(program frontend.FrontProgram, function frontend.Funct
 		if callback > 0 && len(node.Operands) > callback {
 			let operand frontend.BodyNode = node.Operands[callback]
 			var scan ExceptionScan = exceptionScan(program)
-			let paths[] text = boundaryExceptions(mut scan, function.Body, operand, make(map[text] bool))
+			let paths[] text = conservativeBoundary(program,
+			boundaryExceptions(mut scan, function.Body, operand, make(map[text] bool)))
 			if len(paths) > 0 {
 				return diagnostics.Report(function.Path, function.Source, operand.Token.Start, operand.End,
 				"EV102", "callback may let an exception escape " + binding + "; catch and translate it inside the callback", "checker")

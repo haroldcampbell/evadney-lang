@@ -1,6 +1,7 @@
 use strict;
 use warnings;
 use IO::Socket::INET;
+use Socket qw(SOL_SOCKET SO_RCVBUF SO_SNDBUF);
 use Time::HiRes qw(time);
 
 sub free_port {
@@ -30,6 +31,35 @@ sub wait_for_path {
         select undef, undef, undef, 0.005;
     }
     die "wait for $path\n";
+}
+
+sub socket_value {
+    my ($socket, $option) = @_;
+    my $value = getsockopt($socket, SOL_SOCKET, $option);
+    die "getsockopt $option: $!\n" unless defined $value;
+    return unpack('i', $value);
+}
+
+sub wait_for_full_socket {
+    my ($socket, $response_bytes) = @_;
+    my $send_capacity = socket_value($socket, SO_SNDBUF);
+    my $receive_capacity = socket_value($socket, SO_RCVBUF);
+    die "response does not exceed socket buffers\n"
+        unless $response_bytes > $send_capacity + $receive_capacity;
+    my $deadline = time() + 2;
+    while (time() < $deadline) {
+        # Darwin SO_NREAD is the byte count currently queued to this stream.
+        my $queued = socket_value($socket, 0x1020);
+        return if $queued >= $receive_capacity;
+        select undef, undef, undef, 0.005;
+    }
+    die "non-reading client did not fill its receive buffer\n";
+}
+
+sub constrain_nonreader {
+    my ($socket) = @_;
+    setsockopt($socket, SOL_SOCKET, SO_RCVBUF, pack('i', 4096))
+        or die "set receive buffer: $!\n";
 }
 
 sub send_all {
@@ -158,14 +188,20 @@ if ($mode eq '8601') {
     my ($first, $first_headers, $first_body) = parts(exchange($port, request('GET', '/method', ''), 0));
     die unless $first == 200 && $first_body eq 'GET';
     my $slow = connect_loopback($port);
+    constrain_nonreader($slow);
     send_all($slow, request('GET', '/large', ''));
+    wait_for_full_socket($slow, 1048576);
     my $backlog = connect_loopback($port);
     send_all($backlog, request('GET', '/method', ''));
     close $idle;
     my ($status, $headers, $body) = parts(read_all($backlog));
     die unless $status == 200 && $body eq 'GET';
     close $backlog;
+    stop_server($port);
+    read_all($slow);
     close $slow;
+    print "ok\n";
+    exit 0;
 } elsif ($mode eq '8610') {
     my $socket = connect_loopback($port);
     send_all($socket, "GET / HTTP/1.1\r\nHost");
@@ -173,12 +209,13 @@ if ($mode eq '8601') {
     die unless $answer eq '';
     close $socket;
 } elsif ($mode eq '8611') {
-    my $idle = connect_loopback($port);
-    my ($status) = parts(exchange($port, request('POST', '/terminate', '{}'), 0));
-    die unless $status == 200;
-    my $closed = read_all($idle);
-    die unless $closed eq '';
-    close $idle;
+    my $slow = connect_loopback($port);
+    constrain_nonreader($slow);
+    send_all($slow, request('GET', '/large', ''));
+    wait_for_full_socket($slow, 1048576);
+    stop_server($port);
+    read_all($slow);
+    close $slow;
     print "ok\n";
     exit 0;
 } elsif ($mode eq '8620') {

@@ -130,7 +130,7 @@ every output that way.
 
 | Function | Result |
 | --- | --- |
-| `Listen(host, port)`, `Accept(file)` | A listening TCP socket and its clients |
+| `Listen(host, port)`, `Accept(file)` | A non-blocking listening TCP socket and non-blocking clients |
 | `Receive(file, at, count)`, `Send(file, at, count)` | Reads and writes a client |
 
 ### Dynamic libraries
@@ -198,7 +198,8 @@ code.
   values `x22`-`x28`. A processor with fewer registers needs changes in
   `bootstrap/native.backend.ev`.
 - C calls pass at most six integer or pointer arguments in registers, and
-  never variable arguments.
+  never variable arguments. Darwin `native.sys` calls the fixed-arity
+  `__fcntl(int, int, long)` kernel wrapper when it needs descriptor flags.
 - Memory is little-endian and pages are at most 64 KB.
 - `std.ffi` checks a library's Mach-O header before it loads it
   (`cInspectImage` in the runner). Another executable format needs its own

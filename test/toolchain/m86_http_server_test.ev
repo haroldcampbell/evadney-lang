@@ -175,3 +175,28 @@ fn TestM86Case8624SliceClosureAliasesRemainRefused() {
 		fixture_support.RequireText(result.Stderr, "read-only slice parameter items")
 	}
 }
+
+// Bug 024: an unresolved callback uses the conservative program-wide rule:
+// safe returned and forwarded handlers build, while exception syntax makes
+// the same unknown boundary fail closed.
+fn TestM86Bug024ReturnedAndForwardedHandlers() {
+	let accepted[] text = [] text {
+		"boundary-returned-handler-safe.ev",
+		"boundary-returned-router-safe.ev",
+		"boundary-parameter-safe.ev",
+	}
+	for var i = 0; i < len(accepted); i ++ {
+		fixture_support.Stage("m86-http-server/" + accepted[i], accepted[i])
+		fixture_support.Run([] text { "build", "-o", accepted[i] + ".evb", accepted[i]}, 0)
+	}
+	let rejected[] text = [] text {
+		"boundary-returned-handler-reject.ev",
+		"boundary-returned-router-reject.ev",
+		"boundary-parameter-reject.ev",
+	}
+	for var i = 0; i < len(rejected); i ++ {
+		fixture_support.Stage("m86-http-server/" + rejected[i], rejected[i])
+		let result test.CommandResult = fixture_support.Run([] text { "build", "-o", "rejected.evb", rejected[i]}, 1)
+		fixture_support.RequireText(result.Stderr, "catch and translate it inside the callback")
+	}
+}

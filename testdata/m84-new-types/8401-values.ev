@@ -1,0 +1,95 @@
+module main
+use std.cli
+
+type UserId i64
+type Port u16
+type Small byte
+type Big u64
+type Name text
+type Ready bool
+type Letter char
+
+type Account struct {
+	Id UserId
+	Name Name
+	Open Ready
+	Ports[] Port
+}
+
+type Event enum {
+	Quiet
+	Joined(user UserId, name Name)
+}
+
+type Box<T> struct { Value T}
+
+constraint Key = UserId | Name
+
+fn same<T>(x T) -> T{ return x}
+fn first<T: Key>(a T, b T) -> T{ return a}
+fn next(user UserId) -> UserId{ return UserId(i64(user) + 1)}
+fn pair() -> (UserId, Name) { return UserId(5), Name("five")}
+fn find(user UserId) -> Result<Name, UserId> {
+	if user == UserId(1) { return Ok(Name("ada"))}
+	return Err(user)
+}
+fn total(ports ...Port) -> i64 {
+	var sum i64 = 0
+	for var i = 0; i < len(ports); i ++ { sum += i64(ports[i])}
+	return sum
+}
+
+fn main() -> i32 {
+	let user = UserId(7)
+	let raw = i64(user)
+	cli.Out($"${user} ${raw} ${next(user)} ${user:04} ${Port(443):x}\n")
+	cli.Out($"${user == UserId(7)} ${user != UserId(7)} ${user < next(user)} ${Name("a") < Name("b")} ${Ready(true) == Ready(false)}\n")
+	let name = Name("ada")
+	cli.Out($"${name} ${name:>5} ${Ready(true)} ${text(name) + "!"} ${len(text(name))} ${text(user)}\n")
+	cli.Out($"${i32(Port(80))} ${u16(Port(81))} ${byte(Small(200))} ${Small(255)} ${bool(Ready(true))}\n")
+	let high = Big(18446744073709551615)
+	cli.Out($"${high} ${high > Big(1)} ${high:x}\n")
+
+	var unset UserId
+	var noName Name
+	var closed Ready
+	var account Account
+	cli.Out($"${unset} [${noName}] ${closed} ${account.Id} [${account.Name}] ${account.Open} ${len(account.Ports)}\n")
+
+	account = Account{ Id: user, Name: name, Ports: [] Port{ Port(80), Port(443)}}
+	account.Id = next(account.Id)
+	account.Ports = append(account.Ports, Port(65535))
+	let copied = account
+	account.Id = UserId(1)
+	cli.Out($"${copied.Id} ${account.Id} ${copied.Ports[2]} ${total(account.Ports...)} ${total(Port(1), Port(2))}\n")
+
+	var ages = map[UserId] i32 { UserId(1): 36, user: 41}
+	ages[UserId(9)] = 50
+	let age, found = ages[UserId(2)]
+	var ids = map[Name] UserId{ Name("ada"): UserId(1)}
+	ids[Name("bob")] = user
+	let bob, known = ids[Name("bob")]
+	cli.Out($"${ages[user]} ${len(ages)} ${age} ${found} ${bob} ${known}\n")
+
+	var row[3] UserId
+	row[1] = user
+	let made = make([] Name, 2)
+	let grid = [][] Port{ [] Port{ Port(1)}, [] Port{ Port(2), Port(3)}}
+	cli.Out($"${row[0]} ${row[1]} [${made[1]}] ${grid[1][1]}\n")
+
+	let box = Box<UserId> { Value: user}
+	let empty = new(UserId)
+	var changed = user
+	let place =&changed
+	changed = UserId(8)
+	cli.Out($"${box.Value} ${*empty} ${*place} ${same(name)} ${same<UserId>(user)} ${first(user, UserId(3))} ${first(name, Name("z"))}\n")
+
+	let id, label = pair()
+	let look = fn(u UserId) -> Name{ return Name($"user ${u}")}
+	cli.Out($"${id} ${label} ${look(user)}\n")
+	match find(UserId(1)) { Ok(n) { cli.Out($"${n}")} Err(u) { cli.Out($"no ${u}")}}
+	match find(UserId(2)) { Ok(n) { cli.Out($" ${n}")} Err(u) { cli.Out($" no ${u}\n")}}
+	match Event.Joined(user, name) { Quiet{} Joined(u, n) { cli.Out($"${u} ${n}\n")}}
+	cli.Out($"${byte(char(Letter('a')))}\n")
+	return 0
+}

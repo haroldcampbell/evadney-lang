@@ -16,7 +16,7 @@ fn run(args[] text, environment[] text, expected i32) -> test.CommandResult{
 }
 
 fn TestCapabilityRequirementsAndEntryGate() {
-	test.Assert(test.StageFixture("m73-scope-tracing/adapted/m25", "m25"))
+	test.Assert(test.StageFixture("m84-new-types/adapted/m25", "m25"))
 	run([] text { "check", "m25/capabilities/main.ev"}, [] text {}, 0)
 	run([] text { "build", "-o", "capability.evb", "m25/capabilities/main.ev"}, [] text {}, 0)
 	let granted[] text = [] text { "EV_CAPABILITIES=reports.read,store"}

@@ -6,6 +6,24 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M84 · New types, and `alias type`
+
+- **New:** `type UserId i64` declares a new type. Its base is an integer type,
+  `text`, `bool` or `char`. Nothing becomes a `UserId`, or stops being one, unless
+  the source says so: `UserId(7)`, `i64(user)`. Not even a literal converts silently.
+  Two values of one new type compare, order and print as their base does, and can be
+  map keys. Arithmetic needs a conversion. The compiled code is the base's.
+- **Breaking:** another name for a type is `alias type Name = Type`. The old
+  `type Name = Type` is EV102, and the message is the line to write.
+- **Breaking:** an alias can't name an integer type, `text`, `bool` or `char`,
+  because it would look checked and accept any value of that type:
+  `an alias can't name i64; write type Address i64 to make a new type`.
+- **New:** API views export new types. Changing the base is an incompatible change.
+  `ev inspect --show symbols` lists new types and aliases.
+- **Fixed:** `char(97)`, `char('a')` and `char(someByte)` passed `ev check` and then
+  failed in `ev build`. They build now.
+- **Fixed:** `ev check` refuses `len` of a value that has no length.
+
 ## M82 · The type `any` is removed
 
 - **Breaking:** `any` is no longer a type. Writing it as one is EV102: `any was

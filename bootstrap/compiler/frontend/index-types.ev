@@ -13,7 +13,7 @@ fn indexTypeName(context SemanticContext, type text) -> text {
 	if hasPrefix(type, "enum:") { return sourceName(context.Unit, type[5:])}
 	if hasPrefix(type, "type:") { return "the type " + sourceName(context.Unit, type[5:])}
 	if hasPrefix(type, "builtin:") { return "the built-in " + type[8:]}
-	return sourceName(context.Unit, type)
+	return sourceName(context.Unit, withoutBases(type))
 }
 
 fn rejectIndex(context mut SemanticContext, info ExpressionInfo, message text) -> bool {
@@ -39,7 +39,19 @@ fn checkIndexedValue(context mut SemanticContext, node BodyNode, base Expression
 			message += "; dereference the pointer first, as in (*p)[i]"
 		} else { message += "; use a slice for indexed data"}
 	}
+	if newType(valueType) { message += "; convert it first, as in " + newTypeBase(valueType) + "(x)"}
 	return rejectIndex(mut context, base, message)
+}
+
+// checkLength checks the value whose len is taken.
+fn checkLength(context mut SemanticContext, value ExpressionInfo) {
+	var type text = normalizeType(value.Type)
+	if hasPrefix(type, "mut ") { type = type[4:]}
+	if indexTypeKnown(value) && ! indexableType(type) {
+		var message text = "len needs text, a slice, an array or a map, not " + indexTypeName(context, type)
+		if newTypeBase(type) != type && newTypeBase(type) == "text" { message += "; convert it first, as in text(x)"}
+		rejectIndex(mut context, value, message)
+	}
 }
 
 // checkPosition checks an index of a slice, array or text, or a slice bound.

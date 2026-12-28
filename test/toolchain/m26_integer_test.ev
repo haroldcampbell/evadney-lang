@@ -12,7 +12,7 @@ fn run(args[] text, expected i32) -> test.CommandResult{
 }
 
 fn TestFixedIntegerBoundaries() {
-	test.Assert(test.StageFixture("m82-remove-any/adapted/m26/boundaries.ev", "boundaries.ev"))
+	test.Assert(test.StageFixture("m84-new-types/adapted/m26/boundaries.ev", "boundaries.ev"))
 	run([] text { "build", "-o", "boundaries.evb", "boundaries.ev"}, 0)
 	let result test.CommandResult = run([] text { "run", "boundaries.evb"}, 0)
 	test.Assert(result.Stdout == "9223372036854775807\n")

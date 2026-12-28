@@ -1660,7 +1660,8 @@ fn appendSpread(e mut Emitter, array i64, spread frontend.BodyNode, container te
 }
 
 // compactType is a type's spelling without spaces.
-fn compactType(type text) -> text {
+fn compactType(written text) -> text {
+	let type text = frontend.StoredType(written)
 	var compact text = ""
 	for var index = 0; index < len(type); index ++ {
 		if type[index] != ' ' { compact = compact + type[index: index + 1]}
@@ -3388,10 +3389,7 @@ fn copyLookup(e mut Emitter, node frontend.BodyNode, target i64) {
 // mapKey is the key kind of a map type: 1 for integer-like keys, 2 for
 // text, 0 for keys the VM does not support yet.
 fn mapKey(e mut Emitter, type text) -> i64 {
-	var compact text = ""
-	for var index = 0; index < len(type); index ++ {
-		if type[index] != ' ' { compact = compact + type[index: index + 1]}
-	}
+	let compact text = compactType(type)
 	if len(compact) < 6 || compact[: 4] != "map[" { return 0}
 	var depth i64 = 0
 	var end i64 =-1
@@ -3501,6 +3499,8 @@ fn builtinCall(e mut Emitter, node frontend.BodyNode, target i64) -> (i64, bool,
 	if callee.Kind == "type" && len(node.Operands) == 2 && isSliceType(node.Checked.Type) {
 		return 0, true, sliceConversion(mut e, node, node.Operands[1], target)
 	}
+	// A new type's value is its base's, so UserId(x) is x.
+	if hasPrefix(callee.Checked.Type, "type:new:") && len(node.Operands) == 2 { return 0, true, storeAs(mut e, node.Operands[1], callee.Checked.Type[5:], target)}
 	if callee.Kind != "name" || len(callee.StaticName) > 0 { return 0, false, false}
 	let name text = callee.Token.Value
 	if lookup(e, name) >= 0 { return 0, false, false}
@@ -3604,10 +3604,11 @@ fn builtinCall(e mut Emitter, node frontend.BodyNode, target i64) -> (i64, bool,
 		span(mut e, node.Token.Start)
 		return 0, true, true
 	}
-	if(name == "byte" || name == "u8" || name == "text" || name == "bool") && len(arguments) == 1 {
+	if(name == "byte" || name == "u8" || name == "char" || name == "text" || name == "bool") && len(arguments) == 1 {
 		let from text = typeKind(known(mut e, arguments[0]))
 		if name == "bool" && from == "bool" { return 0, true, into(mut e, arguments[0], target)}
-		if(name == "byte" || name == "u8") && typeCode(from) > 0 {
+		// A char holds a byte's value.
+		if(name == "byte" || name == "u8" || name == "char") && typeCode(from) > 0 {
 			let value, ok = operand(mut e, arguments[0])
 			if ! ok { return 0, true, false}
 			if newKind(from) { return 0, true, convertKind(mut e, node.Token.Start, "byte", from, value, target)}
@@ -3899,10 +3900,7 @@ fn hostArgument(type text) -> i64 {
 	if kind == "bool" { return 2}
 	if kind == "text" { return 3}
 	if kind == "bytes" { return 4}
-	var compact text = ""
-	for var index = 0; index < len(type); index ++ {
-		if type[index] != ' ' { compact = compact + type[index: index + 1]}
-	}
+	let compact text = compactType(type)
 	if compact == "[]text" || compact == "[]string" { return 5}
 	if compact == "[]int" || compact == "[]i64" { return 6}
 	if compact == "[]bool" { return 7}

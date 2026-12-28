@@ -290,7 +290,7 @@ fn TestM71Discards() {
 
 // A type name that nothing declares is an error wherever it is written.
 fn TestM71UnknownTypes() {
-	let heads[] text = [] text { "fn f(a itn) {}", "fn f() -> itn { return 4}", "type R struct { A itn}", "type E enum { A(v itn)}", "type A = itn", "fn f(a []itn) {}", "fn f<T>(a T, b map[text]itn) {}", "fn f() -> Result<itn, text> { return Err(\"a\")}"}
+	let heads[] text = [] text { "fn f(a itn) {}", "fn f() -> itn { return 4}", "type R struct { A itn}", "type E enum { A(v itn)}", "alias type A = itn", "type A itn", "fn f(a []itn) {}", "fn f<T>(a T, b map[text]itn) {}", "fn f() -> Result<itn, text> { return Err(\"a\")}"}
 	for var index = 0; index < len(heads); index ++ { refusedWith("head", heads[index], "cli.Out(\"\")", "unknown type itn")}
 	let bodies[] text = [] text { "let a itn = 5", "var a itn", "let f = fn(a itn) -> i32 { return 1}", "let v = [] itn{}", "let v = make([] itn, 0)"}
 	for var index = 0; index < len(bodies); index ++ { refusedWith("body", "", bodies[index], "unknown type itn")}

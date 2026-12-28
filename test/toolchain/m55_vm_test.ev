@@ -19,12 +19,15 @@ fn sameOnVMIn(golden text, name text, arguments[] text, environment[] text) {
 // input a separate path so the byte-for-byte data stays available.
 fn stageVMCorpus() {
 	fixture_support.Stage("m55/vm", "vm")
+	fixture_support.StageWithNewAliases("m55/vm", "m84-vm")
 	fixture_support.Stage("m73-scope-tracing/adapted/m55/vm", "m73-vm")
 	fixture_support.StageRecordFixture("m55/vm", "m70-vm")
 	fixture_support.Stage("m67-read-only-slice-parameters/adapted/m55/vm", "m67-vm")
 }
 
 fn vmSource(name text) -> text {
+	let renamed text = "m84-vm/" + name + ".ev"
+	if raw.IsRegular(renamed) { return renamed}
 	let typed text = "m73-vm/" + name + ".ev"
 	if raw.IsRegular(typed) { return typed}
 	let current text = "m70-vm/" + name + ".ev"

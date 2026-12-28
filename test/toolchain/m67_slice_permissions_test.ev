@@ -26,11 +26,11 @@ fn TestM67Case6711SlicePermissionSyntax() {
 	rejects("fn F() -> mut []i32 { return []i32{} }\n", "expected identifier")
 	rejects("fn F() { let values mut []i32 = []i32{} }\n", "expected identifier")
 	rejects("type Values struct { data mut []i32 }\n", "expected identifier")
-	rejects("type Values = mut []i32\n", "expected identifier")
+	rejects("alias type Values = mut []i32\n", "expected identifier")
 }
 
 fn TestM67Case6712InvariantFunctionPermissions() {
-	accepts("type Callback = fn(mut []i32)\nfn Write(values mut []i32) {}\nfn Apply(f Callback, values mut []i32) { f(mut values) }\nfn Check() { let values = []i32{0}; Apply(Write, mut values) }\n")
+	accepts("alias type Callback = fn(mut []i32)\nfn Write(values mut []i32) {}\nfn Apply(f Callback, values mut []i32) { f(mut values) }\nfn Check() { let values = []i32{0}; Apply(Write, mut values) }\n")
 	rejects("fn Writer(values mut []i32) {}\nfn Check() { let reader fn([]i32) = Writer }\n", "fn(mut []i32)")
 	rejects("fn Reader(values []i32) {}\nfn Check() { let writer fn(mut []i32) = Reader }\n", "fn(mut []i32)")
 }

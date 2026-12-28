@@ -61,8 +61,8 @@ source, the result builds it again, and the two must match byte for byte.
   `FrontProgram` holds everything known about a program. `BodyNode` is a node of
   the syntax tree. The checker writes what it learns into the tree, mostly as an
   `ExpressionInfo` in `BodyNode.Checked`. `module.ev` holds the core. Rules with
-  a clear subject have their own files, such as `pointers.ev`, `index-types.ev`
-  and `data-types.ev`. `checkAssignment` decides whether a value fits where it is
+  a clear subject have their own files, such as `pointers.ev`, `index-types.ev`,
+  `new-types.ev` and `data-types.ev`. `checkAssignment` decides whether a value fits where it is
   stored.
 - **`bytecode`** is the emitter. The comment at the top of its `module.ev`
   defines the artifact format and every instruction. `ev inspect FILE.evb` prints

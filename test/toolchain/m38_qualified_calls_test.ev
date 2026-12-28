@@ -253,7 +253,8 @@ fn TestM38Case3814Assignment() {
 
 fn TestM38Case3814ResolvedNamesStillWork() {
 	stage("3814")
-	let path text = "3814/resolved/main.ev"
+	require(test.StageFixture("m84-new-types/adapted/m38/3814/resolved", "resolved"), "could not stage resolved")
+	let path text = "resolved/main.ev"
 	run([] text { "check", path}, [] text {}, 0)
 	run([] text { "build", "-o", "resolved.evb", path}, [] text {}, 0)
 	let result test.CommandResult = run([] text { "run", "resolved.evb"}, [] text {}, 0)

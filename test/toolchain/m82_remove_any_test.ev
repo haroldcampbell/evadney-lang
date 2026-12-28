@@ -22,7 +22,7 @@ fn TestM82Case8250Positions() {
 	let declared[] text = [] text { "fn f(v any) {}", "fn f(v Any) {}", "fn f(v ...any) {}", "fn f(p *any) {}", "fn f(p ?*mut any) {}", "fn f(v mut []any) {}",
 		"fn f() -> any { return 3 }", "fn f() -> (i32, any) { return 3, 3 }", "fn f() -> Result<any, text> { return Ok(1) }",
 		"type R struct { V any }", "type R struct { V []any }", "type R struct { V [2]any }", "type R struct { V map[text]any }", "type R struct { V map[any]i32 }",
-		"type E enum { A B(v any) }", "type G<T> struct { V any W T }", "type A = any", "type H = fn(any) -> i32", "type H = fn(i32) -> any",
+		"type E enum { A B(v any) }", "type G<T> struct { V any W T }", "type A = any", "alias type A = any", "type A any", "alias type H = fn(any) -> i32", "alias type H = fn(i32) -> any",
 		"fn f<T: any>(x T) {}", "constraint C = any | i32\nfn f<T: C>(x T) {}"}
 	for var index = 0; index < len(declared); index ++ { refused(declared[index] + rest)}
 	let bodies[] text = [] text { "let v any = 3", "var v any", "let v = []any{1}", "let v = make([]any, 1)", "let v = map[text]any{}", "let n = id<any>(3)",

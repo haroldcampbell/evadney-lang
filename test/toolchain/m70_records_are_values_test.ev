@@ -151,7 +151,7 @@ fn TestM70Case7014PathsAndShadowing() {
 }
 
 fn TestM70Case7015AliasesAndCallbackGrant() {
-	fixture_support.WriteText("alias.ev", recordSource("type CountAlias = Counter\nfn Move(x mut CountAlias) { bump(mut x) }\nfn Apply(f fn(mut CountAlias), x mut CountAlias) { f(mut x) }\nfn F() { var x = Counter{}; Apply(Move, mut x) }"))
+	fixture_support.WriteText("alias.ev", recordSource("alias type CountAlias = Counter\nfn Move(x mut CountAlias) { bump(mut x) }\nfn Apply(f fn(mut CountAlias), x mut CountAlias) { f(mut x) }\nfn F() { var x = Counter{}; Apply(Move, mut x) }"))
 	fixture_support.Run([] text { "check", "alias.ev"}, 0)
 	denied("fn F() { let boxed interface = bump }", "cannot use")
 }

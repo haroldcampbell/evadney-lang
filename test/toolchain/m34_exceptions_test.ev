@@ -10,6 +10,11 @@ fn require(condition bool, message text) {
 
 fn stage(name text) -> text {
 	let source text = name + ".ev"
+	if name == "3402-duplicate" {
+		// The fixture declares its alias as before M84.
+		fixture_support.WriteText(source, "module main\n\ntype Abort struct {\n    Code i32\n}\n\nalias type Alias = Abort\n\nfn main() -> i32 {\n    try {\n        throw Abort{Code: 1}\n    } catch first Abort {\n        return first.Code\n    } catch duplicate Alias {\n        return duplicate.Code\n    }\n    return 0\n}\n")
+		return source
+	}
 	fixture_support.StageBoundaryFixture(source)
 	return source
 }

@@ -83,7 +83,7 @@ fn TestM47Case4708TestModesAndShards() {
 }
 
 fn TestM47Case4709WorkerExperimentDecision() {
-	fixture_support.Stage("m47/testing", "testing")
+	fixture_support.StageWithNewAliases("m47/testing", "testing")
 	let cold test.CommandResult = fixture_support.Run([] text { "test", "--json", "testing/nested_test.ev"}, 0)
 	let warm test.CommandResult = fixture_support.Run([] text { "test", "--json", "--worker-experiment", "worker.json",
 		"testing/nested_test.ev"}, 0)

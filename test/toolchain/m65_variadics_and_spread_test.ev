@@ -22,6 +22,10 @@ fn sourcePath(name text) -> text {
 		fixture_support.StageSlicePermissionFixture("m65-variadics-and-spread/" + source, source)
 		return source
 	}
+	if name == "6521-variadic-calls" {
+		fixture_support.StageWithNewAliases("m65-variadics-and-spread/6521-variadic-calls.ev", "calls.ev")
+		return "calls.ev"
+	}
 	if name == "6524-callee-storage" {
 		fixture_support.StageWithoutAny("m65-variadics-and-spread/6524-callee-storage.ev", "callee.ev")
 		return "callee.ev"
@@ -146,7 +150,7 @@ fn TestM65Case6523DeclarationDiagnostics() {
 	let main text = "\n\nfn main() -> i32 { return 0 }\n"
 	let declarations[] text = [] text {
 		"fn Bad(values ...i32, last i32) -> i64 { return 0 }", "fn Bad(a ...i32, b ...i32) -> i64 { return 0 }",
-		"type F = fn(...i32, i32) -> i64", "macro Bad(values ...i32) -> i32 {\n\treturn quote! { 0 }\n}",
+		"alias type F = fn(...i32, i32) -> i64", "macro Bad(values ...i32) -> i32 {\n\treturn quote! { 0 }\n}",
 	}
 	let messages[] text = [] text {
 		"EV101: variadic parameter values must be the last parameter", "EV101: variadic parameter a must be the last parameter",
@@ -244,9 +248,9 @@ fn TestM65Case6534EntryPoints() {
 }
 
 fn TestM65Case6541Formatter() {
-	fixture_support.WriteText("loose.ev", "module main\n\ntype F = fn( ...i32)->i64\n\nfn g(f fn( ...i32)->i64, xs   ...i32) -> i64 { return f(xs ...) + len([]i32{xs ... , 1}) }\n\nfn main() -> i32 { return 0 }\n")
+	fixture_support.WriteText("loose.ev", "module main\n\nalias type F = fn( ...i32)->i64\n\nfn g(f fn( ...i32)->i64, xs   ...i32) -> i64 { return f(xs ...) + len([]i32{xs ... , 1}) }\n\nfn main() -> i32 { return 0 }\n")
 	let formatted text = fixture_support.Run([] text { "fmt", "--stdout", "loose.ev"}, 0).Stdout
-	let expected text = "module main\n\ntype F = fn(...i32) -> i64\n\nfn g(f fn(...i32) -> i64, xs ...i32) -> i64 { return f(xs...) + len([] i32 { xs..., 1})}\n\nfn main() -> i32 { return 0}\n"
+	let expected text = "module main\n\nalias type F = fn(...i32) -> i64\n\nfn g(f fn(...i32) -> i64, xs ...i32) -> i64 { return f(xs...) + len([] i32 { xs..., 1})}\n\nfn main() -> i32 { return 0}\n"
 	fixture_support.Require(formatted == expected, "6541: formatted:\n" + formatted)
 	fixture_support.WriteText("tight.ev", formatted)
 	fixture_support.Run([] text { "fmt", "--check", "tight.ev"}, 0)

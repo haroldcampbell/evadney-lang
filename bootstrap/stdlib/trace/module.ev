@@ -2,7 +2,7 @@ module stdlib.trace
 use std.authority
 use std.enums
 
-type Scope = authority.Scope
+alias type Scope = authority.Scope
 
 // std.trace lets a program observe the adapter operations its own code
 // performs (M66). Observe runs body and delivers each selected attempt and

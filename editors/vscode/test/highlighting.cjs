@@ -37,6 +37,9 @@ async function main() {
     "  client.linux as native,",
     "} // end",
     "type Scope enum<text> {}",
+    "alias type Handler = fn(i32) -> bool",
+    "let alias = 3",
+    "type OrderId i64",
     'type Reports enum<authority.Scope> { Write: "reports.write" }',
     "fn write(values mut []i32) { values[0] = 42 }",
     "fn forward(values mut []i32) {",
@@ -70,6 +73,13 @@ async function main() {
   }
 
   check("type Scope", "enum", "storage.type.evadney");
+  // M84: aliases and new types.
+  check("alias type", "alias", "storage.modifier.evadney");
+  check("alias type", "type", "storage.type.declaration.evadney");
+  check("alias type", "Handler", "entity.name.type.evadney");
+  check("let alias", "alias", "source.evadney");
+  check("type OrderId", "OrderId", "entity.name.type.evadney");
+  check("type OrderId", "i64", "support.type.primitive.evadney");
   check("type Reports", "authority.Scope", "entity.name.type.evadney");
   check("module", "main", "entity.name.namespace.evadney");
   check("use", "std.syntax", "entity.name.namespace.evadney");

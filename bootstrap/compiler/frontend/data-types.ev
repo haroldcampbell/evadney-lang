@@ -29,6 +29,14 @@ fn declaredTypeForm(tokens[] FrontToken, position i64) -> text {
 	return tokens[index + 1].Value
 }
 
+// newTypeForm reports a declaration type NAME BASE: a type follows the name.
+fn newTypeForm(tokens[] FrontToken, position i64) -> bool {
+	if position + 2 >= len(tokens) { return false}
+	let next FrontToken = tokens[position + 2]
+	return next.Value != "struct" && next.Value != "enum" && next.Value != "<" && next.Value != "type" && next.Value != "fn" && next.Value != "alias" &&
+	next.Value != "eof" && (next.Class == "identifier" || next.Value == "[" || next.Value == "*" || next.Value == "map")
+}
+
 // readVariantFields reads a variant's (name Type, ...), or nothing.
 fn readVariantFields(cursor mut Cursor, variant text) -> [] FieldInfo{
 	var fields[] FieldInfo = [] FieldInfo{}
@@ -682,6 +690,7 @@ fn displayType(unit UnitInfo, type text) -> text {
 	for var index = 0; index <= len(type); index ++ {
 		if index < len(type) && typeNameByte(type[index]) { continue}
 		var name text = type[start: index]
+		name = withoutBases(name)
 		if hasPrefix(name, "enum:") { name = name[5:]}
 		if prefixName(name) == unit.Module{ name = finalName(name)}
 		result += name

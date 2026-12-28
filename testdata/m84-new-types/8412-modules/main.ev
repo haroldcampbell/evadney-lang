@@ -1,0 +1,16 @@
+module main
+use std.cli
+use ids
+
+type OrderId i64
+alias type Bill = ids.OrderId
+
+fn ask(check ids.Check, order ids.OrderId) -> bool { return check(order)}
+
+fn main() -> i32 {
+	let order = ids.New(12)
+	let mine = OrderId(12)
+	let bill Bill = ids.OrderId(3)
+	cli.Out($"${order} ${ask(ids.Paid, order)} ${ask(ids.Paid, bill)} ${i64(mine) == i64(order)}\n")
+	return 0
+}

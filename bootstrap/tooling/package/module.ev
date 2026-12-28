@@ -69,7 +69,7 @@ type Pending struct {
 	Via text
 }
 
-type CompileSource = fn(text, text, mut []frontend.PackagePolicy, text, frontend.BuildOptions) -> (i64, frontend.BuildOptions)
+alias type CompileSource = fn(text, text, mut []frontend.PackagePolicy, text, frontend.BuildOptions) -> (i64, frontend.BuildOptions)
 
 fn BuildCommand(args[] text, compileSource CompileSource, checkSource CompileSource) -> i64 {
 	var output text = ""

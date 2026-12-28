@@ -1,0 +1,165 @@
+module compiler.frontend
+
+// New types (M84): type UserId i64 declares a type stored as its base that
+// nothing converts to or from silently.
+//
+// The checker writes one as new:BASE:NAME, such as new:i64:main.UserId, so
+// the base is known without a lookup. The emitter reads the base alone
+// (StoredType) and messages show the name alone (withoutBases).
+
+fn newType(type text) -> bool { return hasPrefix(type, "new:")}
+
+// newTypeBase is the base of a new type, and any other type itself.
+fn newTypeBase(type text) -> text {
+	if ! newType(type) { return type}
+	var end i64 = 4
+	for end < len(type) && type[end] != ':' { end ++}
+	return type[4: end]
+}
+
+// simpleType reports a type that can be a base: an integer type, text, bool
+// or char.
+fn simpleType(type text) -> bool { return primitive(type) && type != "interface"}
+
+// withoutBases shows new types by name: new:i64:main.UserId is main.UserId.
+fn withoutBases(message text) -> text {
+	if ! contains(message, "new:") { return message}
+	var shown text = ""
+	var from i64 = 0
+	for var at = 0; at + 4 <= len(message); at ++ {
+		if message[at: at + 4] != "new:" || at > 0 && identifierByte(message[at - 1]) { continue}
+		var end i64 = at + 4
+		for end < len(message) && identifierByte(message[end]) { end ++}
+		if end == len(message) || message[end] != ':' || ! simpleType(message[at + 4: end]) { continue}
+		shown += message[from: at]
+		from = end + 1
+	}
+	return shown + message[from:]
+}
+
+// StoredType is a type with every new type in it replaced by its base.
+fn StoredType(type text) -> text {
+	if ! contains(type, "new:") { return type}
+	var stored text = ""
+	var from i64 = 0
+	var at i64 = 0
+	for at + 4 <= len(type) {
+		if type[at: at + 4] != "new:" || at > 0 && identifierByte(type[at - 1]) { at ++; continue}
+		let base text = newTypeBase(type[at:])
+		stored += type[from: at] + base
+		at += 4 + len(base)
+		for at < len(type) && type[at] != ',' && type[at] != ')' && type[at] != ']' && type[at] != '>' && type[at] != ' ' { at ++}
+		from = at
+	}
+	return stored + type[from:]
+}
+
+// declarationNewType reads type NAME BASE.
+fn declarationNewType(cursor mut Cursor, path text, module text) -> AliasInfo{
+	let start i64 = cursor.Token.Start
+	expect(mut cursor, "type")
+	let nameStart i64 = cursor.Token.Start
+	let name text = identifier(mut cursor)
+	let nameEnd i64 = previousEnd(cursor)
+	let target text = parseType(mut cursor)
+	return AliasInfo{ Name: name, Module: module, Path: path, Parameters: [] TypeParameterInfo{}, Target: normalizeType(target), New: true,
+		Start: start, End: previousEnd(cursor), NameStart: nameStart, NameEnd: nameEnd, Public: publicName(name)}
+}
+
+// PublishedNewType is the base of the new type a source declares by name, or
+// "" when it declares none.
+fn PublishedNewType(source text, name text) -> text {
+	var tokens, ok, start, end, message = lex(source)
+	if ! ok { return ""}
+	var depth i64 = 0
+	for var index = 0; index + 2 < len(tokens); index ++ {
+		if tokens[index].Value == "{" { depth ++}
+		if tokens[index].Value == "}" { depth --}
+		if depth != 0 || tokens[index].Value != "type" || tokens[index + 1].Value != name || ! newTypeForm(tokens, index) { continue}
+		if index > 0 && tokens[index - 1].Value == "alias" { continue}
+		var cursor Cursor = newCursor(mut tokens, index, 0, 0)
+		return declarationNewType(mut cursor, "", "").Target
+	}
+	return ""
+}
+
+// PublishedSpelling is a checked type as snapshots and listings show it.
+fn PublishedSpelling(type text) -> text { return withoutBases(type)}
+
+// aliasProblem says what is wrong with a declaration type NAME = TARGET. The
+// suggestion repeats the source, so it can be pasted.
+fn aliasProblem(declared AliasInfo, source text) -> text {
+	if declared.Target == "int" { return removedInt()}
+	if declared.Target == "any" { return removedAny()}
+	if simpleType(declared.Target) { return "write type " + declared.Name + " " + declared.Target + " to make a new type"}
+	let written text = source[declared.Start: declared.End]
+	for var index = 0; index < len(written); index ++ {
+		if written[index] == '\n' { return "write alias type " + declared.Name + " = ... for another name for the same type"}
+	}
+	return "write alias " + written + " for another name for the same type"
+}
+
+// checkNewTypes checks each declared base, and that no alias names a simple
+// type: it would look checked and accept any value of that type.
+fn checkNewTypes(program mut FrontProgram, unit UnitInfo) {
+	for var index = 0; index < len(unit.Aliases) && ! program.Failed; index ++ {
+		let declared AliasInfo = unit.Aliases[index]
+		if ! declared.New{
+			let target text = expandDeclaredType(mut program, unit, declared.Target, declared.Parameters, declared.NameStart, declared.NameEnd)
+			if simpleType(target) { reject(mut program, unit.Path, unit.Source, declared.NameStart, declared.NameEnd, "EV102", "an alias can't name " + target + "; write type " + declared.Name + " " + target + " to make a new type", "checker")}
+			continue
+		}
+		let base text = expandDeclaredType(mut program, unit, declared.Target, declared.Parameters, declared.NameStart, declared.End)
+		if program.Failed || simpleType(base) { continue}
+		reject(mut program, unit.Path, unit.Source, declared.NameStart, declared.End, "EV102", "a new type's base is an integer type, text, bool or char, not " + displayType(unit, base), "checker")
+	}
+}
+
+// checkNewTypeOperator checks an operator with a new type on either side:
+// two values of one type compare as their base does, and nothing else.
+fn checkNewTypeOperator(context mut SemanticContext, left ExpressionInfo, operator text, right ExpressionInfo) -> ExpressionInfo{
+	let equality bool = operator == "==" || operator == "!="
+	let ordering bool = operator == "<" || operator == "<=" || operator == ">" || operator == ">="
+	var result ExpressionInfo = ExpressionInfo{ Type: "(unknown)", Start: left.Start, End: right.End}
+	if equality || ordering { result.Type = "bool"}
+	if left.Type == "(unknown)" || right.Type == "(unknown)" || left.Type == right.Type && (equality || ordering && newTypeBase(left.Type) != "bool") { return result}
+	var named ExpressionInfo = left
+	if ! newType(left.Type) { named = right}
+	let name text = newTypeName(context, named.Type)
+	let base text = newTypeBase(named.Type)
+	var message text = name + " has no operator " + operator + "; convert it first, as in " + base + "(x)"
+	if(equality || ordering) && left.Type != right.Type{
+		message = "cannot compare " + valueTypeName(context, left.Type) + " with " + valueTypeName(context, right.Type)
+		var other text = right.Type
+		if ! newType(left.Type) { other = left.Type}
+		if newType(other) { message += "; convert both to one type first"} else { message += "; write " + name + "(x) or " + base + "(x)"}
+	}
+	reject(mut context.Program, context.Function.Path, context.Function.Source, result.Start, result.End, "EV102", message, "checker")
+	return result
+}
+
+fn newTypeName(context SemanticContext, type text) -> text { return sourceName(context.Unit, withoutBases(type))}
+
+fn valueTypeName(context SemanticContext, type text) -> text {
+	if type == "number" || type == "wide-number" { return "a number"}
+	return newTypeName(context, type)
+}
+
+// silentConversion says how to convert a value of type got where wanted is
+// needed, when just one of them is a new type and a conversion exists.
+fn silentConversion(context SemanticContext, wanted text, got text) -> text {
+	if newType(wanted) == newType(got) { return ""}
+	if newType(wanted) && ! numeric(got) && got != "wide-number" && got != newTypeBase(wanted) { return ""}
+	if ! newType(wanted) && ! simpleType(wanted) { return ""}
+	return "cannot use " + valueTypeName(context, got) + " as " + newTypeName(context, wanted) + "; write " + newTypeName(context, wanted) + "(x) to convert it"
+}
+
+// checkNewTypeConversion checks UserId(x): x is a value of the base, or a
+// literal that fits it.
+fn checkNewTypeConversion(context mut SemanticContext, type text, nodes mut []BodyNode, argument ExpressionInfo) {
+	let base text = newTypeBase(type)
+	if ! checkAssignment(mut context, base, mut nodes, 0, argument) {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, argument.Start, argument.End, "EV102",
+		"cannot convert " + valueTypeName(context, argument.Type) + " to " + newTypeName(context, type) + "; its base is " + base, "checker")
+	}
+}

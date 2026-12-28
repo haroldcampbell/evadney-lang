@@ -1,0 +1,10 @@
+module ids
+
+type OrderId i64
+type hidden i64
+
+alias type Check = fn(OrderId) -> bool
+
+fn New(n i64) -> OrderId{ return OrderId(n)}
+fn Paid(order OrderId) -> bool { return order > OrderId(10)}
+fn Secret() -> hidden { return hidden(4)}

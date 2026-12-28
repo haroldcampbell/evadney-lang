@@ -350,7 +350,17 @@ constraints[] frontend.ConstraintInfo) -> (Symbol, bool, text) {
 		var message text = ""
 		declared, message = frontend.PublishedEnum(source, moduleName, name)
 		if message != "" { return Symbol{}, false, message}
-		if declared.Name == "" { return genericRecordSymbol(packageName, moduleName, name, source, visible, constraints)}
+		if declared.Name == "" {
+			// A new type's base is part of the contract: another base takes and
+			// gives other values.
+			let base text = frontend.PublishedNewType(source, name)
+			if base != "" {
+				let spelled, known, problem = signatureType(base, moduleName, packageName, visible)
+				if ! known { return Symbol{}, false, problem}
+				return Symbol{ Package: packageName, Module: moduleName, Kind: "type", Name: name, Signature: "{\"base\":" + json.Quote(spelled) + "}"}, true, ""
+			}
+			return genericRecordSymbol(packageName, moduleName, name, source, visible, constraints)
+		}
 		for var index = 0; index < len(declared.Variants); index ++ {
 			// A variant's data is part of the contract, so its types must be
 			// visible, as a record's field types are.

@@ -126,6 +126,14 @@
           }
         },
         {
+          "match": "^[ \\t]*(alias)[ \\t]+(type)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.modifier.evadney" },
+            "2": { "name": "storage.type.declaration.evadney" },
+            "3": { "name": "entity.name.type.evadney" }
+          }
+        },
+        {
           "match": "(?<![A-Za-z0-9_.])(type)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "storage.type.declaration.evadney" },

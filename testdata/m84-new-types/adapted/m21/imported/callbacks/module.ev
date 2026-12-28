@@ -1,0 +1,6 @@
+module callbacks
+
+alias type PublicCallback<T> = fn(T) -> T
+alias type privateCallback<T> = fn(T) -> T
+
+fn Invoke<T>(value T, callback PublicCallback<T>) -> T{ return callback(value)}

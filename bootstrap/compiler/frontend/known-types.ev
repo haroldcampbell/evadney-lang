@@ -107,7 +107,7 @@ fn PlainParameters(program mut FrontProgram, unit UnitInfo, function FunctionInf
 		if parameter.Constraint == "" { continue}
 		let members[] text = constraintMembers(mut program, unit, parameter.Constraint, make(map[text] bool), parameter.Start, parameter.End)
 		var plain bool = len(members) > 0
-		for var at = 0; at < len(members); at ++ { if ! primitive(members[at]) { plain = false}}
+		for var at = 0; at < len(members); at ++ { if ! primitive(newTypeBase(members[at])) { plain = false}}
 		marked.TypeParameters[index].Plain = plain
 	}
 	return marked

@@ -118,7 +118,7 @@ fn TestM71Case7135Int() {
 	let message text = "EV102: int was removed; use i64 for sizes and indexes, or a narrower type"
 	let uses[] text = [] text { "let x int = 5", "let x = int(5)", "let xs = []int{1}", "let m = make(map[text]int)", "let f = fn(v int) -> i32 { return 0}"}
 	for var index = 0; index < len(uses); index ++ { refused("int" + raw.Decimal(index), uses[index], message)}
-	let declarations[] text = [] text { "fn f(a []int) {}", "fn f() -> int { return 0}", "type R struct { N int}", "type A = int", "fn f<T: int|i32>(v T) {}"}
+	let declarations[] text = [] text { "fn f(a []int) {}", "fn f() -> int { return 0}", "type R struct { N int}", "type A = int", "alias type A = int", "type A int", "fn f<T: int|i32>(v T) {}"}
 	for var index = 0; index < len(declarations); index ++ { refused("outer" + raw.Decimal(index), "return 0\n}\n" + declarations[index] + "\nfn rest() -> i32 {", message)}
 	prints("named", "let int = 5\ncli.Out($\"${int}\")", "5")
 }

@@ -13,8 +13,22 @@ fn run(args[] text, expected i32) -> test.CommandResult{
 	return result
 }
 
-fn TestAliasesAndGenericCallbacks() {
+// stage replaces the files that declare aliases with their M84 copies.
+fn stage() {
 	test.Assert(test.StageFixture("m21", "m21"))
+	let renamed[] text = [] text { "generics.ev", "imported/callbacks/module.ev", "private-import/callbacks/module.ev"}
+	for var index = 0; index < len(renamed); index ++ {
+		test.Assert(raw.Remove("m21/" + renamed[index]) && test.StageFixture("m84-new-types/adapted/m21/" + renamed[index], "m21/" + renamed[index]))
+	}
+}
+
+fn checkText(name text, source text) -> test.CommandResult{
+	require(raw.AtomicWrite(name, [] byte(source)), name)
+	return run([] text { "check", name}, 1)
+}
+
+fn TestAliasesAndGenericCallbacks() {
+	stage()
 	run([] text { "check", "m21/generics.ev"}, 0)
 	run([] text { "build", "-o", "generic-one.evb", "m21/generics.ev"}, 0)
 	let executed test.CommandResult = run([] text { "run", "generic-one.evb"}, 0)
@@ -31,13 +45,13 @@ fn TestAliasesAndGenericCallbacks() {
 }
 
 fn TestGenericDiagnostics() {
-	test.Assert(test.StageFixture("m21", "m21"))
-	let cycle test.CommandResult = run([] text { "check", "m21/cycle.ev"}, 1)
+	stage()
+	let cycle test.CommandResult = checkText("cycle.ev", "module main\n\nalias type First = Second\nalias type Second = First\n\nfn main() -> i32 { return 0 }\n")
 	require(raw.TextContains(cycle.Stderr, "type alias cycle"), cycle.Stderr)
-	let arity test.CommandResult = run([] text { "check", "m21/wrong-arity.ev"}, 1)
+	let arity test.CommandResult = checkText("wrong-arity.ev", "module main\n\nalias type Callback<A, R> = fn(A) -> R\n\nfn Run(callback Callback<i32>) -> i32 { return callback(1) }\nfn main() -> i32 { return 0 }\n")
 	require(raw.TextContains(arity.Stderr, "expects 2 type arguments"), arity.Stderr)
 	let hidden test.CommandResult = run([] text { "check", "m21/private-import/main.ev"}, 1)
-	require(raw.TextContains(hidden.Stderr, "inaccessible type alias"), hidden.Stderr)
+	require(raw.TextContains(hidden.Stderr, "inaccessible type callbacks.privateCallback"), hidden.Stderr)
 	let constrained test.CommandResult = run([] text { "check", "m21/integer-text.ev"}, 1)
 	require(raw.TextContains(constrained.Stderr, "does not satisfy Integer"), constrained.Stderr)
 	let body test.CommandResult = run([] text { "check", "m21/unconstrained.ev"}, 1)

@@ -4,7 +4,7 @@ use std.text
 use fixture_support
 
 fn TestM51Cases5101Through5103WorkerDecision() {
-	fixture_support.Stage("m51/nested_test.ev", "nested_test.ev")
+	fixture_support.StageWithNewAliases("m51/nested_test.ev", "nested_test.ev")
 	let oneShot test.CommandResult = fixture_support.Run([] text { "test", "--json", "nested_test.ev"}, 0)
 	let worker test.CommandResult = fixture_support.Run([] text { "test", "--json", "--worker-experiment", "worker.json", "nested_test.ev"}, 0)
 	fixture_support.Require(oneShot.Stdout == worker.Stdout && oneShot.Stderr == worker.Stderr,

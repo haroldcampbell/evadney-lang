@@ -5,7 +5,7 @@ use compiler.diagnostics
 // an optional pointer, slice, map, function or record.
 fn acceptsNil(context SemanticContext, type text) -> bool {
 	if type == "(unknown)" || type == "" { return true}
-	if primitive(type) || type == "number" || hasPrefix(type, "enum:") || hasPrefix(type, "Result<") || type == "result-constructor" { return false}
+	if primitive(type) || type == "number" || hasPrefix(type, "enum:") || newType(type) || hasPrefix(type, "Result<") || type == "result-constructor" { return false}
 	if pointerType(type) { return optionalPointer(type)}
 	if fixedArrayLength(type) > 0 || dataEnum(context.Program, type) { return false}
 	return mentionedParameter(context.Function, type) != type

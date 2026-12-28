@@ -33,6 +33,10 @@ fn StageRecordFixture(source text, destination text) {
 // StageWithoutAny stages the copy of a fixture that used the type any (M82).
 fn StageWithoutAny(source text, destination text) { Stage("m82-remove-any/adapted/" + source, destination)}
 
+// StageWithNewAliases stages the copy of a fixture that declared a type with
+// type NAME = TYPE (M84).
+fn StageWithNewAliases(source text, destination text) { Stage("m84-new-types/adapted/" + source, destination)}
+
 fn ReadBytes(path text) -> [] byte {
 	let input, opened = fs.Open(path, false)
 	Require(opened, "could not open " + path)

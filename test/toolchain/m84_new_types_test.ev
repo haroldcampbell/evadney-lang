@@ -1,0 +1,262 @@
+module m84NewTypes
+use std.test
+use std.text
+use fixture_support
+
+// M84: type Name Base declares a new type; alias type Name = Type another
+// name for one.
+
+fn preamble() -> text {
+	return "module main\nuse std.cli\n\ntype UserId i64\ntype OrderId i64\ntype Port u16\ntype Name text\ntype Ready bool\ntype Pet struct { N i64 }\n" +
+	"alias type Names = []text\ntype Holder struct { Id UserId }\nfn take(u UserId) {}\nfn both(u UserId, o OrderId) {}\nfn give(n i64) {}\nfn word(s text) {}\n" +
+	"fn num<T: i64 | text>(x T) -> T { return x }\n"
+}
+
+// refused requires check and build to report one error, with this message.
+fn refused(source text, message text) {
+	fixture_support.WriteText("refused.ev", preamble() + source + "\n")
+	let commands[] text = [] text { "check", "build"}
+	for var index = 0; index < len(commands); index ++ {
+		let result test.CommandResult = test.RunEv([] text { commands[index], "refused.ev"})
+		fixture_support.Require(result.ExitStatus == 1, commands[index] + " accepted:\n" + source)
+		fixture_support.Require(text.HasSuffix(result.Stderr, ": " + message + "\n") && ! raw.TextContains(result.Stderr[: len(result.Stderr) - 1], "\n"), source + ":\n" + result.Stderr)
+	}
+}
+
+fn refusedIn(statement text, message text) {
+	refused("fn main() -> i32 {\nlet user = UserId(1)\nlet order = OrderId(2)\nlet n i64 = 3\nlet name = Name(\"x\")\nvar v = user\nlet ns = []i64{1}\n" + statement + "\nreturn 0\n}", message)
+}
+
+fn prints(source text, wanted text) {
+	fixture_support.WriteText("prints.ev", preamble() + source + "\n")
+	fixture_support.Run([] text { "build", "-o", "prints.evb", "prints.ev"}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", "prints.evb"}, 0)
+	fixture_support.Require(ran.Stdout == wanted + "\n0\n", source + ":\n" + ran.Stdout)
+	test.Assert(raw.Remove("prints.evb"))
+}
+
+fn outputs(path text, expected text) {
+	fixture_support.Run([] text { "check", path}, 0)
+	fixture_support.Run([] text { "build", "-o", "case.evb", path}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", "case.evb"}, 0)
+	fixture_support.Stage("m84-new-types/" + expected, expected)
+	fixture_support.Require(ran.Stdout == fixture_support.ReadFixtureText(expected), path + ":\n" + ran.Stdout)
+}
+
+// Case 8401: every base, in variables, fields, collections, generic code,
+// constraints and text.
+fn TestM84Case8401Values() {
+	fixture_support.Stage("m84-new-types/8401-values.ev", "8401-values.ev")
+	outputs("8401-values.ev", "8401-values.expected")
+	fixture_support.Run([] text { "fmt", "--check", "8401-values.ev"}, 0)
+}
+
+// Case 8403: a new type costs nothing: the same program over i64 compiles to
+// the same instructions.
+fn TestM84Case8403NoCost() {
+	let body text = "fn same(a T, b T) -> bool { return a == b }\nfn main() -> i32 { let m = map[T]i32{T(4): 2}\nlet xs = []T{T(1), T(4)}\nif same(xs[1], T(4)) { return m[xs[1]] }\nreturn 0 }\n"
+	fixture_support.WriteText("new.ev", "module main\ntype T i64\n" + body)
+	fixture_support.WriteText("base.ev", "module main\n\n" + replaced(body, "T", "i64"))
+	var listings[] text = [] text {}
+	let names[] text = [] text { "new", "base"}
+	for var index = 0; index < len(names); index ++ {
+		fixture_support.Run([] text { "build", "-o", names[index] + ".evb", names[index] + ".ev"}, 0)
+		listings = append(listings, instructions(fixture_support.Run([] text { "inspect", names[index] + ".evb"}, 0).Stdout))
+	}
+	fixture_support.Require(listings[0] == listings[1], "new type:\n" + listings[0] + "\nbase:\n" + listings[1])
+}
+
+fn replaced(source text, old text, new text) -> text {
+	var result text = ""
+	for var index = 0; index < len(source); index ++ {
+		if source[index: index + 1] == old { result += new} else { result += source[index: index + 1]}
+	}
+	return result
+}
+
+// instructions is a listing without its source positions, which differ.
+fn instructions(listing text) -> text {
+	var result text = ""
+	var start i64 = 0
+	for var at = 0; at <= len(listing); at ++ {
+		if at < len(listing) && listing[at] != '\n' { continue}
+		let line text = listing[start: at]
+		let mark i64 = text.Index(line, ".ev:")
+		if mark < 0 { result += line + "\n"} else { result += line[: text.LastIndexByte(line[: mark], ' ')] + "\n"}
+		start = at + 1
+	}
+	return result
+}
+
+// Case 8402: no value becomes a new type, or stops being one, unless it is written.
+fn TestM84Case8402NoSilentConversion() {
+	refusedIn("let next UserId = 8", "EV102: cannot use a number as UserId; write UserId(x) to convert it")
+	refusedIn("v = 8", "EV102: cannot use a number as UserId; write UserId(x) to convert it")
+	refusedIn("v = n", "EV102: cannot use i64 as UserId; write UserId(x) to convert it")
+	refusedIn("take(n)", "EV102: cannot use i64 as UserId; write UserId(x) to convert it")
+	refusedIn("take(5)", "EV102: cannot use a number as UserId; write UserId(x) to convert it")
+	refusedIn("take(order)", "EV102: cannot use main.OrderId as main.UserId argument")
+	refusedIn("both(order, user)", "EV102: cannot use main.OrderId as main.UserId argument")
+	refusedIn("give(user)", "EV102: cannot use UserId as i64; write i64(x) to convert it")
+	refusedIn("word(name)", "EV102: cannot use Name as text; write text(x) to convert it")
+	refusedIn("let s text = name", "EV102: cannot use Name as text; write text(x) to convert it")
+	refusedIn("let t Name = \"x\"", "EV102: cannot use text as Name; write Name(x) to convert it")
+	refusedIn("let h = Holder{Id: 3}", "EV102: cannot use a number as UserId; write UserId(x) to convert it")
+	refusedIn("let h = Holder{Id: order}", "EV102: field must have type main.UserId")
+	refusedIn("let xs = []UserId{1, 2}", "EV102: cannot use a number as UserId; write UserId(x) to convert it")
+	refusedIn("let m = map[UserId]i32{1: 2}", "EV102: cannot use a number as UserId; write UserId(x) to convert it")
+	refusedIn("var m = map[UserId]i32{}  m[n] = 2", "EV102: cannot use i64 as UserId map key")
+	refusedIn("var m = map[UserId]i32{}  delete(m, 3)", "EV102: cannot use number as UserId map key")
+	refusedIn("let z = UserId(order)", "EV102: cannot use OrderId as i64; write i64(x) to convert it")
+	refusedIn("let z = UserId(user)", "EV102: cannot use UserId as i64; write i64(x) to convert it")
+	refusedIn("let z = UserId(nil)", "EV102: main.UserId cannot be nil")
+	refusedIn("let z UserId = nil", "EV102: main.UserId cannot be nil")
+	refusedIn("let z interface = name", "EV102: cannot use main.Name as interface")
+	refusedIn("let z []i64 = []UserId{user}", "EV102: cannot use []main.UserId as []i64")
+	refusedIn("let z = []i64([]UserId{user})", "EV102: cannot convert []main.UserId to []i64")
+}
+
+// Case 8404: == and ordering compare two values of one type; nothing else works.
+fn TestM84Case8404Operators() {
+	refusedIn("let z = user + UserId(1)", "EV102: UserId has no operator +; convert it first, as in i64(x)")
+	refusedIn("let z = user + 1", "EV102: UserId has no operator +; convert it first, as in i64(x)")
+	refusedIn("let z = n * user", "EV102: UserId has no operator *; convert it first, as in i64(x)")
+	refusedIn("let z = -user", "EV102: numeric unary operator requires a number")
+	refusedIn("let z = !Ready(true)", "EV102: operator ! requires bool")
+	refusedIn("let z = ~user", "EV102: numeric unary operator requires a number")
+	refusedIn("v++", "EV102: increment requires a numeric value")
+	refusedIn("v += UserId(1)", "EV102: UserId has no operator +=; convert it first, as in i64(x)")
+	refusedIn("v -= 1", "EV102: UserId has no operator -=; convert it first, as in i64(x)")
+	refusedIn("let z = user == 1", "EV102: cannot compare UserId with a number; write UserId(x) or i64(x)")
+	refusedIn("let z = 1 == user", "EV102: cannot compare a number with UserId; write UserId(x) or i64(x)")
+	refusedIn("let z = user == order", "EV102: cannot compare UserId with OrderId; convert both to one type first")
+	refusedIn("let z = user < n", "EV102: cannot compare UserId with i64; write UserId(x) or i64(x)")
+	refusedIn("let z = name == \"x\"", "EV102: cannot compare Name with text; write Name(x) or text(x)")
+	refusedIn("let z = name + \"x\"", "EV102: Name has no operator +; convert it first, as in text(x)")
+	refusedIn("let z = \"x\" + name", "EV102: Name has no operator +; convert it first, as in text(x)")
+	refusedIn("let z = Ready(true) && true", "EV102: Ready has no operator &&; convert it first, as in bool(x)")
+	refusedIn("let z = Ready(true) < Ready(false)", "EV102: Ready has no operator <; convert it first, as in bool(x)")
+	refusedIn("if Ready(true) { }", "EV102: non-boolean condition")
+	refusedIn("for var i UserId = UserId(0); i < user; i++ {}", "EV102: increment requires a numeric value")
+}
+
+// Case 8405: a new type is not its base where a base value is needed.
+fn TestM84Case8405Uses() {
+	refusedIn("let z = ns[user]", "EV102: index must be an integer, found UserId")
+	refusedIn("let z = name[0]", "EV102: cannot index Name; convert it first, as in text(x)")
+	refusedIn("let z = name[0:1]", "EV102: cannot slice Name; convert it first, as in text(x)")
+	refusedIn("let z = len(name)", "EV102: len needs text, a slice, an array or a map, not Name; convert it first, as in text(x)")
+	refusedIn("let z = Port(70000)", "EV102: integer literal out of u16 range")
+	refusedIn("let z = Port(-1)", "EV102: integer literal out of u16 range")
+	refusedIn("let z = Port(n)", "EV102: i64 to u16 may lose data; write u16(n), which traps if n does not fit")
+	refusedIn("let z = UserId(\"x\")", "EV102: cannot convert text to UserId; its base is i64")
+	refusedIn("let z = Name(3)", "EV102: cannot convert a number to Name; its base is text")
+	refusedIn("let z = UserId()", "EV102: conversion requires one argument")
+	refusedIn("let z = UserId(1, 2)", "EV102: conversion requires one argument")
+	refusedIn("let z = typeName(name)", "EV102: typeName expects one reference value")
+	refusedIn("let z = num(user)", "EV102: type argument main.UserId does not satisfy i64|text")
+	refusedIn("switch user { case UserId(1): {} default: {} }", "EV102: switch selector must be an enum, integer, text, or bool")
+	refusedIn("let z = $\"${user:c}\"", "EV102: format type c needs a byte; got i64")
+}
+
+// Case 8406: what a declaration may name.
+fn TestM84Case8406Declarations() {
+	refused("type X = i64
+fn main() -> i32 { return 0 }", "EV102: write type X i64 to make a new type")
+	refused("type X = []text
+fn main() -> i32 { return 0 }", "EV102: write alias type X = []text for another name for the same type")
+	refused("type X<T> = []T
+fn main() -> i32 { return 0 }", "EV102: write alias type X<T> = []T for another name for the same type")
+	refused("alias type X = i64
+fn main() -> i32 { return 0 }", "EV102: an alias can't name i64; write type X i64 to make a new type")
+	refused("alias type X = Text
+fn main() -> i32 { return 0 }", "EV102: an alias can't name text; write type X text to make a new type")
+	refused("type X Pet
+fn main() -> i32 { return 0 }", "EV102: a new type's base is an integer type, text, bool or char, not Pet")
+	refused("type X []i64
+fn main() -> i32 { return 0 }", "EV102: a new type's base is an integer type, text, bool or char, not []i64")
+	refused("type X UserId
+fn main() -> i32 { return 0 }", "EV102: a new type's base is an integer type, text, bool or char, not UserId")
+	refused("type X interface
+fn main() -> i32 { return 0 }", "EV102: a new type's base is an integer type, text, bool or char, not interface")
+	refused("type X int
+fn main() -> i32 { return 0 }", "EV102: int was removed; use i64 for sizes and indexes, or a narrower type")
+	refused("type X any
+fn main() -> i32 { return 0 }", "EV102: any was removed; use an enum with data, a type parameter or interface")
+	refused("type X<T> i64
+fn main() -> i32 { return 0 }", "EV101: expected =")
+	refused("type X
+fn main() -> i32 { return 0 }", "EV101: expected struct")
+	refused("alias X = i64
+fn main() -> i32 { return 0 }", "EV101: expected type or fn declaration")
+	refused("type UserId text
+fn main() -> i32 { return 0 }", "EV102: duplicate declaration UserId")
+	refused("alias type C = C
+fn main() -> i32 { return 0 }", "EV102: type alias cycle through C")
+}
+
+// Case 8407: alias is an ordinary name, and an alias of a new type is as
+// strict as the type.
+fn TestM84Case8407Alias() {
+	prints("fn alias(alias i64) -> i64 { let type2 = alias\nreturn type2 }\nfn main() -> i32 { let alias = 4\ncli.Out($\"${alias + 1}\\n\")\nreturn 0 }", "5")
+	prints("alias type Buyer = UserId\nalias type Pair<T> = [2]T\nfn main() -> i32 { let b Buyer = UserId(6)\ntake(b)\nlet p Pair<Buyer> = [2]Buyer{b, UserId(7)}\ncli.Out($\"${p[0] == b} ${p[1]}\\n\")\nreturn 0 }", "true 7")
+	refused("alias type Buyer = UserId\nfn main() -> i32 { let b Buyer = 6\nreturn 0 }", "EV102: cannot use a number as UserId; write UserId(x) to convert it")
+}
+
+// Case 8408: a conversion that can lose data is checked as the base's is.
+fn TestM84Case8408Conversions() {
+	prints("fn main() -> i32 { let n i64 = 80\nlet p = Port(u16(n))\ncli.Out($\"${p} ${i64(p) + 1} ${text(Name(\"a\")) + \"b\"} ${char(97) == 'a'} ${byte('b')}\\n\")\nreturn 0 }", "80 81 ab true 98")
+	fixture_support.WriteText("traps.ev", preamble() + "fn main() -> i32 { let n i64 = 70000\nlet p = Port(u16(n))\nreturn i32(p) }\n")
+	fixture_support.Run([] text { "build", "-o", "traps.evb", "traps.ev"}, 0)
+	fixture_support.RequireText(fixture_support.Run([] text { "run", "traps.evb"}, 2).Stderr, "runtime: u16 overflow")
+}
+
+// Case 8412: a new type belongs to its module: ids.OrderId is not main's.
+fn TestM84Case8412Modules() {
+	fixture_support.Stage("m84-new-types/8412-modules", "modules")
+	outputs("modules/main.ev", "8412-modules.expected")
+	fixture_support.WriteText("modules/other.ev", "module main\nuse ids\n\ntype OrderId i64\n\nfn main() -> i32 { let o OrderId = ids.New(1)\nreturn 0 }\n")
+	fixture_support.RequireText(test.RunEv([] text { "check", "modules/other.ev"}).Stderr, "EV102: cannot use ids.OrderId as main.OrderId")
+}
+
+fn package(source text) {
+	fixture_support.Require(raw.IsDir("lib/kit") || raw.MkdirAll("lib/kit", 493), "lib/kit")
+	fixture_support.WriteText("lib/ev.json", "{\n  \"apiViews\": {\n    \"1\": [\"kit.*\"]\n  },\n  \"dependencies\": {},\n  \"package\": \"example.com/kit\",\n  \"release\": \"0.1.0\",\n  \"schema\": 1\n}\n")
+	fixture_support.WriteText("lib/kit/module.ev", "module kit\n\n" + source + "\n\nfn Find(id UserId) -> bool { return true}\n")
+}
+
+// Case 8420: a new type and its base are part of a package's contract.
+fn TestM84Case8420API() {
+	package("type UserId i64")
+	let emitted text = fixture_support.Run([] text { "api", "emit", "--view", "1", "lib"}, 0).Stdout
+	fixture_support.RequireText(emitted, "\"kind\":\"type\",\"signature\":{\"base\":\"I64\"}")
+	fixture_support.WriteText("baseline.json", emitted)
+	let check[] text = [] text { "api", "check", "--baseline", "baseline.json", "--digest", raw.Hex(raw.SHA256(fixture_support.ReadBytes("baseline.json"))), "lib"}
+	fixture_support.Run(check, 0)
+	package("type UserId i32")
+	fixture_support.RequireText(fixture_support.Run(check, 1).Stdout, "\"change\":\"signature-changed\"")
+	package("type UserId struct { N i64 }")
+	fixture_support.RequireText(fixture_support.Run(check, 1).Stdout, "\"change\":\"kind-changed\"")
+}
+
+// Case 8421: snapshots and listings show new types and aliases by name.
+fn TestM84Case8421Snapshot() {
+	test.Assert(raw.MkdirAll("work/src/kit", 493))
+	fixture_support.WriteText("work/ev.json", "{\n  \"apiViews\": {},\n  \"dependencies\": {},\n  \"package\": \"example.com/app\",\n  \"release\": \"0.1.0\",\n  \"schema\": 1,\n  \"source\": \"src\"\n}\n")
+	fixture_support.WriteText("work/src/kit/module.ev", "module kit\n\ntype UserId i64\nalias type Check = fn(UserId) -> bool\n\nfn Find(id UserId, check Check) -> []UserId { return []UserId{id}}\n")
+	fixture_support.WriteText("work/src/main.ev", "module main\nuse kit\n\nfn yes(id kit.UserId) -> bool { return true}\nfn main() -> i32 { return i32(len(kit.Find(kit.UserId(3), yes)))}\n")
+	let symbols text = fixture_support.Run([] text { "inspect", "--workspace", "work", "--format", "json", "--show", "symbols", "--detail", "simple"}, 0).Stdout
+	fixture_support.RequireText(symbols, "{\"kind\":\"alias\",\"module\":\"kit\",\"name\":\"Check\"}")
+	fixture_support.RequireText(symbols, "{\"kind\":\"type\",\"module\":\"kit\",\"name\":\"UserId\"}")
+	let snapshot text = fixture_support.Run([] text { "inspect", "--workspace", "work", "--format", "json"}, 0).Stdout
+	fixture_support.RequireText(snapshot, "\"signature\":{\"base\":\"i64\"}")
+	fixture_support.RequireText(snapshot, "[]kit.UserId")
+	fixture_support.Require(!raw.TextContains(snapshot, "new:"), "the checker's spelling is in the snapshot")
+}
+
+// Case 8430: the formatter's spelling of both declarations.
+fn TestM84Case8430Formatter() {
+	fixture_support.WriteText("loose.ev", "module main\n\ntype   UserId    i64\nalias   type  H<T>  =  fn( T )->T\n\nfn main() -> i32 { return 0}\n")
+	let formatted text = fixture_support.Run([] text { "fmt", "--stdout", "loose.ev"}, 0).Stdout
+	fixture_support.Require(formatted == "module main\n\ntype UserId i64\nalias type H<T> = fn(T) -> T\n\nfn main() -> i32 { return 0}\n", formatted)
+}

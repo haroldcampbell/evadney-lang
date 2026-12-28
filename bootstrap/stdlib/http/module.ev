@@ -13,6 +13,14 @@ type Status enum<i32> {
 	ServeFailed: 4
 }
 
+// TLSFiles enables TLS when both paths are set. The server process reads the
+// files under the network capability, as database paths are read under the
+// database capability.
+type TLSFiles struct {
+	Certificate text
+	Key text
+}
+
 type Config struct {
 	Address text
 	MaxRequestBytes i64
@@ -22,6 +30,21 @@ type Config struct {
 	WriteTimeoutMS i64
 	HandlerTimeoutMS i64
 	ShutdownTimeoutMS i64
+	TLS TLSFiles
+}
+
+// transportConfig is the runner-facing, flat form of Config.
+type transportConfig struct {
+	Address text
+	MaxRequestBytes i64
+	MaxResponseBytes i64
+	MaxConcurrent i64
+	ReadTimeoutMS i64
+	WriteTimeoutMS i64
+	HandlerTimeoutMS i64
+	ShutdownTimeoutMS i64
+	TLSCertificate text
+	TLSKey text
 }
 
 type Header struct {
@@ -454,6 +477,7 @@ fn invalidResponse() -> TransportResponse{
 
 fn Serve(capability authority.Capability, config Config, handler fn(Request) -> Response) -> Status{
 	if ! authority.Check(capability, trace.SystemScope.Network) { return Status.Denied}
+	if(config.TLS.Certificate == "") != (config.TLS.Key == "") { return Status.InvalidConfig}
 	if config.Address == "" || config.MaxRequestBytes <= 0 || config.MaxRequestBytes > 1048576 ||
 	config.MaxResponseBytes <= 0 || config.MaxResponseBytes > 1048576 ||
 	config.MaxConcurrent <= 0 || config.MaxConcurrent > 1024 ||
@@ -462,7 +486,12 @@ fn Serve(capability authority.Capability, config Config, handler fn(Request) -> 
 	config.HandlerTimeoutMS <= 0 || config.ShutdownTimeoutMS <= 0 {
 		return Status.InvalidConfig
 	}
-	let transport i64 = raw.HTTPTransport(config, fn(input TransportRequest) -> TransportResponse{
+	let transport i64 = raw.HTTPTransport(transportConfig { Address: config.Address,
+		MaxRequestBytes: config.MaxRequestBytes, MaxResponseBytes: config.MaxResponseBytes,
+		MaxConcurrent: config.MaxConcurrent, ReadTimeoutMS: config.ReadTimeoutMS,
+		WriteTimeoutMS: config.WriteTimeoutMS, HandlerTimeoutMS: config.HandlerTimeoutMS,
+		ShutdownTimeoutMS: config.ShutdownTimeoutMS, TLSCertificate: config.TLS.Certificate,
+		TLSKey: config.TLS.Key}, fn(input TransportRequest) -> TransportResponse{
 		let response Response = handler(Request{ Method: input.Method, Path: input.Path, Query: input.Query,
 			Headers: input.Headers, Body: input.Body, PathParameters: [] PathParameter{}, Handle: input.Handle})
 		if ! validResponse(response, config.MaxResponseBytes) { return invalidResponse()}
@@ -481,6 +510,7 @@ fn Serve(capability authority.Capability, config Config, handler fn(Request) -> 
 	}, fn(state text) -> TransportPart{ return TransportPart{}}, capability.Token)
 	if transport == 0 { return Status.OK}
 	if transport == 1 { return Status.Unavailable}
+	if transport == 2 { return Status.InvalidConfig}
 	return Status.ServeFailed
 }
 

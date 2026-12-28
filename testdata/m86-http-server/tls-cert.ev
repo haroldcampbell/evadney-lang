@@ -1,0 +1,30 @@
+// M86 S05 test certificate generator. The pair is made for each test run so
+// certificate validity never depends on the date of a checked-in key.
+module main
+use std.authority
+use std.cli
+use std.process
+use std.trace
+
+fn run(grant authority.Capability, args ...text) -> bool {
+	let result process.Result = process.Run(grant, process.Request{ Executable: "/usr/bin/openssl", Directory: "/",
+		Args: args, Environment: [] text {}, TimeoutMS: 10000, Stdout: process.StreamMode.Discard,
+		Stderr: process.StreamMode.Capture, StdoutBytes: 0, StderrBytes: 4096})
+	return result.Outcome == process.Outcome.Exited && result.HasExitCode && result.ExitCode == 0
+}
+
+fn main() -> i32 {
+	let arguments[] text = cli.Args()
+	if len(arguments) != 1 { return 1}
+	let grant, allowed = authority.Request(trace.SystemScope.ProcessExec)
+	if ! allowed { return 2}
+	if ! run(grant, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+	"-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+	"-keyout", arguments[0] + "/tls-test-key.pem",
+	"-out", arguments[0] + "/tls-test-cert.pem") { return 3}
+	if ! run(grant, "genrsa", "-out", arguments[0] + "/tls-test-other-key.pem", "2048") { return 4}
+	if ! run(grant, "rsa", "-aes256", "-passout", "pass:test-only",
+	"-in", arguments[0] + "/tls-test-key.pem",
+	"-out", arguments[0] + "/tls-test-encrypted-key.pem") { return 5}
+	return 0
+}

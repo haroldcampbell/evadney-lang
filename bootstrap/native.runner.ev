@@ -2654,14 +2654,15 @@ fn superviseFilter(child i64) -> i64 {
 	return 2
 }
 
-// HTTP. A connection is twenty-three kept words: file, state (reading,
-// answering, writing, waiting or discarding), input, output, read start, header end,
+// HTTP. A connection is twenty-six kept words: file, state (reading,
+// answering, writing, waiting, discarding, handshaking or ending), input, output, read start, header end,
 // body length, error status, bytes sent, whether the request was HEAD,
 // header bytes checked, the Next and stream-State root handles, the next
 // WaitMS, wait deadline, whether the request was HTTP/1.0, the Next
 // descriptor, maximum part bytes, last accepted write time, discard
 // total deadline, discarded byte count, whether discard is needed and the
-// discard idle deadline. Heap references live only in the
+// discard idle deadline, SSL, TLS poll interest and the state after TLS shutdown.
+// Heap references live only in the
 // registered roots; this raw block is never assumed to be traced.
 
 // headerEnd is the position after a request's blank line, or -1.
@@ -2804,8 +2805,194 @@ fn parseRequestHeader(connection i64, most i64) -> i64 {
 	return 0
 }
 
-fn newHTTPConnection(file i64) -> i64 {
-	let connection i64 = sys.Allocate(23 * 8)
+// TLS is a raw server block: the two library handles, SSL_CTX, followed by
+// documented OpenSSL-API function addresses. Dynamic calls here are all to
+// fixed-arity functions; in particular SSL_CTX_ctrl takes four arguments.
+fn tlsNumber(tls i64, slot i64, count i64, a i64, b i64, c i64, d i64, e i64) -> i64 {
+	return sys.InvokeNumber(vmPointer(tls, slot), count, a, b, c, d, e)
+}
+fn tlsPointer(tls i64, slot i64, count i64, a i64, b i64, c i64, d i64, e i64) -> i64 {
+	return sys.Invoke(vmPointer(tls, slot), count, a, b, c, d, e)
+}
+fn tlsVoid(tls i64, slot i64, count i64, a i64, b i64, c i64, d i64, e i64) {
+	sys.Invoke(vmPointer(tls, slot), count, a, b, c, d, e)
+}
+
+fn tlsSymbol(tls i64, slot i64, library i64, name text) -> bool {
+	let symbol i64 = sys.Symbol(library, name)
+	vmSetPointer(tls, slot, symbol)
+	return symbol != native.Null()
+}
+
+fn freeHTTPServerTLS(tls i64) {
+	if tls != native.Null() {
+		if vmPointer(tls, 2) != native.Null() && vmPointer(tls, 5) != native.Null() {
+			tlsVoid(tls, 5, 1, vmPointer(tls, 2), native.Null(), native.Null(), native.Null(), native.Null())
+		}
+		if vmPointer(tls, 0) != native.Null() { sys.CloseLibrary(vmPointer(tls, 0))}
+		if vmPointer(tls, 1) != native.Null() { sys.CloseLibrary(vmPointer(tls, 1))}
+		sys.Free(vmPointer(tls, 25))
+		sys.Free(tls)
+	}
+}
+
+// newHTTPServerTLS returns Null and outcome 1 when LibreSSL is unavailable,
+// or outcome 2 when the configured certificate and key are invalid.
+fn newHTTPServerTLS(certificate i64, key i64, outcome i64) -> i64 {
+	vmSet(outcome, 0, 1)
+	let tls i64 = sys.Allocate(26 * 8)
+	if tls == native.Null() { return native.Null()}
+	vmSetPointer(tls, 1, sys.Library("/usr/lib/libcrypto.46.dylib"))
+	vmSetPointer(tls, 0, sys.Library("/usr/lib/libssl.48.dylib"))
+	if vmPointer(tls, 0) == native.Null() || vmPointer(tls, 1) == native.Null() { freeHTTPServerTLS(tls); return native.Null()}
+	var complete bool = true
+	complete = tlsSymbol(tls, 3, vmPointer(tls, 0), "TLS_server_method") && complete
+	complete = tlsSymbol(tls, 4, vmPointer(tls, 0), "SSL_CTX_new") && complete
+	complete = tlsSymbol(tls, 5, vmPointer(tls, 0), "SSL_CTX_free") && complete
+	complete = tlsSymbol(tls, 6, vmPointer(tls, 0), "SSL_CTX_ctrl") && complete
+	complete = tlsSymbol(tls, 7, vmPointer(tls, 0), "SSL_CTX_use_certificate_chain_file") && complete
+	complete = tlsSymbol(tls, 8, vmPointer(tls, 0), "SSL_CTX_use_PrivateKey_file") && complete
+	complete = tlsSymbol(tls, 9, vmPointer(tls, 0), "SSL_CTX_check_private_key") && complete
+	complete = tlsSymbol(tls, 10, vmPointer(tls, 0), "SSL_CTX_set_default_passwd_cb") && complete
+	complete = tlsSymbol(tls, 11, vmPointer(tls, 0), "SSL_CTX_set_default_passwd_cb_userdata") && complete
+	complete = tlsSymbol(tls, 12, vmPointer(tls, 1), "PEM_def_callback") && complete
+	complete = tlsSymbol(tls, 13, vmPointer(tls, 0), "SSL_new") && complete
+	complete = tlsSymbol(tls, 14, vmPointer(tls, 0), "SSL_free") && complete
+	complete = tlsSymbol(tls, 15, vmPointer(tls, 0), "SSL_set_fd") && complete
+	complete = tlsSymbol(tls, 16, vmPointer(tls, 0), "SSL_accept") && complete
+	complete = tlsSymbol(tls, 17, vmPointer(tls, 0), "SSL_read") && complete
+	complete = tlsSymbol(tls, 18, vmPointer(tls, 0), "SSL_write") && complete
+	complete = tlsSymbol(tls, 19, vmPointer(tls, 0), "SSL_shutdown") && complete
+	complete = tlsSymbol(tls, 20, vmPointer(tls, 0), "SSL_get_error") && complete
+	complete = tlsSymbol(tls, 21, vmPointer(tls, 0), "SSL_pending") && complete
+	complete = tlsSymbol(tls, 22, vmPointer(tls, 1), "ERR_clear_error") && complete
+	complete = tlsSymbol(tls, 23, vmPointer(tls, 0), "SSL_CTX_set_min_proto_version") && complete
+	complete = tlsSymbol(tls, 24, vmPointer(tls, 0), "SSL_CTX_set_cipher_list") && complete
+	if ! complete { freeHTTPServerTLS(tls); return native.Null()}
+	clearTLSError(tls)
+	let method i64 = tlsPointer(tls, 3, 0, native.Null(), native.Null(), native.Null(), native.Null(), native.Null())
+	clearTLSError(tls)
+	vmSetPointer(tls, 2, tlsPointer(tls, 4, 1, method, native.Null(), native.Null(), native.Null(), native.Null()))
+	if vmPointer(tls, 2) == native.Null() { freeHTTPServerTLS(tls); return native.Null()}
+	// Partial writes and a moving buffer make every non-blocking retry legal.
+	clearTLSError(tls)
+	let modes i64 = tlsNumber(tls, 6, 4, vmPointer(tls, 2), native.Untag(33), native.Untag(3), native.Null(), native.Null())
+	// Disable tickets and the server session cache: this small server has no
+	// external cache and must not retain one allocation per handshake.
+	// LibreSSL 3.3 names the other option SSL_OP_NO_CLIENT_RENEGOTIATION.
+	clearTLSError(tls)
+	let options i64 = tlsNumber(tls, 6, 4, vmPointer(tls, 2), native.Untag(32), native.Untag(147456), native.Null(), native.Null())
+	clearTLSError(tls)
+	tlsNumber(tls, 6, 4, vmPointer(tls, 2), native.Untag(44), native.Null(), native.Null(), native.Null())
+	clearTLSError(tls)
+	let cacheMode i64 = tlsNumber(tls, 6, 4, vmPointer(tls, 2), native.Untag(45), native.Null(), native.Null(), native.Null())
+	clearTLSError(tls)
+	let minimum i64 = tlsNumber(tls, 23, 2, vmPointer(tls, 2), native.Untag(771), native.Null(), native.Null(), native.Null())
+	let cipherList i64 = cString(textOf("ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:DHE+CHACHA20"))
+	clearTLSError(tls)
+	let ciphers i64 = tlsNumber(tls, 24, 2, vmPointer(tls, 2), cipherList, native.Null(), native.Null(), native.Null())
+	if modes & 3 != 3 || options & 147456 != 147456 || cacheMode != 0 || minimum != 1 || ciphers != 1 {
+		freeHTTPServerTLS(tls); return native.Null()
+	}
+	// PEM_def_callback with non-null empty userdata returns no password and
+	// never consults the terminal.
+	clearTLSError(tls)
+	tlsVoid(tls, 10, 2, vmPointer(tls, 2), vmPointer(tls, 12), native.Null(), native.Null(), native.Null())
+	vmSetPointer(tls, 25, sys.Allocate(1))
+	if vmPointer(tls, 25) == native.Null() { freeHTTPServerTLS(tls); return native.Null()}
+	clearTLSError(tls)
+	tlsVoid(tls, 11, 2, vmPointer(tls, 2), vmPointer(tls, 25), native.Null(), native.Null(), native.Null())
+	vmSet(outcome, 0, 2)
+	let certificatePath i64 = cString(certificate)
+	clearTLSError(tls)
+	if certificatePath == native.Null() || tlsNumber(tls, 7, 2, vmPointer(tls, 2), certificatePath, native.Null(), native.Null(), native.Null()) != 1 {
+		freeHTTPServerTLS(tls); return native.Null()
+	}
+	let keyPath i64 = cString(key)
+	clearTLSError(tls)
+	if keyPath == native.Null() || tlsNumber(tls, 8, 3, vmPointer(tls, 2), keyPath, native.Untag(1), native.Null(), native.Null()) != 1 ||
+	! tlsPrivateKeyMatches(tls) {
+		freeHTTPServerTLS(tls); return native.Null()
+	}
+	vmSet(outcome, 0, 0)
+	return tls
+}
+
+fn tlsPrivateKeyMatches(tls i64) -> bool {
+	clearTLSError(tls)
+	return tlsNumber(tls, 9, 1, vmPointer(tls, 2), native.Null(), native.Null(), native.Null(), native.Null()) == 1
+}
+
+fn clearTLSError(tls i64) { tlsVoid(tls, 22, 0, native.Null(), native.Null(), native.Null(), native.Null(), native.Null())}
+
+// tlsError records the precise poll direction LibreSSL requested.
+fn tlsError(tls i64, connection i64, result i64) -> i64 {
+	let error i64 = tlsNumber(tls, 20, 2, vmPointer(connection, 23), native.Untag(result), native.Null(), native.Null(), native.Null())
+	if error == 2 { vmSet(connection, 24, 1); return-35}
+	if error == 3 { vmSet(connection, 24, 4); return-35}
+	vmSet(connection, 24, 0)
+	if error == 6 || error == 5 && result == 0 { return 0}
+	return-1
+}
+
+fn transportHandshake(tls i64, connection i64) -> bool {
+	clearTLSError(tls)
+	let result i64 = tlsNumber(tls, 16, 1, vmPointer(connection, 23), native.Null(), native.Null(), native.Null(), native.Null())
+	if result == 1 { vmSet(connection, 24, 0); vmSet(connection, 1, 0); return true}
+	return tlsError(tls, connection, result) == - 35
+}
+
+fn transportRead(tls i64, connection i64, at i64, count i64) -> i64 {
+	if tls == native.Null() || vmGet(connection, 1) == 4 { return sys.Receive(vmGet(connection, 0), at, count)}
+	clearTLSError(tls)
+	let result i64 = tlsNumber(tls, 17, 3, vmPointer(connection, 23), at, native.Untag(count), native.Null(), native.Null())
+	if result > 0 { vmSet(connection, 24, 0); return result}
+	return tlsError(tls, connection, result)
+}
+
+fn transportWrite(tls i64, connection i64, at i64, count i64) -> i64 {
+	if tls == native.Null() { return sys.Send(vmGet(connection, 0), at, count)}
+	clearTLSError(tls)
+	let result i64 = tlsNumber(tls, 18, 3, vmPointer(connection, 23), at, native.Untag(count), native.Null(), native.Null())
+	if result > 0 { vmSet(connection, 24, 0); return result}
+	// Nothing was accepted and no direction asked for: the client is gone.
+	if tlsError(tls, connection, result) == - 35 { return-35}
+	return-1
+}
+
+fn transportPending(tls i64, connection i64) -> bool {
+	return tls != native.Null() && vmPointer(connection, 23) != native.Null() &&
+	tlsNumber(tls, 21, 1, vmPointer(connection, 23), native.Null(), native.Null(), native.Null(), native.Null()) > 0
+}
+
+// transportEndSending returns 1 after close_notify is sent, 0 to retry, and
+// -1 on failure. Plain sockets have nothing to negotiate here.
+fn transportEndSending(tls i64, connection i64) -> i64 {
+	if tls == native.Null() { return 1}
+	clearTLSError(tls)
+	let result i64 = tlsNumber(tls, 19, 1, vmPointer(connection, 23), native.Null(), native.Null(), native.Null(), native.Null())
+	if result >= 0 { vmSet(connection, 24, 0); return 1}
+	if tlsError(tls, connection, result) == - 35 { return 0}
+	return-1
+}
+
+fn transportClose(tls i64, connection i64) {
+	if tls != native.Null() && vmPointer(connection, 23) != native.Null() {
+		tlsVoid(tls, 14, 1, vmPointer(connection, 23), native.Null(), native.Null(), native.Null(), native.Null())
+		vmSetPointer(connection, 23, native.Null())
+	}
+	sys.Close(vmGet(connection, 0))
+}
+
+fn transportRetry(tls i64, connection i64, result i64) -> bool {
+	if tls == native.Null() { return sys.WouldBlock(result)}
+	return result < 0 && vmGet(connection, 24) != 0
+}
+
+fn newHTTPConnection(tls i64, file i64) -> i64 {
+	var words i64 = 23
+	if tls != native.Null() { words = 26}
+	let connection i64 = sys.Allocate(words * 8)
 	if connection == native.Null() { return connection}
 	let input i64 = newBuffer()
 	if input == native.Null() { sys.Free(connection); return native.Null()}
@@ -2814,6 +3001,20 @@ fn newHTTPConnection(file i64) -> i64 {
 	vmSetPointer(connection, 2, input)
 	vmSet(connection, 4, milliseconds())
 	vmSet(connection, 5,-1)
+	if tls != native.Null() {
+		clearTLSError(tls)
+		let ssl i64 = tlsPointer(tls, 13, 1, vmPointer(tls, 2), native.Null(), native.Null(), native.Null(), native.Null())
+		clearTLSError(tls)
+		if ssl == native.Null() || tlsNumber(tls, 15, 2, ssl, native.Untag(file), native.Null(), native.Null(), native.Null()) != 1 {
+			if ssl != native.Null() { tlsVoid(tls, 14, 1, ssl, native.Null(), native.Null(), native.Null(), native.Null())}
+			freeBuffer(input)
+			sys.Free(connection)
+			return native.Null()
+		}
+		vmSetPointer(connection, 23, ssl)
+		vmSet(connection, 24, 1)
+		vmSet(connection, 1, 5)
+	}
 	return connection
 }
 
@@ -2824,18 +3025,18 @@ fn dropHTTPStream(vm i64, connection i64) {
 	vmSet(connection, 12, 0)
 }
 
-fn freeHTTPConnection(vm i64, connection i64) {
+fn freeHTTPConnection(vm i64, tls i64, connection i64) {
 	if connection != native.Null() {
 		dropHTTPStream(vm, connection)
-		sys.Close(vmGet(connection, 0))
+		transportClose(tls, connection)
 		freeBuffer(vmPointer(connection, 2))
 		freeBuffer(vmPointer(connection, 3))
 		sys.Free(connection)
 	}
 }
 
-fn removeHTTPConnection(vm i64, connections i64, index i64) {
-	freeHTTPConnection(vm, listAt(connections, index))
+fn removeHTTPConnection(vm i64, tls i64, connections i64, index i64) {
+	freeHTTPConnection(vm, tls, listAt(connections, index))
 	let last i64 = listCount(connections) - 1
 	if index != last { listSet(connections, index, listAt(connections, last))}
 	vmSet(connections, 0, last)
@@ -2867,16 +3068,16 @@ fn inspectHTTPConnection(connection i64, most i64) -> i64 {
 	return 0
 }
 
-// readHTTPConnection and writeHTTPConnection are the only socket I/O for
-// an accepted HTTP connection.
-fn readHTTPConnection(connection i64, most i64) -> bool {
+// Accepted-client reads, writes, end-of-sending and close go only through
+// transportRead, transportWrite, transportEndSending and transportClose.
+fn readHTTPConnection(tls i64, connection i64, most i64) -> bool {
 	let scratch i64 = sys.Allocate(65536)
 	if scratch == native.Null() { return false}
 	var open bool = true
 	// One 64 KiB receive bounds a connection's work in this event-loop turn. This
 	// applies while reading a request, waiting on a stream, and discarding an
 	// early request alike, so an always-readable peer cannot monopolize Serve.
-	let observed i64 = sys.Receive(vmGet(connection, 0), scratch, 65536)
+	let observed i64 = transportRead(tls, connection, scratch, 65536)
 	if observed > 0 {
 		if vmGet(connection, 1) == 0 {
 			bufferAdd(vmPointer(connection, 2), scratch, observed)
@@ -2890,7 +3091,7 @@ fn readHTTPConnection(connection i64, most i64) -> bool {
 		// For a stream, EOF means the peer has left. Ordinary responses are
 		// deliberately allowed to finish after the peer half-closes its writes.
 		open = false
-	} else if ! sys.WouldBlock(observed) { open = false}
+	} else if ! transportRetry(tls, connection, observed) { open = false}
 	sys.Free(scratch)
 	return open
 }
@@ -3060,7 +3261,7 @@ fn streamDeadline(now i64, wait i64) -> i64 {
 	return now + wait
 }
 
-fn answerHTTPPart(vm i64, connection i64) -> bool {
+fn answerHTTPPart(vm i64, tls i64, connection i64) -> bool {
 	let answer i64 = sys.Allocate(8)
 	if answer == native.Null() { return false}
 	var state i64 = textOf("")
@@ -3102,19 +3303,40 @@ fn answerHTTPPart(vm i64, connection i64) -> bool {
 	vmSet(connection, 8, 0)
 	vmSet(connection, 13, wait)
 	sys.Free(answer)
-	if vmGet(output, 0) > 0 { vmSet(connection, 18, milliseconds()); vmSet(connection, 1, 2); return true}
+	if vmGet(output, 0) > 0 {
+		vmSet(connection, 18, milliseconds())
+		if tls != native.Null() { vmSet(connection, 24, 0)}
+		vmSet(connection, 1, 2)
+		return true
+	}
 	if done { return false}
 	vmSet(connection, 14, streamDeadline(milliseconds(), wait))
 	vmSet(connection, 1, 3)
 	return true
 }
 
-fn writeHTTPConnection(connection i64, timeout i64) -> bool {
+fn beginHTTPDiscard(connection i64) {
+	sys.ShutdownWrite(vmGet(connection, 0))
+	vmSet(connection, 19, streamDeadline(milliseconds(), 5000))
+	vmSet(connection, 22, streamDeadline(milliseconds(), 1000))
+	vmSet(connection, 1, 4)
+}
+
+fn finishHTTPShutdown(tls i64, connection i64) -> bool {
+	let ended i64 = transportEndSending(tls, connection)
+	if ended < 0 { return false}
+	if ended == 0 { return true}
+	if vmGet(connection, 25) != 4 { return false}
+	beginHTTPDiscard(connection)
+	return true
+}
+
+fn writeHTTPConnection(tls i64, connection i64, timeout i64) -> bool {
 	let output i64 = vmPointer(connection, 3)
 	let sent i64 = vmGet(connection, 8)
-	let written i64 = sys.Send(vmGet(connection, 0), native.PointerAdd(vmPointer(output, 2), sent), vmGet(output, 0) - sent)
+	let written i64 = transportWrite(tls, connection, native.PointerAdd(vmPointer(output, 2), sent), vmGet(output, 0) - sent)
 	if written > 0 { vmSet(connection, 8, sent + written); vmSet(connection, 18, milliseconds())}
-	if written < 0 && ! sys.WouldBlock(written) { return false}
+	if written < 0 && ! transportRetry(tls, connection, written) { return false}
 	if vmGet(connection, 8) < vmGet(output, 0) {
 		if milliseconds() - vmGet(connection, 18) >= timeout { return false}
 		return true
@@ -3123,12 +3345,18 @@ fn writeHTTPConnection(connection i64, timeout i64) -> bool {
 	vmSetPointer(connection, 3, native.Null())
 	vmSet(connection, 8, 0)
 	if vmGet(connection, 11) == 0 {
-		if vmGet(connection, 21) == 0 { return false}
-		sys.ShutdownWrite(vmGet(connection, 0))
-		vmSet(connection, 19, streamDeadline(milliseconds(), 5000))
-		vmSet(connection, 22, streamDeadline(milliseconds(), 1000))
-		vmSet(connection, 1, 4)
-		return true
+		// Preserve the plain transport's direct close/discard path. TLS alone
+		// needs the extra non-blocking close_notify state.
+		if tls == native.Null() {
+			if vmGet(connection, 21) == 0 { return false}
+			beginHTTPDiscard(connection)
+			return true
+		}
+		vmSet(connection, 25,-1)
+		if vmGet(connection, 21) != 0 { vmSet(connection, 25, 4)}
+		vmSet(connection, 18, milliseconds())
+		vmSet(connection, 1, 6)
+		return finishHTTPShutdown(tls, connection)
 	}
 	vmSet(connection, 14, streamDeadline(milliseconds(), vmGet(connection, 13)))
 	vmSet(connection, 1, 3)
@@ -3140,6 +3368,15 @@ fn nearerHTTPDeadline(delay i64, deadline i64) -> i64 {
 	if remaining <= 0 { return 0}
 	if remaining < delay { return remaining}
 	return delay
+}
+
+fn setHTTPPoll(tls i64, poll i64, slot i64, connection i64, output bool) {
+	let state i64 = vmGet(connection, 1)
+	var wanted i64 = vmGet(connection, 24)
+	if state == 4 { wanted = 1}
+	if wanted == 0 { if output { wanted = 4} else { wanted = 1}}
+	if wanted == 4 { sys.SetPollOutput(poll, slot, vmGet(connection, 0))
+	} else { sys.SetPoll(poll, slot, vmGet(connection, 0))}
 }
 
 fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
@@ -3160,31 +3397,55 @@ fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
 	sys.Free(number)
 	let host i64 = cString(arrayAt(parts, 0))
 	if port <= 0 || port > 65535 || host == native.Null() { return 2}
+	var tls i64 = native.Null()
+	let certificate i64 = fieldWord(vm, entry, frame, 0, "TLSCertificate")
+	let key i64 = fieldWord(vm, entry, frame, 0, "TLSKey")
+	if vmLength(certificate) != 0 || vmLength(key) != 0 {
+		if vmLength(certificate) == 0 || vmLength(key) == 0 { return 2}
+		let outcome i64 = sys.Allocate(8)
+		if outcome == native.Null() { return 1}
+		tls = newHTTPServerTLS(certificate, key, outcome)
+		let failed i64 = vmGet(outcome, 0)
+		sys.Free(outcome)
+		if tls == native.Null() { return failed}
+	}
 	let socket i64 = sys.Listen(host, port)
-	if socket < 0 { return 0 - socket}
+	if socket < 0 { freeHTTPServerTLS(tls); return 0 - socket}
 	sys.BlockSignals(16386)
 	let poll i64 = sys.Allocate((maximum + 1) * 8)
-	if poll == native.Null() { sys.Close(socket); return 1}
+	if poll == native.Null() { sys.Close(socket); freeHTTPServerTLS(tls); return 1}
 	let connections i64 = newList()
-	if connections == native.Null() { sys.Free(poll); sys.Close(socket); return 1}
+	if connections == native.Null() { sys.Free(poll); sys.Close(socket); freeHTTPServerTLS(tls); return 1}
 	for sys.PendingSignals() & 16386 == 0 {
 		if listCount(connections) < maximum { sys.SetPoll(poll, 0, socket)} else { sys.SetPoll(poll, 0,-1)}
 		var delay i64 = 100
 		for var index = 0; index < listCount(connections); index ++ {
 			let connection i64 = listAt(connections, index)
 			if vmGet(connection, 1) == 0 {
-				sys.SetPoll(poll, index + 1, vmGet(connection, 0))
+				if tls == native.Null() { sys.SetPoll(poll, index + 1, vmGet(connection, 0))
+				} else { setHTTPPoll(tls, poll, index + 1, connection, false)}
 				delay = nearerHTTPDeadline(delay, vmGet(connection, 4) + timeout)
+				if tls != native.Null() && transportPending(tls, connection) { delay = 0}
 			} else if vmGet(connection, 1) == 2 {
-				sys.SetPollOutput(poll, index + 1, vmGet(connection, 0))
+				if tls == native.Null() { sys.SetPollOutput(poll, index + 1, vmGet(connection, 0))
+				} else { setHTTPPoll(tls, poll, index + 1, connection, true)}
 				delay = nearerHTTPDeadline(delay, vmGet(connection, 18) + writeTimeout)
 			} else if vmGet(connection, 1) == 3 {
-				sys.SetPoll(poll, index + 1, vmGet(connection, 0))
+				if tls == native.Null() { sys.SetPoll(poll, index + 1, vmGet(connection, 0))
+				} else { setHTTPPoll(tls, poll, index + 1, connection, false)}
 				delay = nearerHTTPDeadline(delay, vmGet(connection, 14))
+				if tls != native.Null() && transportPending(tls, connection) { delay = 0}
 			} else if vmGet(connection, 1) == 4 {
-				sys.SetPoll(poll, index + 1, vmGet(connection, 0))
+				if tls == native.Null() { sys.SetPoll(poll, index + 1, vmGet(connection, 0))
+				} else { setHTTPPoll(tls, poll, index + 1, connection, false)}
 				delay = nearerHTTPDeadline(delay, vmGet(connection, 19))
 				delay = nearerHTTPDeadline(delay, vmGet(connection, 22))
+			} else if vmGet(connection, 1) == 5 {
+				setHTTPPoll(tls, poll, index + 1, connection, false)
+				delay = nearerHTTPDeadline(delay, vmGet(connection, 4) + timeout)
+			} else if vmGet(connection, 1) == 6 {
+				setHTTPPoll(tls, poll, index + 1, connection, true)
+				delay = nearerHTTPDeadline(delay, vmGet(connection, 18) + writeTimeout)
 			} else { sys.SetPoll(poll, index + 1,-1); delay = 0}
 		}
 		let count i64 = listCount(connections)
@@ -3192,33 +3453,41 @@ fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
 		for var index = count - 1; index >= 0; index -- {
 			let connection i64 = listAt(connections, index)
 			var open bool = true
+			if vmGet(connection, 1) == 5 && sys.PollReady(poll, index + 1) { open = transportHandshake(tls, connection)}
+			if open && vmGet(connection, 1) == 5 && milliseconds() - vmGet(connection, 4) >= timeout { open = false}
 			let expired bool = vmGet(connection, 1) == 0 && milliseconds() - vmGet(connection, 4) >= timeout
-			if vmGet(connection, 1) == 0 && (sys.PollReady(poll, index + 1) || expired) {
-				open = readHTTPConnection(connection, most)
+			if open && vmGet(connection, 1) == 0 && (sys.PollReady(poll, index + 1) || expired ||
+			tls != native.Null() && transportPending(tls, connection)) {
+				open = readHTTPConnection(tls, connection, most)
 			}
 			if open && vmGet(connection, 1) == 0 && milliseconds() - vmGet(connection, 4) >= timeout { open = false}
 			if open && vmGet(connection, 1) == 1 { answerHTTPConnection(vm, entry, frame, connection, mostResponse)}
-			if open && vmGet(connection, 1) == 2 && sys.PollReady(poll, index + 1) { open = writeHTTPConnection(connection, writeTimeout)}
 			if open && vmGet(connection, 1) == 2 && milliseconds() - vmGet(connection, 18) >= writeTimeout { open = false}
-			if open && vmGet(connection, 1) == 3 && sys.PollReady(poll, index + 1) { open = readHTTPConnection(connection, most)}
-			if open && vmGet(connection, 1) == 3 && milliseconds() >= vmGet(connection, 14) { open = answerHTTPPart(vm, connection)}
-			if open && vmGet(connection, 1) == 4 && sys.PollReady(poll, index + 1) { open = readHTTPConnection(connection, most)}
+			if open && vmGet(connection, 1) == 2 && sys.PollReady(poll, index + 1) { open = writeHTTPConnection(tls, connection, writeTimeout)}
+			if open && vmGet(connection, 1) == 2 && milliseconds() - vmGet(connection, 18) >= writeTimeout { open = false}
+			if open && vmGet(connection, 1) == 3 && (sys.PollReady(poll, index + 1) ||
+			tls != native.Null() && transportPending(tls, connection)) { open = readHTTPConnection(tls, connection, most)}
+			if open && vmGet(connection, 1) == 3 && milliseconds() >= vmGet(connection, 14) { open = answerHTTPPart(vm, tls, connection)}
+			if open && vmGet(connection, 1) == 4 && sys.PollReady(poll, index + 1) { open = readHTTPConnection(tls, connection, most)}
 			if open && vmGet(connection, 1) == 4 &&
 			(milliseconds() >= vmGet(connection, 19) || milliseconds() >= vmGet(connection, 22)) { open = false}
-			if ! open { removeHTTPConnection(vm, connections, index)}
+			if open && vmGet(connection, 1) == 6 && milliseconds() - vmGet(connection, 18) >= writeTimeout { open = false}
+			if open && vmGet(connection, 1) == 6 && sys.PollReady(poll, index + 1) { open = finishHTTPShutdown(tls, connection)}
+			if ! open { removeHTTPConnection(vm, tls, connections, index)}
 		}
 		if listCount(connections) < maximum && sys.PollReady(poll, 0) {
 			let client i64 = sys.Accept(socket)
 			if client >= 0 {
-				let connection i64 = newHTTPConnection(client)
+				let connection i64 = newHTTPConnection(tls, client)
 				if connection == native.Null() { sys.Close(client)} else { listAdd(connections, connection)}
 			}
 		}
 	}
-	for var index = listCount(connections) - 1; index >= 0; index -- { freeHTTPConnection(vm, listAt(connections, index))}
+	for var index = listCount(connections) - 1; index >= 0; index -- { freeHTTPConnection(vm, tls, listAt(connections, index))}
 	freeList(connections, false)
 	sys.Free(poll)
 	sys.Close(socket)
+	freeHTTPServerTLS(tls)
 	return 0
 }
 
@@ -7992,6 +8261,8 @@ fn vmExecuteLoop(vm i64) -> i64 {
 		if vmGet(vm, 51) != 0 { vmSafepoint(vm, base, pc, depth)}
 	}
 	if status != 0 { vmFailureChain(vm, depth, pc)}
+	// A host callback runs a loop of its own, so a server runs one a request.
+	vmFree(handlers)
 	return status
 }
 

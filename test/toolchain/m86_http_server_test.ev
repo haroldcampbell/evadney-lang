@@ -75,6 +75,54 @@ fn streaming(mode text) {
 	"case " + mode + " server failed:\n" + served.Stdout + served.Stderr)
 }
 
+fn tlsStage() -> text {
+	fixture_support.Stage("m86-http-server/tls-cert.ev", "tls-cert.ev")
+	fixture_support.Stage("m86-http-server/tls-server.ev", "tls-server.ev")
+	fixture_support.Stage("m86-http-server/tls-invalid.ev", "tls-invalid.ev")
+	fixture_support.Stage("m86-http-server/stream-client.ev", "tls-client.ev")
+	fixture_support.Stage("m86-http-server/tls-probe.py", "tls-probe.py")
+	fixture_support.Run([] text { "build", "-o", "tls-cert.evb", "tls-cert.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "tls-server.evb", "tls-server.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "tls-invalid.evb", "tls-invalid.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "tls-client.evb", "tls-client.ev"}, 0)
+	let generated test.CommandResult = test.RunEvWith(test.Command{
+		Args: [] text { "run", "tls-cert.evb", "--", raw.TestFixtureRoot(".")},
+		Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	fixture_support.Require(generated.Outcome == test.CommandOutcome.Exited && generated.ExitStatus == 0 &&
+	generated.Stdout == "0\n", "could not generate TLS test certificate:\n" + generated.Stdout + generated.Stderr)
+	let certificate text = text(fixture_support.ReadBytes(raw.TestFixtureRoot(".") + "/tls-test-cert.pem"))
+	let key text = text(fixture_support.ReadBytes(raw.TestFixtureRoot(".") + "/tls-test-key.pem"))
+	fixture_support.Require(text.Index(certificate, "BEGIN CERTIFICATE") >= 0 &&
+	text.Index(key, "PRIVATE KEY") >= 0, "openssl did not create the TLS test pair")
+	return raw.TestFixtureRoot(".") + "/tls-probe.py"
+}
+
+fn tlsPair(mode text, plain bool) -> (test.CommandResult, test.CommandResult) {
+	let probe text = tlsStage()
+	let port text = freePort("tls-client.evb", probe)
+	var certificate text = "tls-test-cert.pem"
+	var key text = "tls-test-key.pem"
+	if plain { certificate = "-"; key = "-"}
+	var environment[] text = [] text { "EV_CAPABILITIES=network,process.exec"}
+	if plain { environment = append(environment, "DYLD_PRINT_LIBRARIES=1")}
+	return test.RunEvPair(
+	test.Command{ Args: [] text { "run", "tls-server.evb", "--", "127.0.0.1:" + port, certificate, key},
+		Environment: environment},
+	test.Command{ Args: [] text { "run", "tls-client.evb", "--", probe, mode, port,
+			raw.TestFixtureRoot(".") + "/tls-test-cert.pem"},
+		Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+}
+
+fn requireTLSPair(mode text, plain bool) -> test.CommandResult{
+	let served, probed = tlsPair(mode, plain)
+	fixture_support.Require(probed.Outcome == test.CommandOutcome.Exited && probed.ExitStatus == 0 && probed.Stdout == "ok\n",
+	"case " + mode + " TLS probe failed:\n" + probed.Stdout + probed.Stderr +
+	"\nserver:\n" + served.Stdout + served.Stderr)
+	fixture_support.Require(served.Outcome == test.CommandOutcome.Exited && served.ExitStatus == 0 && served.Stdout == "0\n",
+	"case " + mode + " TLS server failed:\n" + served.Stdout + served.Stderr)
+	return served
+}
+
 // Case 8601: GET exposes the undecoded path and query and may return HTML.
 fn TestM86Case8601RequestAndResponseShape() { generic("8601")}
 
@@ -141,6 +189,9 @@ fn TestM86Case8612NetworkAuthority() {
 	fixture_support.Require(denied.Outcome == test.CommandOutcome.Exited && denied.ExitStatus == 0 && denied.Stdout == "1\n",
 	"Serve did not return Denied: " + denied.Stdout + denied.Stderr)
 }
+
+// Case 8613: a server's memory doesn't grow with the requests it has answered.
+fn TestM86Case8613MemoryStaysBounded() { requireTLSPair("8613", true)}
 
 // Case 8620: values are decoded after splitting; bad escapes and UTF-8 get
 // 400, while a trailing slash and // remain non-matching empty segments.
@@ -403,6 +454,50 @@ fn TestM86Case8677NextSetByPassedFunction() {
 		let result test.CommandResult = fixture_support.Run([] text { "build", "-o", "passed-reject.evb", file}, 1)
 		fixture_support.RequireText(result.Stderr, "catch and translate it inside the callback")
 	}
+}
+
+// Case 8680: normal responses, routing, cookies, streams and one-mebibyte
+// request and response bodies retain their bytes over verified TLS.
+fn TestM86Case8680HTTPSPreservesHTTPFeatures() { requireTLSPair("8680", false)}
+
+// Case 8681: partial, unreadable, malformed, mismatched and encrypted TLS
+// configuration is InvalidConfig before Serve can enter its listening loop.
+fn TestM86Case8681InvalidTLSConfigurationDoesNotListen() {
+	let probe text = tlsStage()
+	fixture_support.WriteText("tls-test-invalid.pem", "not a PEM file\n")
+	let configurations[][] text = [][] text {
+		[] text { "", "tls-test-key.pem"},
+		[] text { "tls-test-cert.pem", ""},
+		[] text { "missing-cert.pem", "tls-test-key.pem"},
+		[] text { "tls-test-invalid.pem", "tls-test-key.pem"},
+		[] text { "tls-test-cert.pem", "tls-test-other-key.pem"},
+		[] text { "tls-test-cert.pem", "tls-test-encrypted-key.pem"},
+	}
+	for var index = 0; index < len(configurations); index ++ {
+		let port text = freePort("tls-client.evb", probe)
+		let result test.CommandResult = test.RunEvWith(test.Command{
+			Args: [] text { "run", "tls-invalid.evb", "--", "127.0.0.1:" + port,
+				configurations[index][0], configurations[index][1]},
+			Environment: [] text { "EV_CAPABILITIES=network"}})
+		fixture_support.Require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 0 && result.Stdout == "0\n",
+		"invalid TLS configuration did not return InvalidConfig:\n" + result.Stdout + result.Stderr)
+	}
+}
+
+// Case 8682: TLS 1.1 is refused while TLS 1.2 and 1.3 both serve HTTP.
+fn TestM86Case8682TLSVersionFloor() { requireTLSPair("8682", false)}
+
+// Case 8683: stalled handshakes, departed and flooding streams, early parser
+// answers, write timeout, SIGPIPE and SIGTERM all remain isolated under TLS.
+fn TestM86Case8683TLSConcurrencyAndShutdown() { requireTLSPair("8683", false)}
+
+// Case 8684: plain HTTP remains available and dyld reports neither TLS
+// library loaded by that server process.
+fn TestM86Case8684PlainHTTPDoesNotLoadTLS() {
+	let served test.CommandResult = requireTLSPair("8684", true)
+	fixture_support.Require(text.Index(served.Stderr, "libssl.48") < 0 &&
+	text.Index(served.Stderr, "libcrypto.46") < 0,
+	"plain HTTP loaded LibreSSL:\n" + served.Stderr)
 }
 
 // Bug 024: an unresolved callback uses the conservative program-wide rule:

@@ -1,0 +1,84 @@
+module main
+use std.authority
+use std.cli
+use std.http
+use std.process
+use std.trace
+
+fn terminate() {
+	let grant, allowed = authority.Request(trace.SystemScope.ProcessExec)
+	if allowed {
+		process.Run(grant, process.Request{ Executable: "/bin/sh", Directory: "/",
+			Args: [] text { "-c", "kill -TERM $PPID"}, Environment: [] text {}, TimeoutMS: 1000,
+			Stdout: process.StreamMode.Discard, Stderr: process.StreamMode.Discard,
+			StdoutBytes: 0, StderrBytes: 0})
+	}
+}
+
+fn stream(state text) -> http.Part{
+	if state == "" { return http.Part{ Body: [] byte("first"), State: "second", WaitMS: 20}}
+	return http.Part{ Body: [] byte("second"), Done: true}
+}
+
+fn quiet(state text) -> http.Part{ return http.Part{ State: state, WaitMS: 1000}}
+
+fn largeStream(state text) -> http.Part{ return http.Part{ Body: make([] byte, 1048576), State: state}}
+
+fn base(request http.Request) -> http.Response{
+	if request.Path == "/terminate" {
+		terminate()
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("bye")}
+	}
+	if request.Path == "/cookie" {
+		let first, firstOK = http.SetCookie(http.Cookie{ Name: "first", Value: "one"})
+		let second, secondOK = http.SetCookie(http.Cookie{ Name: "second", Value: "two", Path: "/"})
+		if ! firstOK || ! secondOK { return http.Response{ Status: 500}}
+		return http.Response{ Status: 200, ContentType: "text/plain",
+			Headers: [] http.Header{ first, second}, Body: [] byte("cookie")}
+	}
+	if request.Path == "/stream" {
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("body"), Next: stream}
+	}
+	if request.Path == "/quiet" {
+		return http.Response{ Status: 200, ContentType: "text/plain", Next: quiet}
+	}
+	if request.Path == "/timeout-stream" {
+		return http.Response{ Status: 200, ContentType: "application/octet-stream", Next: largeStream}
+	}
+	if request.Path == "/delay" {
+		http.Wait(request, 400)
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("delayed")}
+	}
+	if request.Path == "/large" {
+		return http.Response{ Status: 200, ContentType: "application/octet-stream", Body: make([] byte, 1048576)}
+	}
+	if request.Path == "/echo" {
+		return http.Response{ Status: 200, ContentType: "application/octet-stream", Body: request.Body}
+	}
+	return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("page")}
+}
+
+fn route(request http.Request) -> http.Response{
+	return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("route")}
+}
+
+fn main() -> i32 {
+	let args[] text = cli.Args()
+	if len(args) != 3 { return 2}
+	let network, allowed = authority.Request(trace.SystemScope.Network)
+	if ! allowed { return 3}
+	let routed, routesOK = http.Routes(http.Route{ Method: "GET", Pattern: "/", Handle: base},
+	http.Route{ Method: "GET", Pattern: "/route", Handle: route},
+	http.Route{ Method: "GET", Pattern: "/{rest}", Handle: base},
+	http.Route{ Method: "POST", Pattern: "/{rest}", Handle: base})
+	if ! routesOK { return 4}
+	var config http.Config = http.Config{ Address: args[0], MaxRequestBytes: 1048576,
+		MaxResponseBytes: 1048576, MaxConcurrent: 4, ReadTimeoutMS: 300, WriteTimeoutMS: 300,
+		HandlerTimeoutMS: 1000, ShutdownTimeoutMS: 1000}
+	if args[1] != "-" { config.TLS = http.TLSFiles{ Certificate: args[1], Key: args[2]}}
+	let status http.Status = http.Serve(network, config, routed)
+	if status == http.Status.OK{ return 0}
+	if status == http.Status.InvalidConfig{ return 6}
+	if status == http.Status.Unavailable{ return 7}
+	return 8
+}

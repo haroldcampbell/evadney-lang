@@ -124,7 +124,7 @@ every output that way.
 | `Spawn(arguments, environment, directory, input, output, diagnostic, blocked)` | Starts a program in a process group of its own |
 | `Wait(process, block, result)` | A child's end: exit status, signal and peak memory |
 | `Children(process, block, capacity)` | A process's children |
-| `SetPoll(list, slot, file)`, `PollFile(list, slot)`, `PollReady(list, slot)`, `Poll(list, count, milliseconds)` | Waits for several streams |
+| `SetPoll(list, slot, file)`, `SetPollOutput(list, slot, file)`, `PollFile(list, slot)`, `PollReady(list, slot)`, `Poll(list, count, milliseconds)` | Waits for several streams |
 
 ### Network
 

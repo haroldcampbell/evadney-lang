@@ -136,8 +136,8 @@ interface and what a new platform needs.
   program should be an `EV` diagnostic from `ev check`. An `abf3: unsupported`
   message from `ev build` means the checker let something through, and is a bug.
 - **The VM trusts the types.** Values carry no type at run time, so a wrong type
-  that passes the checker can crash the process. The exception is `any`: a value
-  stored in one is boxed with its type's name, which is checked when it is read.
+  that passes the checker can crash the process. An `interface` value is stored
+  with its type's name, which only `typeName` reads. Nothing converts it back.
 - **A generic function has one compiled body**, shared by every type it is used
   with. The body doesn't know its type parameters. What it needs to know, such as
   how to copy a `T`, arrives as hidden arguments (`hiddenParameters`).
@@ -147,7 +147,6 @@ interface and what a new platform needs.
   work out (`requireKnown`), in the toolchain's own sources as in any program.
   `intrinsics.ResultTypes` gives each `raw.` and `native.` function its result
   types, and every new one needs an entry.
-- **The toolchain's own sources use no `any`.** A release test checks this.
 - **The runner is written in the native subset.** `native.` functions reach memory
   directly. An address is an `i64`, and a parameter that also takes a text literal
   uses the constraint `sys.Address`. Its host functions may allocate freely,

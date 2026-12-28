@@ -6,6 +6,34 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M82 · The type `any` is removed
+
+- **Breaking:** `any` is no longer a type. Writing it as one is EV102: `any was
+  removed; use an enum with data, a type parameter or interface`. A variable,
+  function or field may now be called `any`.
+
+  | You had | Write |
+  | --- | --- |
+  | A value that is one of a few types | An enum with data |
+  | A function that works for every type | A type parameter |
+  | `fn log(parts ...any)` | `fn log(parts ...text)`, called with `$"..."` |
+  | An opaque text, record, collection, pointer or function | `interface` |
+
+- **Breaking:** artifacts are generation 9. Rebuild `.evb` files.
+- **Breaking:** `nil` is EV102 for `text`, numbers, `bool`, `char`, enums, fixed
+  arrays and `interface`: `i32 cannot be nil`. So is `nil` where nothing gives it
+  a type, as in `if nil`, `len(nil)` and `[]i32(nil)`.
+- **Fixed:** a `[]Box` is no longer accepted as a `[]interface`, nor the same for
+  arrays, maps, pointers and function results. Reading an element used to crash
+  the process (exit 139). Copy the elements one by one.
+- **Fixed:** a value becomes an `interface` with its type by every route,
+  including `Ok(...)` and generic calls. Some used to crash when read. A generic
+  body can't convert its `T`; convert it in the caller.
+- **Fixed:** `ev check` refuses `interface` as a map key, as `ev build` did.
+- **Faster:** the collector runs when the heap has grown by three quarters, not at
+  a fixed size. The toolchain compiles itself in 3.7 s instead of 6.9 s, and uses
+  up to 420 MB instead of 281 MB.
+
 ## M82 S01 · Every value has a known type
 
 - **Changed:** a value whose type the compiler can't work out is EV102. `nil + 1`

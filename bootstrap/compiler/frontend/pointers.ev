@@ -76,11 +76,8 @@ fn rejectUnchecked(context mut SemanticContext, info ExpressionInfo) {
 
 // checkPointerValue decides whether a value can be stored as the pointer type
 // wanted, and says why not.
-fn checkPointerValue(context mut SemanticContext, wanted text, isNil bool, got ExpressionInfo) -> bool {
-	if isNil {
-		if optionalPointer(wanted) { return true}
-		rejectPointer(mut context, got, nilMessage(context, wanted))
-	} else if got.Type == "any" {
+fn checkPointerValue(context mut SemanticContext, wanted text, got ExpressionInfo) -> bool {
+	if got.Type == "any" {
 		// The box says only that it holds a pointer, not that it may write.
 		if ! writablePointer(wanted) { return true}
 		rejectPointer(mut context, got, "an any value cannot become " + sourceName(context.Unit, wanted) + ", because any does not record write permission")
@@ -215,11 +212,13 @@ fn checkCoalesce(context mut SemanticContext, node mut BodyNode) -> ExpressionIn
 	return result
 }
 
-// checkNilComparison refuses to compare a pointer that is never nil with nil.
+// checkNilComparison refuses to compare a value that is never nil with nil.
 fn checkNilComparison(context mut SemanticContext, left BodyNode, right BodyNode, leftInfo ExpressionInfo, rightInfo ExpressionInfo) {
 	var other ExpressionInfo = leftInfo
 	if nilNode(left) { other = rightInfo}
-	if(nilNode(left) || nilNode(right)) && pointerType(other.Type) && ! optionalPointer(other.Type) && ! other.Narrowed{ rejectPointer(mut context, other, nilMessage(context, other.Type))}
+	// An interface may hold no value yet, and an enum with data has its own rule for ==.
+	let excepted bool = other.Narrowed || other.Type == "interface" || dataEnum(context.Program, other.Type)
+	if ! excepted && (nilNode(left) || nilNode(right)) { checkNil(mut context, other.Type, other)}
 }
 
 // One call cannot name a variable twice where a pointer to it is taken and

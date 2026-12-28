@@ -484,6 +484,8 @@ type BodyNode struct {
 	ConstantIntKnown bool
 	ConstantWide text
 	ResultBranch text
+	// ResultPayload is the type Ok or Err stores its value as.
+	ResultPayload text
 	TypedPropagation bool
 	// Variant is the position of a "variant" value's or match arm's case.
 	Variant i64
@@ -5445,10 +5447,11 @@ fn backingLiteral(node BodyNode, backing text) -> (text, bool) {
 fn checkAssignment(context mut SemanticContext, wanted text, nodes mut []BodyNode, index i64, given ExpressionInfo) -> bool {
 	var got ExpressionInfo = given
 	if erasesWriteCallback(wanted, got.Type) { return false}
+	if index < len(nodes) && nilNode(nodes[index]) { return checkNil(mut context, wanted, got)}
 	if ! checkGenericAny(mut context, wanted, mut nodes, index, got) { return false}
 	if pointerType(got.Type) { got = fixPointerLiteral(mut context, wanted, got)}
 	if pointerType(wanted) && (got.Type == "any" || pointerType(got.Type)) {
-		return checkPointerValue(mut context, wanted, index < len(nodes) && nilNode(nodes[index]), got)
+		return checkPointerValue(mut context, wanted, got)
 	}
 	if got.Literal > 0 {
 		fixLiteral(mut context, got.Literal, wanted, got.Start, 0)
@@ -5473,6 +5476,7 @@ fn checkAssignment(context mut SemanticContext, wanted text, nodes mut []BodyNod
 				return false
 			}
 			nodes[index].ResultBranch = constructor.Operands[0].Token.Value
+			nodes[index].ResultPayload = expected
 			return true
 		}
 		if concreteInteger(wanted) || context.IntegerTypes[wanted] || got.Type == "wide-number" {
@@ -5481,6 +5485,7 @@ fn checkAssignment(context mut SemanticContext, wanted text, nodes mut []BodyNod
 		if concreteInteger(wanted) && wanted != "byte" && got.Type == "any" { nodes[index].FixedCast = fixedWidth(wanted)}
 	}
 	if assignable(wanted, got.Type) || widensEnum(context.Program, wanted, got.Type) { return true}
+	rejectInnerInterface(mut context, wanted, got)
 	if ! hasPrefix(wanted, "enum:") || index >= len(nodes) { return false}
 	let declared EnumInfo = context.Program.Enums[wanted]
 	if declared.Backing == "" { return false}
@@ -7859,6 +7864,8 @@ fn requireMutable(context mut SemanticContext, expression ExpressionInfo) {
 fn sameElement(wanted text, got text) -> bool {
 	if wanted == got { return true}
 	if pointerType(wanted) && pointerType(got) { return pointerMark(wanted) == pointerMark(got) && sameElement(PointerTarget(wanted), PointerTarget(got))}
+	// A box inside names its type and other values do not (M82-IFC-01).
+	if boxedType(wanted) || boxedType(got) { return false}
 	return assignable(wanted, got) && !(concreteInteger(wanted) && concreteInteger(got))
 }
 

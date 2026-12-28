@@ -1,0 +1,36 @@
+module compiler.frontend
+use compiler.diagnostics
+
+// acceptsNil reports whether a variable of a type can be empty (M82-NIL-01):
+// an optional pointer, slice, map, function or record.
+fn acceptsNil(context SemanticContext, type text) -> bool {
+	if type == "any" || type == "" { return true}
+	if primitive(type) || type == "number" || hasPrefix(type, "enum:") || hasPrefix(type, "Result<") || type == "result-constructor" { return false}
+	if pointerType(type) { return optionalPointer(type)}
+	if fixedArrayLength(type) > 0 || dataEnum(context.Program, type) { return false}
+	return mentionedParameter(context.Function, type) != type
+}
+
+// checkNil rejects nil where a value of a type that is never empty is wanted.
+fn checkNil(context mut SemanticContext, wanted text, got ExpressionInfo) -> bool {
+	if acceptsNil(context, wanted) { return true}
+	var name text = sourceName(context.Unit, wanted)
+	// A variable declared from a literal alone is an i32.
+	if wanted == "number" { name = "i32"}
+	var message text = name + " cannot be nil"
+	if pointerType(wanted) { message = nilMessage(context, wanted)}
+	rejectType(mut context, got, message, diagnostics.Detail{ Kind: "type.nil", Expected: wanted})
+	return false
+}
+
+// boxedType reports a type whose values name their own type when stored.
+fn boxedType(type text) -> bool { return type == "interface" || type == "any"}
+
+// rejectInnerInterface explains why a slice of one type is not a slice of
+// interface: its elements are stored without their type (M82-IFC-01).
+fn rejectInnerInterface(context mut SemanticContext, wanted text, got ExpressionInfo) {
+	if wanted == "[]interface" && hasPrefix(got.Type, "[]") && referenceType(got.Type[2:]) {
+		rejectType(mut context, got, "cannot use " + sourceName(context.Unit, got.Type) + " as []interface; copy the elements one by one",
+		diagnostics.Detail{ Kind: "type.interface", Expected: wanted, Actual: got.Type})
+	}
+}

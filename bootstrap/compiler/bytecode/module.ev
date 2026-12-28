@@ -3042,7 +3042,9 @@ fn resultValue(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	let saved i64 = e.Next
 	let payload i64 = temp(mut e)
 	// The payload is stored, so a record read from a place is copied (M70).
-	if storedPlace(e, node.Operands[1]) {
+	if isInterface(node.ResultPayload) {
+		if ! storeAs(mut e, node.Operands[1], node.ResultPayload, payload) { return false}
+	} else if storedPlace(e, node.Operands[1]) {
 		if ! storeAs(mut e, node.Operands[1], known(mut e, node.Operands[1]), payload) { return false}
 	} else if ! into(mut e, node.Operands[1], payload) { return false}
 	let flag i64 = temp(mut e)
@@ -4200,7 +4202,7 @@ fn argumentType(e mut Emitter, function frontend.FunctionInfo, callee frontend.B
 	let declared text = function.Params[index].Type
 	if len(callee.Checked.TypeBindings) == 0 { return declared}
 	let bound text = frontend.BoundType(declared, callee.Checked.TypeBindings)
-	if isAny(e, bound) || boxed(mut e, argument) { return bound}
+	if isAny(e, bound) || isInterface(bound) || boxed(mut e, argument) { return bound}
 	return declared
 }
 

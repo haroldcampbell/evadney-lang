@@ -1,0 +1,77 @@
+module m82NilAndInterface
+use std.test
+use fixture_support
+
+// M82 S02: nil belongs to the types that can be empty, and a value becomes an
+// interface with its type by every route or not at all.
+
+fn refuses(declarations text, body text, message text) {
+	fixture_support.WriteText("refused.ev", "module main\nuse std.cli\n" + declarations + "\nfn main() -> i32 {\n" + body + "\nreturn 0\n}\n")
+	let commands[] text = [] text { "check", "build"}
+	for var index = 0; index < len(commands); index ++ {
+		let result test.CommandResult = test.RunEv([] text { commands[index], "refused.ev"})
+		fixture_support.Require(result.ExitStatus == 1, commands[index] + " accepted:\n" + declarations + "\n" + body)
+		fixture_support.RequireText(result.Stderr, "EV102: " + message)
+	}
+}
+
+fn prints(declarations text, body text, wanted text) {
+	fixture_support.WriteText("known.ev", "module main\nuse std.cli\nuse std.bits\n" + declarations + "\nfn main() -> i32 {\n" + body + "\nreturn 0\n}\n")
+	fixture_support.Run([] text { "build", "-o", "known.evb", "known.ev"}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", "known.evb"}, 0)
+	fixture_support.Require(ran.Stdout == wanted + "\n0\n", body + ":\n" + ran.Stdout + "\nexpected:\n" + wanted)
+	test.Assert(raw.Remove("known.evb"))
+}
+
+fn declarations() -> text {
+	return "type Box struct { N i64 }\ntype Color enum { Red Green }\ntype Res enum { None Some(v interface) }\nfn id<T>(x T) -> T { return x }\nfn show(x interface) { cli.Out(typeName(x) + \" \") }\n"
+}
+
+fn TestM82Case8220NilAllowed() {
+	prints(declarations() + "", "let p ?*Box = nil\nlet s []i32 = nil\nlet m map[text]i32 = nil\nlet f fn(i32) -> i32 = nil\nlet b Box = nil\nvar i interface\ncli.Out($\"${p == nil} ${len(s)} ${len(m)} ${f == nil} ${b == nil} ${i == nil}\\n\")", "true 0 0 true true true")
+}
+
+fn TestM82Case8221NilRefused() {
+	refuses(declarations() + "", "let x i32 = nil", "i32 cannot be nil")
+	refuses(declarations() + "", "let x u8 = nil", "byte cannot be nil")
+	refuses(declarations() + "", "let x text = nil", "text cannot be nil")
+	refuses(declarations() + "", "let x bool = nil", "bool cannot be nil")
+	refuses(declarations() + "", "let x byte = nil", "byte cannot be nil")
+	refuses(declarations() + "", "let x char = nil", "char cannot be nil")
+	refuses(declarations() + "", "let x Res = nil", "Res cannot be nil")
+	refuses(declarations() + "", "let x interface = nil", "interface cannot be nil")
+	refuses(declarations() + "", "let x *Box = nil", "*Box cannot be nil")
+	refuses(declarations() + "", "let x [2]i32 = nil", "[2]i32 cannot be nil")
+	refuses(declarations() + "", "let x Result<i32, text> = nil", "Result<i32,text> cannot be nil")
+	refuses(declarations() + "fn f<T>() -> T { return nil }", "let x = f<i32>()", "T cannot be nil")
+	refuses(declarations() + "fn f(x i32) {}", "f(nil)", "i32 cannot be nil")
+	refuses(declarations() + "", "let xs = []text{\"a\", (nil)}", "text cannot be nil")
+	refuses(declarations() + "", "let b = Box{N: nil}", "i64 cannot be nil")
+	refuses(declarations() + "", "var n = 1\nn = nil", "i32 cannot be nil")
+	refuses(declarations() + "", "let s = \"a\"\nif s == nil { cli.Out(s) }", "text cannot be nil")
+}
+
+fn TestM82Case8230InnerTypes() {
+	refuses(declarations() + "", "let xs []interface = []Box{Box{N: 1}}", "cannot use []main.Box as []interface; copy the elements one by one")
+	refuses(declarations() + "", "let xs [1]interface = [1]Box{Box{N: 1}}", "cannot use [1]main.Box as [1]interface")
+	refuses(declarations() + "", "let xs map[text]interface = map[text]Box{\"a\": Box{N: 1}}", "cannot use map[text]main.Box as map[text]interface")
+	refuses(declarations() + "", "var b = Box{N: 1}\nlet x *interface = &b", "cannot use ")
+	refuses(declarations() + "fn make1(b Box) -> Box { return b }", "let f fn(Box) -> interface = make1", "cannot use fn(main.Box)->(main.Box) as fn(main.Box)->(interface)")
+	refuses(declarations() + "", "let xs []any = []i64{1}", "cannot use []i64 as []any")
+	refuses(declarations() + "", "let xs []i64 = []any{1}", "cannot use []any as []i64")
+}
+
+fn TestM82Case8231InterfaceRoutes() {
+	prints(declarations() + "", "var x interface = \"a\"\nshow(x)\nx = Box{N: 1}\nshow(x)\nshow(Box{N: 1})\ncli.Out(\"\\n\")", "text Box Box ")
+	prints(declarations() + "type H struct { V interface }\nfn f() -> interface { return Box{N: 1} }", "let h = H{V: Box{N: 1}}\nshow(h.V)\nshow(f())\ncli.Out(\"\\n\")", "Box Box ")
+	prints(declarations() + "", "var xs = []interface{Box{N: 1}}\nxs = append(xs, Box{N: 1})\nxs[0] = \"t\"\nlet m = map[text]interface{\"a\": Box{N: 1}}\nshow(xs[0])\nshow(xs[1])\nshow(m[\"a\"])\ncli.Out(\"\\n\")", "text Box Box ")
+	prints(declarations() + "fn f() -> Result<interface, text> { let b = Box{N: 1}\nreturn (Ok(b)) }\nfn g() -> Result<i32, interface> { return Err(Box{N: 1}) }", "match f() { Ok(v) { show(v) } Err(_) {} }\nmatch g() { Ok(_) {} Err(v) { show(v) } }\ncli.Out(\"\\n\")", "Box Box ")
+	prints(declarations() + "", "match Res.Some(Box{N: 1}) { None {} Some(v) { show(v) } }\nshow(id<interface>(Box{N: 1}))\ncli.Out(\"\\n\")", "Box Box ")
+	prints(declarations() + "fn first<T>(x T, y T) -> T { return y }", "let i interface = \"a\"\nshow(first(i, Box{N: 1}))\ncli.Out(\"\\n\")", "Box ")
+}
+
+fn TestM82Case8232GenericBodies() {
+	refuses(declarations() + "fn f<T>(x T) -> interface { return x }", "show(f(1))", "T cannot become an interface value in a generic function, which does not know T; convert it in the caller")
+	refuses(declarations() + "fn f<T>(x []T) -> interface { return x }", "show(f([]i32{1}))", "[]T cannot become an interface value in a generic function, which does not know T; convert it in the caller")
+	refuses(declarations() + "fn f<T>(x *T) { show(x) }", "var n = 1\nf(&n)", "*T cannot become an interface value in a generic function, which does not know T; convert it in the caller")
+}

@@ -14,9 +14,9 @@ fn checkGenericAny(context mut SemanticContext, wanted text, nodes mut []BodyNod
 	if len(context.Function.TypeParameters) == 0 || context.Program.NativeSubset{ return true}
 	let given text = normalizeType(got.Type)
 	let stored text = normalizeType(wanted)
-	if given == stored || given != "any" && stored != "any" { return true}
+	if given == stored || given != "any" && ! boxedType(stored) { return true}
 	var type text = stored
-	if stored == "any" { type = given}
+	if boxedType(stored) { type = given}
 	let parameter text = mentionedParameter(context.Function, type)
 	if parameter == "" { return true}
 	if given == "any" && len(nodes) > 0 {
@@ -26,7 +26,7 @@ fn checkGenericAny(context mut SemanticContext, wanted text, nodes mut []BodyNod
 	}
 	let name text = sourceName(context.Unit, type)
 	var message text = "an any value cannot become " + name
-	if stored == "any" { message = name + " cannot become an any value"}
+	if boxedType(stored) { message = name + " cannot become an " + stored + " value"}
 	message += " in a generic function, which does not know " + parameter + "; convert it in the caller"
 	rejectType(mut context, got, message, diagnostics.Detail{ Kind: "type.generic-any", Expected: wanted, Actual: got.Type})
 	return false

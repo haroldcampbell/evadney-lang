@@ -510,7 +510,7 @@ fn TestM61PortableAPIPolicy() {
 
 fn TestM61LibraryCapabilitiesAndStorePolicy() {
 	stageLegacyFixture("m73-scope-tracing/adapted/m67-read-only-slice-parameters/adapted/m61/main.ev", "library/main.ev")
-	stageLegacyFixture("m61/619-library/raw-containment.ev", "library/raw-containment.ev")
+	stageLegacyFixture("m86-http-server/adapted/m61/619-library/raw-containment.ev", "library/raw-containment.ev")
 	stageLegacyFixture("m73-scope-tracing/adapted/m61/619-library/store-policy.ev", "library/store-policy.ev")
 	stageLegacyFixture("m61/619-library/modules.txt", "library/modules.txt")
 	run([] text { "build", "-o", "library.evb", "library/main.ev"}, [] text {}, 0)

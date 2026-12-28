@@ -1,0 +1,44 @@
+// Adapted from testdata/m5/service/src/main.ev for M86: Serve's former
+// JSON policy is now selected explicitly with http.JSONOnly.
+module main
+use std.authority
+use std.cli
+use std.http
+use std.process
+use std.trace
+
+fn terminate() {
+	let grant, allowed = authority.Request(trace.SystemScope.ProcessExec)
+	if allowed {
+		process.Run(grant, process.Request{ Executable: "/bin/sh", Directory: "/",
+			Args: [] text { "-c", "kill -TERM $PPID"}, Environment: [] text {}, TimeoutMS: 1000,
+			Stdout: process.StreamMode.Discard, Stderr: process.StreamMode.Discard,
+			StdoutBytes: 0, StderrBytes: 0})
+	}
+}
+
+fn handle(request http.Request) -> http.Response{
+	if request.Path == "/terminate" {
+		terminate()
+		return http.Response{ Status: 200, Body: [] byte(`{"done":true}`)}
+	}
+	if text(request.Body) == `"slow"` {
+		if ! http.Wait(request, 5000) {
+			return http.Response{ Status: 503, Body: [] byte(`{"error":"cancelled"}`)}
+		}
+	}
+	return http.Response{ Status: 200, Body: request.Body}
+}
+
+fn main() -> i32 {
+	let args[] text = cli.Args()
+	if len(args) != 1 { return 2}
+	let network, allowed = authority.Request(trace.SystemScope.Network)
+	if ! allowed { return 3}
+	let config http.Config = http.Config{ Address: args[0], MaxRequestBytes: 256,
+		MaxResponseBytes: 256, MaxConcurrent: 16, HandlerTimeoutMS: 150,
+		ShutdownTimeoutMS: 300}
+	if http.Serve(network, config, http.JSONOnly(handle)) != http.Status.OK{ return 4}
+	cli.Out(http.MetricsJSON())
+	return 0
+}

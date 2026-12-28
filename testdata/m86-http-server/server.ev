@@ -1,0 +1,95 @@
+module main
+use std.authority
+use std.cli
+use std.http
+use std.process
+use std.trace
+
+fn terminate() {
+	let grant, allowed = authority.Request(trace.SystemScope.ProcessExec)
+	if allowed {
+		process.Run(grant, process.Request{ Executable: "/bin/sh", Directory: "/",
+			Args: [] text { "-c", "kill -TERM $PPID"}, Environment: [] text {}, TimeoutMS: 1000,
+			Stdout: process.StreamMode.Discard, Stderr: process.StreamMode.Discard,
+			StdoutBytes: 0, StderrBytes: 0})
+	}
+}
+
+fn handle(request http.Request, marker text) -> http.Response{
+	if request.Path == "/terminate" {
+		terminate()
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("done")}
+	}
+	if request.Path == "/a" && request.Query == "b=c" && request.Method == "GET" {
+		return http.Response{ Status: 200, ContentType: "text/html; charset=utf-8",
+			Body: [] byte("<h1>/a?b=c</h1>")}
+	}
+	if request.Path == "/headers" {
+		let length, foundLength = http.HeaderValue(request, "CONTENT-LENGTH")
+		let host, foundHost = http.HeaderValue(request, "host")
+		if foundLength && foundHost {
+			return http.Response{ Status: 200, ContentType: "text/plain",
+				Body: [] byte(length + "|" + host + "|" + text(request.Body))}
+		}
+	}
+	if request.Path == "/body" {
+		return http.Response{ Status: 200, ContentType: "application/octet-stream", Body: request.Body}
+	}
+	if request.Path == "/method" {
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte(request.Method)}
+	}
+	if request.Path == "/slow" {
+		raw.AtomicWrite(marker, [] byte("ready"))
+		http.Wait(request, 300)
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("slow")}
+	}
+	if request.Path == "/inject" {
+		return http.Response{ Status: 200, ContentType: "text/plain",
+			Headers: [] http.Header{ http.Header{ Name: "X-Test", Value: "ok\r\nX-Evil: yes"}},
+			Body: [] byte("unsafe")}
+	}
+	if request.Path == "/empty-header" {
+		return http.Response{ Status: 200, ContentType: "text/plain",
+			Headers: [] http.Header{ http.Header{ Name: "", Value: "x"}}, Body: [] byte("unsafe")}
+	}
+	if request.Path == "/bad-header-token" {
+		return http.Response{ Status: 200, ContentType: "text/plain",
+			Headers: [] http.Header{ http.Header{ Name: "Bad Header", Value: "x"}}, Body: [] byte("unsafe")}
+	}
+	if request.Path == "/transfer-header" {
+		return http.Response{ Status: 200, ContentType: "text/plain",
+			Headers: [] http.Header{ http.Header{ Name: "Transfer-Encoding", Value: "chunked"}}, Body: [] byte("unsafe")}
+	}
+	if request.Path == "/content-type-header" {
+		return http.Response{ Status: 200, ContentType: "text/plain",
+			Headers: [] http.Header{ http.Header{ Name: "Content-Type", Value: "text/html"}}, Body: [] byte("unsafe")}
+	}
+	if request.Path == "/head" {
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("hello")}
+	}
+	if request.Path == "/large" {
+		return http.Response{ Status: 200, ContentType: "application/octet-stream",
+			Body: make([] byte, 1048576)}
+	}
+	return http.Response{ Status: 299, ContentType: "text/plain", Body: [] byte("handler_called")}
+}
+
+fn markerPath(args[] text) -> text {
+	if len(args) == 2 { return args[1]}
+	return "slow.marker"
+}
+
+fn main() -> i32 {
+	let args[] text = cli.Args()
+	if len(args) < 1 || len(args) > 2 { return 2}
+	let marker text = markerPath(args[:])
+	let network, allowed = authority.Request(trace.SystemScope.Network)
+	if ! allowed { return 1}
+	let status http.Status = http.Serve(network, http.Config{ Address: args[0], MaxRequestBytes: 64,
+		MaxResponseBytes: 1048576, MaxConcurrent: 2, ReadTimeoutMS: 150,
+		HandlerTimeoutMS: 1000, ShutdownTimeoutMS: 1000}, fn(request http.Request) -> http.Response{
+		return handle(request, marker)
+	})
+	if status == http.Status.OK{ return 0}
+	return 4
+}

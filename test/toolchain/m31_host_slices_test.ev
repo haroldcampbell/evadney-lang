@@ -15,6 +15,16 @@ fn TestM31Case3106ChildInputAndCancellation() {
 	result.Stdout == "stdin and cancellation verified\n" && result.Stderr == "", result.Stderr)
 }
 
+fn TestM31Case3107HTTPClient() {
+	fixture_support.Stage("m86-http-server/m31-http-client.ev", "http-client.ev")
+	fixture_support.Run([] text { "build", "-o", "http-client.evb", "http-client.ev"}, 0)
+	let result test.CommandResult = test.RunEvWith(test.Command{
+		Args: [] text { "run", "http-client.evb", "--", "http://127.0.0.1:1", "denied"},
+		Environment: [] text { "EV_CAPABILITIES=network"}})
+	fixture_support.Require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 0 &&
+	result.Stdout == "HTTP client outcomes verified\n" && result.Stderr == "", result.Stdout + result.Stderr)
+}
+
 fn TestM31Case3109EntropyRequiresScope() {
 	let grant authority.Capability = authority.Capability{ Scope: trace.SystemScope.CryptoRandom, Token: "invalid"}
 	let value, status = crypto.Random(grant, 16)

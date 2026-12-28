@@ -1,0 +1,113 @@
+module m86HTTPServer
+use std.test
+use std.text
+use fixture_support
+
+fn stage() -> text {
+	fixture_support.Stage("m86-http-server/server.ev", "server.ev")
+	fixture_support.Stage("m86-http-server/client.ev", "client.ev")
+	fixture_support.Stage("m86-http-server/probe.pl", "probe.pl")
+	fixture_support.Run([] text { "build", "-o", "server.evb", "server.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "client.evb", "client.ev"}, 0)
+	return raw.TestFixtureRoot(".") + "/probe.pl"
+}
+
+fn freePort(client text, probe text) -> text {
+	let result test.CommandResult = test.RunEvWith(test.Command{
+		Args: [] text { "run", client, "--", probe, "port", "0"},
+		Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	let port text = text.Trim(result.Stdout)
+	let number, parsed = text.ParseI64(port)
+	fixture_support.Require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 0 &&
+	parsed == text.ParseI64Status.Ok && number > 0 && number <= 65535,
+	"could not allocate a loopback port: " + result.Stdout + result.Stderr)
+	return port
+}
+
+fn pair(server text, client text, probe text, mode text, marker text) {
+	let port text = freePort(client, probe)
+	var clientArgs[] text = [] text { "run", client, "--", probe, mode, port}
+	if marker != "" { clientArgs = append(clientArgs, marker)}
+	var serverArgs[] text = [] text { "run", server, "--", "127.0.0.1:" + port}
+	if server == "server.evb" && marker != "" { serverArgs = append(serverArgs, marker)}
+	let served, probed = test.RunEvPair(
+	test.Command{ Args: serverArgs,
+		Environment: [] text { "EV_CAPABILITIES=network,process.exec"}},
+	test.Command{ Args: clientArgs, Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	fixture_support.Require(probed.Outcome == test.CommandOutcome.Exited && probed.ExitStatus == 0 && probed.Stdout == "ok\n",
+	"case " + mode + " probe failed:\n" + probed.Stdout + probed.Stderr)
+	fixture_support.Require(served.Outcome == test.CommandOutcome.Exited && served.ExitStatus == 0,
+	"case " + mode + " server failed:\n" + served.Stdout + served.Stderr)
+}
+
+fn generic(mode text) {
+	let probe text = stage()
+	pair("server.evb", "client.evb", probe, mode, raw.TestFixtureRoot(".") + "/slow.marker")
+}
+
+// Case 8601: GET exposes the undecoded path and query and may return HTML.
+fn TestM86Case8601RequestAndResponseShape() { generic("8601")}
+
+// Case 8602: names are case-insensitive and a body may arrive after its headers.
+fn TestM86Case8602HeaderLookupAndSplitBody() { generic("8602")}
+
+// Case 8603: methods other than POST reach the handler.
+fn TestM86Case8603EveryMethodReachesHandler() { generic("8603")}
+
+// Case 8604: malformed, header-limited and body-limited requests bypass the handler;
+// excessive concurrency is invalid before the runner allocates its poll table.
+fn TestM86Case8604RequestErrorsAndLimits() {
+	let probe text = stage()
+	pair("server.evb", "client.evb", probe, "8604", raw.TestFixtureRoot(".") + "/slow.marker")
+	fixture_support.Stage("m86-http-server/max-concurrent.ev", "max-concurrent.ev")
+	fixture_support.Run([] text { "build", "-o", "max-concurrent.evb", "max-concurrent.ev"}, 0)
+	let port text = freePort("client.evb", probe)
+	let result test.CommandResult = test.RunEvWith(test.Command{
+		Args: [] text { "run", "max-concurrent.evb", "--", "127.0.0.1:" + port},
+		Environment: [] text { "EV_CAPABILITIES=network"}})
+	fixture_support.Require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 0,
+	"excessive MaxConcurrent was not InvalidConfig: " + result.Stdout + result.Stderr)
+}
+
+// Case 8605: unsupported transfer coding and conflicting lengths are refused.
+fn TestM86Case8605UnframedBodiesAreRefused() { generic("8605")}
+
+// Case 8606: a response header cannot inject a second line.
+fn TestM86Case8606ResponseHeaderInjection() { generic("8606")}
+
+// Case 8607: HEAD sends the GET answer's length but no body.
+fn TestM86Case8607HeadSuppressesBody() { generic("8607")}
+
+// Case 8608: the M5 service opts into and retains the former JSON policy.
+fn TestM86Case8608JSONOnlyCompatibility() {
+	let probe text = stage()
+	fixture_support.Stage("m86-http-server/m5-service.ev", "m5-service.ev")
+	fixture_support.Run([] text { "build", "-o", "m5-service.evb", "m5-service.ev"}, 0)
+	pair("m5-service.evb", "client.evb", probe, "8608", "run m5-service.evb")
+	fixture_support.Stage("m86-http-server/3407-boundary-reject.ev", "boundary-reject.ev")
+	fixture_support.Stage("m86-http-server/3407-boundary-translate.ev", "boundary-translate.ev")
+	let rejected test.CommandResult = fixture_support.Run([] text { "build", "-o", "boundary-reject.evb", "boundary-reject.ev"}, 1)
+	fixture_support.RequireText(rejected.Stderr, "catch and translate it inside the callback")
+	fixture_support.Run([] text { "build", "-o", "boundary-translate.evb", "boundary-translate.ev"}, 0)
+	fixture_support.Run([] text { "run", "boundary-translate.evb"}, 0)
+}
+
+// Case 8609: idle and non-reading peers do not delay another complete request.
+fn TestM86Case8609ConnectionsProgressTogether() { generic("8609")}
+
+// Case 8610: an unfinished request is closed at ReadTimeoutMS.
+fn TestM86Case8610ReadDeadline() { generic("8610")}
+
+// Case 8611: SIGTERM closes every open connection and Serve returns OK.
+fn TestM86Case8611SignalShutdown() { generic("8611")}
+
+// Case 8612: the network grant is still checked before listening.
+fn TestM86Case8612NetworkAuthority() {
+	let probe text = stage()
+	let port text = freePort("client.evb", probe)
+	let denied test.CommandResult = test.RunEvWith(test.Command{
+		Args: [] text { "run", "server.evb", "--", "127.0.0.1:" + port},
+		Environment: [] text { "EV_CAPABILITIES="}})
+	fixture_support.Require(denied.Outcome == test.CommandOutcome.Exited && denied.ExitStatus == 0 && denied.Stdout == "1\n",
+	"Serve did not return Denied: " + denied.Stdout + denied.Stderr)
+}

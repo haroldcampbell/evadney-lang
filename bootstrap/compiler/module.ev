@@ -313,7 +313,7 @@ fn compileConfigured(path text, output text, requireEntry bool, testing bool, al
 	var status i64 = 0
 	if options.RecordsAudit && ! requireEntry && ! testing {
 		program, status = frontend.PrepareRecordAudit(input, source, mut policies)
-	} else if shared != nil {
+	} else if shared != nil && len(policies) == 0 {
 		program, status = frontend.PrepareShared(input, source, requireEntry, testing, trace != "", shared)
 	} else if len(policies) == 0 {
 		program, status = frontend.Prepare(input, source, requireEntry, testing, trace != "")

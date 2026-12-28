@@ -32,7 +32,7 @@ fn main() -> i32 {
 		HandlerTimeoutMS: 150,
 		ShutdownTimeoutMS: 300,
 	}
-	if http.Serve(network, config, handle) != http.Status.OK{
+	if http.Serve(network, config, http.JSONOnly(handle)) != http.Status.OK{
 		return 4
 	}
 	cli.Out(http.MetricsJSON())

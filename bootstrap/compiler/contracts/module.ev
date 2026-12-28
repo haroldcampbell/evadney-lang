@@ -687,7 +687,13 @@ fn checkExceptionBoundary(program frontend.FrontProgram, function frontend.Funct
 		if binding == "http.Serve" || binding == "stdlib.http.Serve" { callback = 3}
 		if binding == "process.RunControlled" || binding == "stdlib.process.RunControlled" { callback = 4}
 		if callback > 0 && len(node.Operands) > callback {
-			let operand frontend.BodyNode = node.Operands[callback]
+			var operand frontend.BodyNode = node.Operands[callback]
+			var wrapped bool = true
+			for wrapped && operand.Kind == "call" && len(operand.Operands) > 1 {
+				let wrapper text = operand.Operands[0].Checked.Binding
+				wrapped = wrapper == "http.JSONOnly" || wrapper == "stdlib.http.JSONOnly"
+				if wrapped { operand = operand.Operands[1]}
+			}
 			var scan ExceptionScan = exceptionScan(program)
 			let paths[] text = callbackExceptions(mut scan, operand, mut []frontend.BodyNode{})
 			if len(paths) > 0 {

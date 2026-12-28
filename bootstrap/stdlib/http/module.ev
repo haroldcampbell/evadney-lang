@@ -18,29 +18,45 @@ type Config struct {
 	MaxRequestBytes i64
 	MaxResponseBytes i64
 	MaxConcurrent i64
+	ReadTimeoutMS i64
 	HandlerTimeoutMS i64
 	ShutdownTimeoutMS i64
 }
 
+type Header struct {
+	Name text
+	Value text
+}
+
 type Request struct {
+	Method text
+	Path text
+	Query text
+	Headers[] Header
 	Body[] byte
 	Handle i64
 }
 
 type Response struct {
 	Status i64
+	ContentType text
+	Headers[] Header
 	Body[] byte
 }
 
 type TransportRequest struct {
 	Method text
+	Path text
+	Query text
+	Headers[] Header
 	Body[] byte
 	Handle i64
-	ReadStatus i64
 }
 
 type TransportResponse struct {
 	Status i64
+	ContentType text
+	Headers[] Header
 	Body[] byte
 }
 
@@ -57,32 +73,87 @@ fn Wait(request Request, milliseconds i64) -> bool {
 	return raw.TransportWait(request.Handle, milliseconds)
 }
 
+fn equalHeaderName(left text, right text) -> bool {
+	let loweredLeft, leftOK = text.LowerASCII(left)
+	let loweredRight, rightOK = text.LowerASCII(right)
+	return leftOK && rightOK && loweredLeft == loweredRight
+}
+
+fn HeaderValue(request Request, name text) -> (text, bool) {
+	for var i = 0; i < len(request.Headers); i ++ {
+		if equalHeaderName(request.Headers[i].Name, name) { return request.Headers[i].Value, true}
+	}
+	return "", false
+}
+
+fn validHeaderName(name text) -> bool {
+	if name == "" { return false}
+	for var i = 0; i < len(name); i ++ {
+		let value = name[i]
+		if value >= '0' && value <= '9' || value >= 'A' && value <= 'Z' || value >= 'a' && value <= 'z' { continue}
+		if value != '!' && value != '#' && value != '$' && value != '%' && value != '&' && value != '\'' &&
+		value != '*' && value != '+' && value != '-' && value != '.' && value != '^' && value != '_' &&
+		value != '`' && value != '|' && value != '~' { return false}
+	}
+	return true
+}
+
+fn validResponse(response Response, maximum i64) -> bool {
+	if response.Status < 100 || response.Status > 599 || len(response.Body) > maximum { return false}
+	if text.Index(response.ContentType, "\n") >= 0 || text.Index(response.ContentType, "\r") >= 0 { return false}
+	for var i = 0; i < len(response.Headers); i ++ {
+		let header Header = response.Headers[i]
+		if ! validHeaderName(header.Name) ||
+		text.Index(header.Value, "\n") >= 0 || text.Index(header.Value, "\r") >= 0 { return false}
+		if equalHeaderName(header.Name, "Content-Length") || equalHeaderName(header.Name, "Connection") ||
+		equalHeaderName(header.Name, "Content-Type") || equalHeaderName(header.Name, "Transfer-Encoding") { return false}
+	}
+	return true
+}
+
+fn invalidResponse() -> TransportResponse{
+	return TransportResponse{ Status: 500, ContentType: "application/json", Headers: [] Header{},
+		Body: [] byte(`{"error":"invalid_response"}`)}
+}
+
 fn Serve(capability authority.Capability, config Config, handler fn(Request) -> Response) -> Status{
 	if ! authority.Check(capability, trace.SystemScope.Network) { return Status.Denied}
 	if config.Address == "" || config.MaxRequestBytes <= 0 || config.MaxRequestBytes > 1048576 ||
-	config.MaxResponseBytes <= 0 || config.MaxResponseBytes > 1048576 || config.MaxConcurrent <= 0 ||
+	config.MaxResponseBytes <= 0 || config.MaxResponseBytes > 1048576 ||
+	config.MaxConcurrent <= 0 || config.MaxConcurrent > 1024 ||
+	config.ReadTimeoutMS < 0 || config.ReadTimeoutMS > 300000 ||
 	config.HandlerTimeoutMS <= 0 || config.ShutdownTimeoutMS <= 0 {
 		return Status.InvalidConfig
 	}
 	let transport i64 = raw.HTTPTransport(config, fn(input TransportRequest) -> TransportResponse{
-		if input.Method != "POST" {
-			return TransportResponse{ Status: 405, Body: [] byte(`{"error":"method"}`)}
-		}
-		if input.ReadStatus != 0 {
-			return TransportResponse{ Status: 413, Body: [] byte(`{"error":"request_too_large"}`)}
-		}
-		if ! raw.JSONValid(input.Body) {
-			return TransportResponse{ Status: 400, Body: [] byte(`{"error":"malformed_json"}`)}
-		}
-		let response Response = handler(Request{ Body: input.Body, Handle: input.Handle})
-		if response.Status < 100 || response.Status > 599 || len(response.Body) > config.MaxResponseBytes || ! raw.JSONValid(response.Body) {
-			return TransportResponse{ Status: 500, Body: [] byte(`{"error":"invalid_response"}`)}
-		}
-		return TransportResponse{ Status: response.Status, Body: response.Body}
+		let response Response = handler(Request{ Method: input.Method, Path: input.Path, Query: input.Query,
+			Headers: input.Headers, Body: input.Body, Handle: input.Handle})
+		if ! validResponse(response, config.MaxResponseBytes) { return invalidResponse()}
+		var contentType text = response.ContentType
+		if contentType == "" { contentType = "application/octet-stream"}
+		return TransportResponse{ Status: response.Status, ContentType: contentType,
+			Headers: response.Headers, Body: response.Body}
 	}, capability.Token)
 	if transport == 0 { return Status.OK}
 	if transport == 1 { return Status.Unavailable}
 	return Status.ServeFailed
+}
+
+fn JSONOnly(handler fn(Request) -> Response) -> fn(Request) -> Response{
+	return fn(request Request) -> Response{
+		if request.Method != "POST" {
+			return Response{ Status: 405, ContentType: "application/json", Body: [] byte(`{"error":"method"}`)}
+		}
+		if ! raw.JSONValid(request.Body) {
+			return Response{ Status: 400, ContentType: "application/json", Body: [] byte(`{"error":"malformed_json"}`)}
+		}
+		let response Response = handler(request)
+		if response.Status < 100 || response.Status > 599 || ! raw.JSONValid(response.Body) {
+			return Response{ Status: 500, ContentType: "application/json", Body: [] byte(`{"error":"invalid_response"}`)}
+		}
+		return Response{ Status: response.Status, ContentType: "application/json",
+			Headers: response.Headers, Body: response.Body}
+	}
 }
 
 type ClientOutcome enum {
@@ -95,15 +166,10 @@ type ClientOutcome enum {
 	TransportFailure
 }
 
-type ClientHeader struct {
-	Name text
-	Value text
-}
-
 type ClientRequest struct {
 	URL text
 	Method text
-	Headers[] ClientHeader
+	Headers[] Header
 	Body[] byte
 	ConnectMS i64
 	TimeoutMS i64
@@ -148,7 +214,7 @@ fn validClientRequest(request ClientRequest) -> bool {
 	if len(request.Body) > 1048576 || request.MaxResponseBytes < 0 ||
 	request.MaxResponseBytes > 1048573 || len(request.Headers) > 32 { return false}
 	for var i = 0; i < len(request.Headers); i ++ {
-		let header ClientHeader = request.Headers[i]
+		let header Header = request.Headers[i]
 		if header.Name != "Accept" && header.Name != "Content-Type" { return false}
 		if len(header.Value) > 1024 || ! clientText(header.Value) { return false}
 	}
@@ -172,7 +238,7 @@ fn clientArguments(request ClientRequest) -> [] text {
 		"--max-time", seconds(request.TimeoutMS), "--location", "--max-redirs", text.FormatInt(request.MaxRedirects),
 		"--max-filesize", text.FormatInt(request.MaxResponseBytes), "--write-out", "%{http_code}"}
 	for var i = 0; i < len(request.Headers); i ++ {
-		let header ClientHeader = request.Headers[i]
+		let header Header = request.Headers[i]
 		items = append(items, "--header")
 		items = append(items, header.Name + ": " + header.Value)
 	}

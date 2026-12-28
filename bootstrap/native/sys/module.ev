@@ -433,6 +433,10 @@ fn SetPoll(list i64, slot i64, file i64) {
 	native.StoreU32(word(list, slot), file)
 	native.StoreU32(native.PointerAdd(list, slot * 8 + 4), 1)
 }
+fn SetPollOutput(list i64, slot i64, file i64) {
+	native.StoreU32(word(list, slot), file)
+	native.StoreU32(native.PointerAdd(list, slot * 8 + 4), 4)
+}
 fn PollFile(list i64, slot i64) -> i64 { return native.LoadS32(word(list, slot))}
 fn PollReady(list i64, slot i64) -> bool { return native.LoadU16(native.PointerAdd(list, slot * 8 + 6)) != 0}
 // Poll waits at most milliseconds for a slot and returns how many are ready.
@@ -472,8 +476,8 @@ fn setSocket(file i64, option i64) {
 	native.Call5(function(81, "setsockopt"), native.Untag(file), native.Untag(65535), native.Untag(option), enabled, native.Untag(4))
 	Free(enabled)
 }
-fn Receive(file i64, at i64, count i64) -> i64 { return checkedLong(native.Call4(function(85, "recv"), native.Untag(file), at, native.Untag(count), native.Null()))}
-fn Send(file i64, at i64, count i64) -> i64 { return checkedLong(native.Call4(function(86, "send"), native.Untag(file), at, native.Untag(count), native.Null()))}
+fn Receive(file i64, at i64, count i64) -> i64 { return checkedLong(native.Call4(function(85, "recv"), native.Untag(file), at, native.Untag(count), native.Untag(128)))}
+fn Send(file i64, at i64, count i64) -> i64 { return checkedLong(native.Call4(function(86, "send"), native.Untag(file), at, native.Untag(count), native.Untag(128)))}
 
 // Dynamic libraries, for SQLite and the C interface.
 

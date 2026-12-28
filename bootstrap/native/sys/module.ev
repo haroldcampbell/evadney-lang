@@ -495,6 +495,9 @@ fn setNonblocking(file i64) -> bool {
 }
 fn Receive(file i64, at i64, count i64) -> i64 { return checkedLong(native.Call4(function(85, "recv"), native.Untag(file), at, native.Untag(count), native.Null()))}
 fn Send(file i64, at i64, count i64) -> i64 { return checkedLong(native.Call4(function(86, "send"), native.Untag(file), at, native.Untag(count), native.Null()))}
+// ShutdownWrite sends an orderly end after an early HTTP answer while the
+// runner continues receiving the request bytes that are already in flight.
+fn ShutdownWrite(file i64) -> i64 { return checked(native.Call2(function(91, "shutdown"), native.Untag(file), native.Untag(1)))}
 
 // Dynamic libraries, for SQLite and the C interface.
 

@@ -131,7 +131,7 @@ every output that way.
 | Function | Result |
 | --- | --- |
 | `Listen(host, port)`, `Accept(file)` | A non-blocking listening TCP socket and non-blocking clients |
-| `Receive(file, at, count)`, `Send(file, at, count)` | Reads and writes a client |
+| `Receive(file, at, count)`, `Send(file, at, count)`, `ShutdownWrite(file)` | Reads and writes a client; ends only the sending side |
 
 ### Dynamic libraries
 

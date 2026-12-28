@@ -1,0 +1,13 @@
+// Deliberately emits the three-argument raw.HTTPTransport shape used before
+// M86 S04, so the current runner's compatibility refusal is reproducible
+// without keeping or invoking an old compiler.
+module main
+use std.http
+
+fn handle(request http.TransportRequest) -> http.TransportResponse{
+	return http.TransportResponse{ Status: 200}
+}
+
+fn main() -> i32 {
+	return i32(raw.HTTPTransport(http.Config{}, handle, "old-network-token"))
+}

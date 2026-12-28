@@ -1,0 +1,30 @@
+module main
+use std.authority
+use std.cli
+use std.process
+use std.text
+use std.trace
+
+fn main() -> i32 {
+	let args[] text = cli.Args()
+	if len(args) < 2 || len(args) > 4 { return 2}
+	let grant, allowed = authority.Request(trace.SystemScope.ProcessExec)
+	if ! allowed { return 3}
+	var executable text = "/usr/bin/perl"
+	var childArgs[] text = args[:]
+	if text.HasSuffix(args[0], ".py") {
+		executable = "/usr/bin/python3"
+		childArgs = [] text { [] text { "-I"}..., args[:]...}
+	}
+	let result process.Result = process.Run(grant, process.Request{ Executable: executable, Directory: "/",
+		Args: childArgs, Environment: [] text {}, TimeoutMS: 60000, Stdout: process.StreamMode.Capture,
+		Stderr: process.StreamMode.Capture, StdoutBytes: 4096, StderrBytes: 8192})
+	if result.Outcome != process.Outcome.Exited || ! result.HasExitCode || result.ExitCode != 0 {
+		cli.Err(text(result.Stderr))
+		cli.Exit(4)
+		return 4
+	}
+	cli.Out(text(result.Stdout))
+	cli.Exit(0)
+	return 0
+}

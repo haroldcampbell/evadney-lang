@@ -45,7 +45,7 @@
     {"name":"raw.FSOpen","signature":"(text,bool)->(int,bool)","class":"bounded-os","owner":"filesystem"},
     {"name":"raw.Getenv","signature":"(text)->text","class":"bounded-os","owner":"process-environment"},
     {"name":"raw.Hex","signature":"([]byte)->text","class":"vm","owner":"byte-runtime"},
-    {"name":"raw.HTTPTransport","signature":"(http.Config,fn(http.TransportRequest)->http.TransportResponse,text)->int","class":"opaque-foreign","owner":"http-transport"},
+    {"name":"raw.HTTPTransport","signature":"(http.Config,fn(http.TransportRequest)->http.TransportResponse,fn(text)->http.TransportPart,text)->int","class":"opaque-foreign","owner":"http-transport"},
     {"name":"raw.IORead","signature":"(int,int)->([]byte,bool)","class":"bounded-os","owner":"byte-stream"},
     {"name":"raw.IOWrite","signature":"(int,[]byte)->bool","class":"bounded-os","owner":"byte-stream"},
     {"name":"raw.IsAbs","signature":"(text)->bool","class":"bounded-os","owner":"filesystem"},

@@ -1,0 +1,182 @@
+module main
+use std.authority
+use std.cli
+use std.http
+use std.process
+use std.text
+use std.trace
+
+fn mark(path text, value text) { raw.AtomicWrite(path, [] byte(value))}
+
+fn ordered(state text) -> http.Part{
+	if state == "" { return http.Part{ Body: [] byte("one-"), State: "one"}}
+	if state == "one" { return http.Part{ State: "two"}}
+	return http.Part{ Body: [] byte("two"), Done: true}
+}
+
+fn waiting(marker text) -> fn(text) -> http.Part{
+	return fn(state text) -> http.Part{
+		if state == "" {
+			mark(marker + ".waiting", "ready")
+			return http.Part{ State: "waiting", WaitMS: 750}
+		}
+		mark(marker + ".waited", state)
+		return http.Part{ Body: [] byte("end"), Done: true}
+	}
+}
+
+fn leaving(marker text, label text) -> fn(text) -> http.Part{
+	return fn(state text) -> http.Part{
+		if state == "" {
+			mark(marker + "." + label + ".waiting", "ready")
+			return http.Part{ State: label, WaitMS: 60000}
+		}
+		mark(marker + "." + label + ".again", state)
+		return http.Part{ Body: [] byte("wrong"), Done: true}
+	}
+}
+
+fn halfClosed(marker text) -> fn(text) -> http.Part{
+	return fn(state text) -> http.Part{
+		if state == "" {
+			mark(marker + ".half.waiting", "ready")
+			return http.Part{ State: "half", WaitMS: 50}
+		}
+		return http.Part{ Body: [] byte("end"), Done: true}
+	}
+}
+
+fn quiet(marker text) -> fn(text) -> http.Part{
+	return fn(state text) -> http.Part{
+		if state == "" {
+			mark(marker + ".quiet.waiting", "ready")
+			return http.Part{ State: "quiet", WaitMS: 60000}
+		}
+		mark(marker + ".quiet.again", state)
+		return http.Part{ Done: true}
+	}
+}
+
+fn eofNext(marker text) -> fn(text) -> http.Part{
+	return fn(state text) -> http.Part{
+		mark(marker + ".eof.called", state)
+		return http.Part{ Done: true}
+	}
+}
+
+fn negative(state text) -> http.Part{ return http.Part{ Body: [] byte("bad"), WaitMS: - 1}}
+
+fn oversized(state text) -> http.Part{ return http.Part{ Body: make([] byte, 1048577), Done: true}}
+
+fn backpressure(marker text) -> fn(text) -> http.Part{
+	return fn(state text) -> http.Part{
+		mark(marker + ".backpressure-next", state)
+		return http.Part{ Body: [] byte("wrong"), Done: true}
+	}
+}
+
+fn hugeWait(marker text) -> fn(text) -> http.Part{
+	return fn(state text) -> http.Part{
+		if state == "" {
+			mark(marker + ".huge.waiting", "ready")
+			return http.Part{ State: "huge", WaitMS: 2000000000000000000}
+		}
+		return http.Part{ Done: true}
+	}
+}
+
+fn terminate() {
+	let grant, allowed = authority.Request(trace.SystemScope.ProcessExec)
+	if allowed {
+		process.Run(grant, process.Request{ Executable: "/bin/sh", Directory: "/",
+			Args: [] text { "-c", "kill -TERM $PPID"}, Environment: [] text {}, TimeoutMS: 1000,
+			Stdout: process.StreamMode.Discard, Stderr: process.StreamMode.Discard,
+			StdoutBytes: 0, StderrBytes: 0})
+	}
+}
+
+fn handle(request http.Request, marker text) -> http.Response{
+	if request.Path == "/terminate" {
+		terminate()
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("done")}
+	}
+	if request.Path == "/ordered" {
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("body-"), Next: ordered}
+	}
+	if request.Path == "/head" {
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("hidden"), Next: fn(state text) -> http.Part{
+				mark(marker + ".head-next", state)
+				return http.Part{ Done: true}
+			}}
+	}
+	if request.Path == "/waiting" {
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("start"), Next: waiting(marker)}
+	}
+	if text.HasPrefix(request.Path, "/leave") {
+		let label text = request.Path[1:]
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("start"), Next: leaving(marker, label)}
+	}
+	if request.Path == "/half" {
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("start"), Next: halfClosed(marker)}
+	}
+	if request.Path == "/quiet" {
+		return http.Response{ Status: 200, ContentType: "text/plain", Next: quiet(marker)}
+	}
+	if request.Path == "/flood" {
+		return http.Response{ Status: 200, ContentType: "text/plain", Next: quiet(marker + ".flood")}
+	}
+	if request.Path == "/block" {
+		mark(marker + ".block", "ready")
+		http.Wait(request, 500)
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("block")}
+	}
+	if request.Path == "/eof" {
+		return http.Response{ Status: 200, ContentType: "text/plain", Next: eofNext(marker)}
+	}
+	if request.Path == "/negative" {
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("start"), Next: negative}
+	}
+	if request.Path == "/oversized" {
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("start"), Next: oversized}
+	}
+	if request.Path == "/backpressure" {
+		return http.Response{ Status: 200, ContentType: "application/octet-stream",
+			Body: make([] byte, 1048576), Next: backpressure(marker)}
+	}
+	if request.Path == "/huge-wait" {
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("start"), Next: hugeWait(marker)}
+	}
+	if request.Path == "/invalid-204" {
+		return http.Response{ Status: 204, Next: ordered}
+	}
+	if request.Path == "/invalid-304" {
+		return http.Response{ Status: 304, Next: ordered}
+	}
+	if request.Path == "/stream-length" {
+		return http.Response{ Status: 200, Headers: [] http.Header{ http.Header{ Name: "Content-Length", Value: "1"}}, Next: ordered}
+	}
+	if request.Path == "/stream-transfer" {
+		return http.Response{ Status: 200, Headers: [] http.Header{ http.Header{ Name: "Transfer-Encoding", Value: "chunked"}}, Next: ordered}
+	}
+	if request.Path == "/large" {
+		return http.Response{ Status: 200, ContentType: "application/octet-stream", Body: make([] byte, 1048576)}
+	}
+	if request.Path == "/ordinary" {
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("ordinary")}
+	}
+	return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("ok")}
+}
+
+fn main() -> i32 {
+	let args[] text = cli.Args()
+	if len(args) != 2 { return 2}
+	let network, allowed = authority.Request(trace.SystemScope.Network)
+	if ! allowed { return 3}
+	let status http.Status = http.Serve(network, http.Config{ Address: args[0], MaxRequestBytes: 64,
+		MaxResponseBytes: 1048576, MaxConcurrent: 4, ReadTimeoutMS: 1000, WriteTimeoutMS: 2000,
+		HandlerTimeoutMS: 1000, ShutdownTimeoutMS: 1000}, fn(request http.Request) -> http.Response{
+		return handle(request, args[1])
+	})
+	if status == http.Status.OK{ return 0}
+	return 4
+}

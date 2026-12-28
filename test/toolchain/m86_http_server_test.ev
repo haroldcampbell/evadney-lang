@@ -52,6 +52,29 @@ fn routing(mode text) {
 	pair("route-server.evb", "client.evb", probe, mode, "")
 }
 
+fn streaming(mode text) {
+	let probe text = stage()
+	fixture_support.Stage("m86-http-server/stream-server.ev", "stream-server.ev")
+	fixture_support.Stage("m86-http-server/stream-client.ev", "stream-client.ev")
+	fixture_support.Stage("m86-http-server/stream-probe.pl", "stream-probe.pl")
+	fixture_support.Stage("m86-http-server/stream-flood-probe.py", "stream-flood-probe.py")
+	fixture_support.Run([] text { "build", "-o", "stream-server.evb", "stream-server.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "stream-client.evb", "stream-client.ev"}, 0)
+	let port text = freePort("client.evb", probe)
+	let marker text = raw.TestFixtureRoot(".") + "/stream.marker"
+	var streamProbe text = raw.TestFixtureRoot(".") + "/stream-probe.pl"
+	if mode == "8668" { streamProbe = raw.TestFixtureRoot(".") + "/stream-flood-probe.py"}
+	let served, probed = test.RunEvPair(
+	test.Command{ Args: [] text { "run", "stream-server.evb", "--", "127.0.0.1:" + port, marker},
+		Environment: [] text { "EV_CAPABILITIES=network,process.exec"}},
+	test.Command{ Args: [] text { "run", "stream-client.evb", "--", streamProbe, mode, port, marker},
+		Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	fixture_support.Require(probed.Outcome == test.CommandOutcome.Exited && probed.ExitStatus == 0 && probed.Stdout == "ok\n",
+	"case " + mode + " probe failed:\n" + probed.Stdout + probed.Stderr)
+	fixture_support.Require(served.Outcome == test.CommandOutcome.Exited && served.ExitStatus == 0,
+	"case " + mode + " server failed:\n" + served.Stdout + served.Stderr)
+}
+
 // Case 8601: GET exposes the undecoded path and query and may return HTML.
 fn TestM86Case8601RequestAndResponseShape() { generic("8601")}
 
@@ -190,6 +213,196 @@ fn TestM86Case8642CookieValidation() {
 	fixture_support.Stage("m86-http-server/cookies-invalid.ev", "cookies-invalid.ev")
 	fixture_support.Run([] text { "build", "-o", "cookies-invalid.evb", "cookies-invalid.ev"}, 0)
 	fixture_support.Run([] text { "run", "cookies-invalid.evb"}, 0)
+}
+
+// Case 8660: parts preserve state and order; HTTP/1.1 is chunked, HTTP/1.0
+// closes, HEAD never calls Next, and a missing Next retains the old framing.
+fn TestM86Case8660StreamFramingAndState() { streaming("8660")}
+
+// Case 8661: a waiting stream neither delays an ordinary request nor spins.
+fn TestM86Case8661WaitingStreamConcurrency() { streaming("8661")}
+
+// Case 8662: ordinary and streaming writers time out under demonstrated
+// socket backpressure, and Next waits for the preceding part to be sent.
+fn TestM86Case8662BackpressureAndWriteDeadline() {
+	streaming("8662")
+	let probe text = raw.TestFixtureRoot(".") + "/probe.pl"
+	fixture_support.Stage("m86-http-server/write-timeout-invalid.ev", "write-timeout-invalid.ev")
+	fixture_support.Run([] text { "build", "-o", "write-timeout-invalid.evb", "write-timeout-invalid.ev"}, 0)
+	let port text = freePort("client.evb", probe)
+	let invalid test.CommandResult = test.RunEvWith(test.Command{
+		Args: [] text { "run", "write-timeout-invalid.evb", "--", "127.0.0.1:" + port},
+		Environment: [] text { "EV_CAPABILITIES=network"}})
+	fixture_support.Require(invalid.Outcome == test.CommandOutcome.Exited && invalid.ExitStatus == 0,
+	"invalid WriteTimeoutMS was accepted: " + invalid.Stdout + invalid.Stderr)
+}
+
+// Case 8663: a departed or sending-side-closed stream stops without another
+// Next call, an ordinary response survives a half-close, and a failed part
+// has no terminator.
+fn TestM86Case8663DepartureAndPartFailure() { streaming("8663")}
+
+// Case 8664: several distinct captured Next values and their State survive
+// stress collections, and become unreachable when their streams close.
+fn TestM86Case8664StreamRootsSurviveCollection() {
+	let probe text = stage()
+	fixture_support.Stage("m86-http-server/stream-root-server.ev", "stream-root-server.ev")
+	fixture_support.Stage("m86-http-server/stream-root-probe.pl", "stream-root-probe.pl")
+	fixture_support.Stage("m86-http-server/stream-client.ev", "stream-client.ev")
+	fixture_support.Run([] text { "build", "-o", "stream-root-server.evb", "stream-root-server.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "stream-client.evb", "stream-client.ev"}, 0)
+	let port text = freePort("client.evb", probe)
+	let rootProbe text = raw.TestFixtureRoot(".") + "/stream-root-probe.pl"
+	let served, probed = test.RunEvPair(
+	test.Command{ Args: [] text { "run", "stream-root-server.evb", "--", "127.0.0.1:" + port},
+		Environment: [] text { "EV_CAPABILITIES=network,process.exec", "EV_VM_GC=stress", "EV_VM_HEAP=trace"}},
+	test.Command{ Args: [] text { "run", "stream-client.evb", "--", rootProbe, port},
+		Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	fixture_support.Require(probed.Outcome == test.CommandOutcome.Exited && probed.ExitStatus == 0 && probed.Stdout == "ok\n",
+	"case 8664 probe failed:\n" + probed.Stdout + probed.Stderr)
+	fixture_support.Require(served.Outcome == test.CommandOutcome.Exited && served.ExitStatus == 0 &&
+	text.Index(served.Stderr, "release-check") >= 0 && text.Index(served.Stderr, "live") >= 0,
+	"case 8664 server/root trace failed:\n" + served.Stdout + served.Stderr)
+}
+
+// Case 8665: an oversized part is not finalized, bodyless statuses reject
+// streams, a huge wait does not overflow, and SIGTERM ends it promptly.
+fn TestM86Case8665PartLimitAndShutdown() { streaming("8665")}
+
+// Case 8666 / bug 023: every early 413 survives a complete 3 MiB upload.
+fn TestM86Case8666RefusedUploadKeepsAnswer() { streaming("8666")}
+
+// Proposed case 8667: an EOF that accompanies a quiet stream request drops
+// the stream and releases MaxConcurrent without waiting for another write.
+fn TestM86Case8667QuietStreamEOFReleasesCapacity() { streaming("8667")}
+
+// Proposed case 8668: a peer that continuously sends after its streaming
+// request receives bounded work per event-loop turn and cannot delay others.
+fn TestM86Case8668FloodingStreamCannotMonopolizeServe() { streaming("8668")}
+
+// Proposed case 8669: large and paced request tails cannot reset parser-made
+// 400/413/431/501 answers before the client receives them.
+fn TestM86Case8669EveryEarlyAnswerSurvivesRequestTail() { streaming("8669")}
+
+// Proposed case 8670: every statically visible way to install a throwing
+// Response.Next is refused, including mutation through a helper or function
+// value; an explicit nil remains known-safe.
+fn TestM86Case8670StreamExceptionBoundary() {
+	let refused[] text = [] text {
+		"stream-boundary-reject.ev",
+		"stream-boundary-unknown-reject.ev",
+		"stream-next-assign-reject.ev",
+		"stream-next-helper-reject.ev",
+		"stream-next-positional-reject.ev",
+		"stream-next-holder-reject.ev",
+		"stream-next-slice-reject.ev",
+		"stream-next-map-reject.ev",
+		"stream-next-function-value-reject.ev",
+	}
+	for var i = 0; i < len(refused); i ++ {
+		fixture_support.Stage("m86-http-server/" + refused[i], refused[i])
+		let rejected test.CommandResult = fixture_support.Run([] text { "build", "-o", "stream-boundary-reject.evb", refused[i]}, 1)
+		fixture_support.RequireText(rejected.Stderr, "catch and translate it inside the callback")
+	}
+	fixture_support.Stage("m86-http-server/stream-boundary-translate.ev", "stream-boundary-translate.ev")
+	fixture_support.Run([] text { "build", "-o", "stream-boundary-translate.evb", "stream-boundary-translate.ev"}, 0)
+	fixture_support.Stage("m86-http-server/stream-boundary-unknown-safe.ev", "stream-boundary-unknown-safe.ev")
+	fixture_support.Run([] text { "build", "-o", "stream-boundary-unknown-safe.evb", "stream-boundary-unknown-safe.ev"}, 0)
+	fixture_support.Stage("m86-http-server/stream-next-nil-safe.ev", "stream-next-nil-safe.ev")
+	fixture_support.Run([] text { "build", "-o", "stream-next-nil-safe.evb", "stream-next-nil-safe.ev"}, 0)
+}
+
+// Proposed case 8671: repeated response-producing calls have bounded
+// exception-boundary analysis even at depth 30.
+fn TestM86Case8671StreamBoundaryAnalysisIsBounded() {
+	fixture_support.Stage("m86-http-server/stream-boundary-depth30.ev", "stream-boundary-depth30.ev")
+	fixture_support.Run([] text { "build", "-o", "stream-boundary-depth30.evb", "stream-boundary-depth30.ev"}, 0)
+}
+
+// Proposed case 8672: a pre-S04 raw.HTTPTransport call is rejected with a
+// rebuild diagnostic before the runner reads its shorter argument frame.
+fn TestM86Case8672OldHTTPTransportArtifactIsRefused() {
+	fixture_support.Stage("m86-http-server/old-http-transport.ev", "old-http-transport.ev")
+	fixture_support.Run([] text { "build", "-o", "old-http-transport.evb", "old-http-transport.ev"}, 0)
+	let refused test.CommandResult = fixture_support.Run([] text { "run", "old-http-transport.evb"}, 2)
+	fixture_support.RequireText(refused.Stderr, "rebuild this program with this ev")
+}
+
+// Proposed case 8673: every target in a multiple assignment to Response.Next
+// contributes to the exception answer, including values nested later in it.
+fn TestM86Case8673EveryNextAssignmentIsChecked() {
+	fixture_support.Stage("m86-http-server/stream-next-multitarget-reject.ev", "stream-next-multitarget-reject.ev")
+	let rejected test.CommandResult = fixture_support.Run(
+	[] text { "build", "-o", "stream-next-multitarget-reject.evb", "stream-next-multitarget-reject.ev"}, 1)
+	fixture_support.RequireText(rejected.Stderr, "catch and translate it inside the callback")
+}
+
+// Proposed case 8674 / bug 026: a reachable safe handler with 20,000 call
+// sites is analyzed without mistaking the safety work limit for an exception.
+fn TestM86Case8674LargeSafeHandlerIsAccepted() {
+	var lines[] text = [] text {
+		"module main\nuse std.authority\nuse std.http\nuse std.trace\n\n",
+		"type Elsewhere struct { Message text }\n",
+		"fn safe(n i64) -> i64 { return n}\n",
+		"fn elsewhere() { try { throw Elsewhere{Message: \"caught\"}} catch e Elsewhere { let m = e.Message}}\n",
+		"fn handle(request http.Request) -> http.Response {\n\tvar total i64 = 0\n",
+	}
+	for var index i64 = 0; index < 20000; index ++ {
+		lines = append(lines, "\ttotal += safe(" + raw.Decimal(index) + ")\n")
+	}
+	lines = append(lines, "\treturn http.Response{Status: 200 + total - total}\n}\n" +
+	"fn main() -> i32 { let network, allowed = authority.Request(trace.SystemScope.Network)\n" +
+	"if allowed { let status http.Status = http.Serve(network, http.Config{}, handle)} return 0}\n")
+	let source, joined = text.Join(lines, "", 1048576)
+	fixture_support.Require(joined == text.JoinStatus.Ok, "could not construct the 20,000-line handler")
+	fixture_support.WriteText("boundary-large-safe.ev", source)
+	fixture_support.Run([] text { "build", "-o", "boundary-large-safe.evb", "boundary-large-safe.ev"}, 0)
+}
+
+// Proposed case 8675 / bug 026: direct and mutual safe recursion reaches its
+// least fixed point, while a throw in a mutual cycle reaches either entry.
+fn TestM86Case8675RecursiveExceptionAnswersReachFixedPoint() {
+	fixture_support.Stage("m86-http-server/boundary-recursion-safe.ev", "boundary-recursion-safe.ev")
+	fixture_support.Run([] text { "build", "-o", "boundary-recursion-safe.evb", "boundary-recursion-safe.ev"}, 0)
+	let rejected[] text = [] text {
+		"boundary-mutual-throw-left-reject.ev",
+		"boundary-mutual-throw-right-reject.ev",
+	}
+	for var index = 0; index < len(rejected); index ++ {
+		fixture_support.Stage("m86-http-server/" + rejected[index], rejected[index])
+		let result test.CommandResult = fixture_support.Run([] text { "build", "-o", "recursive-reject.evb", rejected[index]}, 1)
+		fixture_support.RequireText(result.Stderr, "catch and translate it inside the callback")
+	}
+}
+
+// Proposed case 8676: memoized functions retain caught throws, and callback
+// parameters are summarized separately for safe and throwing bindings in
+// either call order.
+fn TestM86Case8676ExceptionCacheKeepsCallContext() {
+	fixture_support.Stage("m86-http-server/boundary-callback-caught-safe.ev", "boundary-callback-caught-safe.ev")
+	fixture_support.Run([] text { "build", "-o", "boundary-callback-caught-safe.evb", "boundary-callback-caught-safe.ev"}, 0)
+	let rejected[] text = [] text {
+		"boundary-callback-safe-bad-reject.ev",
+		"boundary-callback-bad-safe-reject.ev",
+	}
+	for var index = 0; index < len(rejected); index ++ {
+		fixture_support.Stage("m86-http-server/" + rejected[index], rejected[index])
+		let result test.CommandResult = fixture_support.Run([] text { "build", "-o", "callback-reject.evb", rejected[index]}, 1)
+		fixture_support.RequireText(result.Stderr, "catch and translate it inside the callback")
+	}
+	fixture_support.Stage("m86-http-server/stream-boundary-depth30.ev", "stream-boundary-depth30.ev")
+	fixture_support.Run([] text { "build", "-o", "stream-boundary-depth30.evb", "stream-boundary-depth30.ev"}, 0)
+}
+
+// Case 8677: a function passed to a helper can't hide a throwing Next.
+fn TestM86Case8677NextSetByPassedFunction() {
+	let rejected[] text = [] text { "made", "literal", "mutates"}
+	for var index = 0; index < len(rejected); index ++ {
+		let file text = "stream-next-passed-" + rejected[index] + "-reject.ev"
+		fixture_support.Stage("m86-http-server/" + file, file)
+		let result test.CommandResult = fixture_support.Run([] text { "build", "-o", "passed-reject.evb", file}, 1)
+		fixture_support.RequireText(result.Stderr, "catch and translate it inside the callback")
+	}
 }
 
 // Bug 024: an unresolved callback uses the conservative program-wide rule:

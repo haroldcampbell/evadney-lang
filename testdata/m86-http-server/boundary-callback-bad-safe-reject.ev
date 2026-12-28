@@ -1,0 +1,22 @@
+module main
+use std.authority
+use std.http
+use std.trace
+
+type Failure struct { Message text }
+alias type Work = fn() -> i64
+
+fn apply(work Work) -> i64 { return work()}
+fn good() -> i64 { return 0}
+fn bad() -> i64 { throw Failure{ Message: "bad"}}
+
+fn handle(request http.Request) -> http.Response{
+	let first i64 = apply(bad)
+	return http.Response{ Status: 200 + first + apply(good)}
+}
+
+fn main() -> i32 {
+	let network, allowed = authority.Request(trace.SystemScope.Network)
+	if allowed { let status http.Status = http.Serve(network, http.Config{}, handle)}
+	return 0
+}

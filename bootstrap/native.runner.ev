@@ -2563,7 +2563,11 @@ fn hostOutside(vm i64, host i64, entry i64, frame i64) -> bool {
 	if host <= 85 { return advanceJob(vm, host, frame)}
 	if host == 86 { return runFilter(vm, entry, frame)}
 	if host == 87 {
-		if ! tokenGrants(vm, vmPointer(frame, 2), "network") { return returnStatus(frame, 2)}
+		if vmGet(entry, 1) != 4 {
+			vmFail(vm, "raw.HTTPTransport changed; rebuild this program with this ev")
+			return false
+		}
+		if ! tokenGrants(vm, vmPointer(frame, 3), "network") { return returnStatus(frame, 2)}
 		return returnStatus(frame, serveHTTP(vm, entry, frame))
 	}
 	if host == 88 { return foreignInvoke(vm, entry, frame)}
@@ -2650,9 +2654,15 @@ fn superviseFilter(child i64) -> i64 {
 	return 2
 }
 
-// HTTP. A connection is eleven words: file, state (reading, answering or
-// writing), input, output, read start, header end, body length, error
-// status, bytes sent, whether the request was HEAD and header bytes checked.
+// HTTP. A connection is twenty-three kept words: file, state (reading,
+// answering, writing, waiting or discarding), input, output, read start, header end,
+// body length, error status, bytes sent, whether the request was HEAD,
+// header bytes checked, the Next and stream-State root handles, the next
+// WaitMS, wait deadline, whether the request was HTTP/1.0, the Next
+// descriptor, maximum part bytes, last accepted write time, discard
+// total deadline, discarded byte count, whether discard is needed and the
+// discard idle deadline. Heap references live only in the
+// registered roots; this raw block is never assumed to be traced.
 
 // headerEnd is the position after a request's blank line, or -1.
 fn headerEnd(at i64, count i64) -> i64 {
@@ -2749,6 +2759,7 @@ fn parseRequestHeader(connection i64, most i64) -> i64 {
 	let versionStart i64 = secondSpace + 1
 	if firstLine - versionStart != 8 || ! sys.Equal(native.PointerAdd(memory, versionStart), "HTTP/1.1", 8) {
 		if firstLine - versionStart != 8 || ! sys.Equal(native.PointerAdd(memory, versionStart), "HTTP/1.0", 8) { vmSet(connection, 7, 400); return 0}
+		vmSet(connection, 15, 1)
 	}
 	if rawHeaderEqual(memory, firstSpace, "HEAD") { vmSet(connection, 9, 1)}
 	var length i64 = 0
@@ -2794,7 +2805,7 @@ fn parseRequestHeader(connection i64, most i64) -> i64 {
 }
 
 fn newHTTPConnection(file i64) -> i64 {
-	let connection i64 = sys.Allocate(88)
+	let connection i64 = sys.Allocate(23 * 8)
 	if connection == native.Null() { return connection}
 	let input i64 = newBuffer()
 	if input == native.Null() { sys.Free(connection); return native.Null()}
@@ -2806,8 +2817,16 @@ fn newHTTPConnection(file i64) -> i64 {
 	return connection
 }
 
-fn freeHTTPConnection(connection i64) {
+fn dropHTTPStream(vm i64, connection i64) {
+	vmDropHeld(vm, vmGet(connection, 11))
+	vmDropHeld(vm, vmGet(connection, 12))
+	vmSet(connection, 11, 0)
+	vmSet(connection, 12, 0)
+}
+
+fn freeHTTPConnection(vm i64, connection i64) {
 	if connection != native.Null() {
+		dropHTTPStream(vm, connection)
 		sys.Close(vmGet(connection, 0))
 		freeBuffer(vmPointer(connection, 2))
 		freeBuffer(vmPointer(connection, 3))
@@ -2815,8 +2834,8 @@ fn freeHTTPConnection(connection i64) {
 	}
 }
 
-fn removeHTTPConnection(connections i64, index i64) {
-	freeHTTPConnection(listAt(connections, index))
+fn removeHTTPConnection(vm i64, connections i64, index i64) {
+	freeHTTPConnection(vm, listAt(connections, index))
 	let last i64 = listCount(connections) - 1
 	if index != last { listSet(connections, index, listAt(connections, last))}
 	vmSet(connections, 0, last)
@@ -2851,19 +2870,27 @@ fn inspectHTTPConnection(connection i64, most i64) -> i64 {
 // readHTTPConnection and writeHTTPConnection are the only socket I/O for
 // an accepted HTTP connection.
 fn readHTTPConnection(connection i64, most i64) -> bool {
-	let scratch i64 = sys.Allocate(4096)
+	let scratch i64 = sys.Allocate(65536)
 	if scratch == native.Null() { return false}
 	var open bool = true
-	var reading bool = true
-	for reading && vmGet(connection, 1) == 0 {
-		let observed i64 = sys.Receive(vmGet(connection, 0), scratch, 4096)
-		if observed > 0 {
+	// One 64 KiB receive bounds a connection's work in this event-loop turn. This
+	// applies while reading a request, waiting on a stream, and discarding an
+	// early request alike, so an always-readable peer cannot monopolize Serve.
+	let observed i64 = sys.Receive(vmGet(connection, 0), scratch, 65536)
+	if observed > 0 {
+		if vmGet(connection, 1) == 0 {
 			bufferAdd(vmPointer(connection, 2), scratch, observed)
 			inspectHTTPConnection(connection, most)
-		} else if observed == 0 { open = false; reading = false
-		} else if sys.WouldBlock(observed) { reading = false
-		} else { open = false; reading = false}
-	}
+		} else if vmGet(connection, 1) == 4 {
+			vmSet(connection, 20, vmGet(connection, 20) + observed)
+			vmSet(connection, 22, streamDeadline(milliseconds(), 1000))
+			if vmGet(connection, 20) >= 67108864 { open = false}
+		}
+	} else if observed == 0 {
+		// For a stream, EOF means the peer has left. Ordinary responses are
+		// deliberately allowed to finish after the peer half-closes its writes.
+		open = false
+	} else if ! sys.WouldBlock(observed) { open = false}
 	sys.Free(scratch)
 	return open
 }
@@ -2880,8 +2907,44 @@ fn errorHTTPResponse(connection i64, status i64) {
 	bufferValue(reply, vmDecimal(sys.Length(body)))
 	bufferWith(reply, "\r\nConnection: close\r\n\r\n")
 	if vmGet(connection, 9) == 0 { bufferWith(reply, body)}
+	// Parser answers can precede an arbitrarily large request tail. Complete
+	// the answer, half-close our sending side, then drain within fixed limits.
+	vmSet(connection, 21, 1)
 	vmSetPointer(connection, 3, reply)
+	vmSet(connection, 18, milliseconds())
 	vmSet(connection, 1, 2)
+}
+
+fn bufferHex(buffer i64, value i64) {
+	let digits i64 = sys.Allocate(16)
+	var at i64 = 16
+	var rest i64 = value
+	if rest == 0 {
+		at = at - 1
+		native.StoreU8(native.PointerAdd(digits, at), 48)
+	}
+	for rest > 0 {
+		at = at - 1
+		var digit i64 = rest - rest / 16 * 16
+		if digit < 10 { digit = digit + 48} else { digit = digit + 87}
+		native.StoreU8(native.PointerAdd(digits, at), digit)
+		rest = rest / 16
+	}
+	bufferAdd(buffer, native.PointerAdd(digits, at), 16 - at)
+	sys.Free(digits)
+}
+
+fn bufferHTTPPart(connection i64, output i64, body i64) -> i64 {
+	if vmLength(body) == 0 { return 0}
+	if vmGet(connection, 15) != 0 {
+		bufferAdd(output, bytesAt(body), vmLength(body))
+		return 0
+	}
+	bufferHex(output, vmLength(body))
+	bufferWith(output, "\r\n")
+	bufferAdd(output, bytesAt(body), vmLength(body))
+	bufferWith(output, "\r\n")
+	return 0
 }
 
 fn requestHeaders(memory i64, end i64) -> i64 {
@@ -2906,7 +2969,7 @@ fn requestHeaders(memory i64, end i64) -> i64 {
 	return headers
 }
 
-fn answerHTTPConnection(vm i64, entry i64, frame i64, connection i64) -> i64 {
+fn answerHTTPConnection(vm i64, entry i64, frame i64, connection i64, most i64) -> i64 {
 	let status i64 = vmGet(connection, 7)
 	if status != 0 { errorHTTPResponse(connection, status); return 0}
 	let input i64 = vmPointer(connection, 2)
@@ -2937,6 +3000,7 @@ fn answerHTTPConnection(vm i64, entry i64, frame i64, connection i64) -> i64 {
 	var content i64 = native.Null()
 	var contentType i64 = native.Null()
 	var headers i64 = native.Null()
+	var next i64 = native.Null()
 	if vmCallback(vm, descriptor, vmPointer(frame, 1), request, answer) {
 		let response i64 = vmPointer(answer, 0)
 		let reply i64 = callbackType(vm, descriptor, 1)
@@ -2945,6 +3009,7 @@ fn answerHTTPConnection(vm i64, entry i64, frame i64, connection i64) -> i64 {
 			content = vmPointer(response, fieldPlace(reply, "Body"))
 			contentType = vmPointer(response, fieldPlace(reply, "ContentType"))
 			headers = vmPointer(response, fieldPlace(reply, "Headers"))
+			next = vmPointer(response, fieldPlace(reply, "Next"))
 		}
 	} else { nameCallbackFailure(vm, "HTTP transport")}
 	sys.Free(answer)
@@ -2962,36 +3027,131 @@ fn answerHTTPConnection(vm i64, entry i64, frame i64, connection i64) -> i64 {
 		bufferWith(reply, ": ")
 		bufferAdd(reply, textAt(vmPointer(header, 2)), vmLength(vmPointer(header, 2)))
 	}
-	bufferWith(reply, "\r\nContent-Length: ")
 	var size i64 = vmLength(content)
 	if fallback { size = 19}
-	bufferValue(reply, vmDecimal(size))
-	bufferWith(reply, "\r\nConnection: close\r\n\r\n")
-	if vmGet(connection, 9) == 0 {
+	let streamHeaders bool = next != native.Null()
+	let streaming bool = streamHeaders && vmGet(connection, 9) == 0
+	if streamHeaders {
+		if vmGet(connection, 15) == 0 { bufferWith(reply, "\r\nTransfer-Encoding: chunked")}
+		bufferWith(reply, "\r\nConnection: close\r\n\r\n")
+	} else {
+		bufferWith(reply, "\r\nContent-Length: ")
+		bufferValue(reply, vmDecimal(size))
+		bufferWith(reply, "\r\nConnection: close\r\n\r\n")
+	}
+	if vmGet(connection, 9) == 0 && ! streamHeaders {
 		if fallback { bufferWith(reply, `{"error":"handler"}`)
 		} else { bufferAdd(reply, bytesAt(content), vmLength(content))}
 	}
+	if streaming {
+		bufferHTTPPart(connection, reply, content)
+		vmSet(connection, 11, vmHold(vm, next))
+		vmSet(connection, 16, native.Tag(describedBy(vm, argumentCode(entry, 2))))
+		vmSet(connection, 17, most)
+	}
 	vmSetPointer(connection, 3, reply)
+	vmSet(connection, 18, milliseconds())
 	vmSet(connection, 1, 2)
 	return 0
 }
 
-fn writeHTTPConnection(connection i64) -> bool {
+fn streamDeadline(now i64, wait i64) -> i64 {
+	if wait > 2305843009213693951 - now { return 2305843009213693951}
+	return now + wait
+}
+
+fn answerHTTPPart(vm i64, connection i64) -> bool {
+	let answer i64 = sys.Allocate(8)
+	if answer == native.Null() { return false}
+	var state i64 = textOf("")
+	if vmGet(connection, 12) > 0 { state = vmHeld(vm, vmGet(connection, 12))}
+	let descriptor i64 = native.Untag(vmGet(connection, 16))
+	let called bool = vmCallback(vm, descriptor, vmHeld(vm, vmGet(connection, 11)), state, answer)
+	if ! called {
+		nameCallbackFailure(vm, "HTTP stream")
+		sys.Free(answer)
+		dropHTTPStream(vm, connection)
+		return false
+	}
+	let part i64 = vmPointer(answer, 0)
+	let partType i64 = callbackType(vm, descriptor, 1)
+	let body i64 = vmPointer(part, fieldPlace(partType, "Body"))
+	var nextState i64 = vmPointer(part, fieldPlace(partType, "State"))
+	let wait i64 = vmGet(part, fieldPlace(partType, "WaitMS"))
+	let done bool = vmGet(part, fieldPlace(partType, "Done")) != 0
+	if nextState == native.Null() { nextState = textOf("")}
+	if wait < 0 || vmLength(body) > vmGet(connection, 17) {
+		sys.Free(answer)
+		dropHTTPStream(vm, connection)
+		return false
+	}
+	vmSet(connection, 12, vmReplaceHeld(vm, vmGet(connection, 12), nextState))
+	freeBuffer(vmPointer(connection, 3))
+	let output i64 = newBuffer()
+	if output == native.Null() {
+		sys.Free(answer)
+		dropHTTPStream(vm, connection)
+		return false
+	}
+	bufferHTTPPart(connection, output, body)
+	if done {
+		if vmGet(connection, 15) == 0 { bufferWith(output, "0\r\n\r\n")}
+		dropHTTPStream(vm, connection)
+	}
+	vmSetPointer(connection, 3, output)
+	vmSet(connection, 8, 0)
+	vmSet(connection, 13, wait)
+	sys.Free(answer)
+	if vmGet(output, 0) > 0 { vmSet(connection, 18, milliseconds()); vmSet(connection, 1, 2); return true}
+	if done { return false}
+	vmSet(connection, 14, streamDeadline(milliseconds(), wait))
+	vmSet(connection, 1, 3)
+	return true
+}
+
+fn writeHTTPConnection(connection i64, timeout i64) -> bool {
 	let output i64 = vmPointer(connection, 3)
 	let sent i64 = vmGet(connection, 8)
 	let written i64 = sys.Send(vmGet(connection, 0), native.PointerAdd(vmPointer(output, 2), sent), vmGet(output, 0) - sent)
-	if written > 0 { vmSet(connection, 8, sent + written)}
+	if written > 0 { vmSet(connection, 8, sent + written); vmSet(connection, 18, milliseconds())}
 	if written < 0 && ! sys.WouldBlock(written) { return false}
-	return vmGet(connection, 8) < vmGet(output, 0)
+	if vmGet(connection, 8) < vmGet(output, 0) {
+		if milliseconds() - vmGet(connection, 18) >= timeout { return false}
+		return true
+	}
+	freeBuffer(output)
+	vmSetPointer(connection, 3, native.Null())
+	vmSet(connection, 8, 0)
+	if vmGet(connection, 11) == 0 {
+		if vmGet(connection, 21) == 0 { return false}
+		sys.ShutdownWrite(vmGet(connection, 0))
+		vmSet(connection, 19, streamDeadline(milliseconds(), 5000))
+		vmSet(connection, 22, streamDeadline(milliseconds(), 1000))
+		vmSet(connection, 1, 4)
+		return true
+	}
+	vmSet(connection, 14, streamDeadline(milliseconds(), vmGet(connection, 13)))
+	vmSet(connection, 1, 3)
+	return true
+}
+
+fn nearerHTTPDeadline(delay i64, deadline i64) -> i64 {
+	let remaining i64 = deadline - milliseconds()
+	if remaining <= 0 { return 0}
+	if remaining < delay { return remaining}
+	return delay
 }
 
 fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
 	let address i64 = fieldWord(vm, entry, frame, 0, "Address")
 	let most i64 = fieldNumber(vm, entry, frame, 0, "MaxRequestBytes")
+	let mostResponse i64 = fieldNumber(vm, entry, frame, 0, "MaxResponseBytes")
 	let maximum i64 = fieldNumber(vm, entry, frame, 0, "MaxConcurrent")
 	if maximum <= 0 || maximum > 1024 { return 2}
 	var timeout i64 = fieldNumber(vm, entry, frame, 0, "ReadTimeoutMS")
 	if timeout == 0 { timeout = 5000}
+	var writeTimeout i64 = fieldNumber(vm, entry, frame, 0, "WriteTimeoutMS")
+	if writeTimeout == 0 { writeTimeout = 30000}
 	let parts i64 = textSplit(address, 58)
 	if vmLength(parts) != 2 { return 2}
 	let number i64 = sys.Allocate(8)
@@ -3009,11 +3169,22 @@ fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
 	if connections == native.Null() { sys.Free(poll); sys.Close(socket); return 1}
 	for sys.PendingSignals() & 16386 == 0 {
 		if listCount(connections) < maximum { sys.SetPoll(poll, 0, socket)} else { sys.SetPoll(poll, 0,-1)}
-		var delay i64 = 25
+		var delay i64 = 100
 		for var index = 0; index < listCount(connections); index ++ {
 			let connection i64 = listAt(connections, index)
-			if vmGet(connection, 1) == 0 { sys.SetPoll(poll, index + 1, vmGet(connection, 0))
-			} else if vmGet(connection, 1) == 2 { sys.SetPollOutput(poll, index + 1, vmGet(connection, 0))
+			if vmGet(connection, 1) == 0 {
+				sys.SetPoll(poll, index + 1, vmGet(connection, 0))
+				delay = nearerHTTPDeadline(delay, vmGet(connection, 4) + timeout)
+			} else if vmGet(connection, 1) == 2 {
+				sys.SetPollOutput(poll, index + 1, vmGet(connection, 0))
+				delay = nearerHTTPDeadline(delay, vmGet(connection, 18) + writeTimeout)
+			} else if vmGet(connection, 1) == 3 {
+				sys.SetPoll(poll, index + 1, vmGet(connection, 0))
+				delay = nearerHTTPDeadline(delay, vmGet(connection, 14))
+			} else if vmGet(connection, 1) == 4 {
+				sys.SetPoll(poll, index + 1, vmGet(connection, 0))
+				delay = nearerHTTPDeadline(delay, vmGet(connection, 19))
+				delay = nearerHTTPDeadline(delay, vmGet(connection, 22))
 			} else { sys.SetPoll(poll, index + 1,-1); delay = 0}
 		}
 		let count i64 = listCount(connections)
@@ -3026,9 +3197,15 @@ fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
 				open = readHTTPConnection(connection, most)
 			}
 			if open && vmGet(connection, 1) == 0 && milliseconds() - vmGet(connection, 4) >= timeout { open = false}
-			if open && vmGet(connection, 1) == 1 { answerHTTPConnection(vm, entry, frame, connection)}
-			if open && vmGet(connection, 1) == 2 && sys.PollReady(poll, index + 1) { open = writeHTTPConnection(connection)}
-			if ! open { removeHTTPConnection(connections, index)}
+			if open && vmGet(connection, 1) == 1 { answerHTTPConnection(vm, entry, frame, connection, mostResponse)}
+			if open && vmGet(connection, 1) == 2 && sys.PollReady(poll, index + 1) { open = writeHTTPConnection(connection, writeTimeout)}
+			if open && vmGet(connection, 1) == 2 && milliseconds() - vmGet(connection, 18) >= writeTimeout { open = false}
+			if open && vmGet(connection, 1) == 3 && sys.PollReady(poll, index + 1) { open = readHTTPConnection(connection, most)}
+			if open && vmGet(connection, 1) == 3 && milliseconds() >= vmGet(connection, 14) { open = answerHTTPPart(vm, connection)}
+			if open && vmGet(connection, 1) == 4 && sys.PollReady(poll, index + 1) { open = readHTTPConnection(connection, most)}
+			if open && vmGet(connection, 1) == 4 &&
+			(milliseconds() >= vmGet(connection, 19) || milliseconds() >= vmGet(connection, 22)) { open = false}
+			if ! open { removeHTTPConnection(vm, connections, index)}
 		}
 		if listCount(connections) < maximum && sys.PollReady(poll, 0) {
 			let client i64 = sys.Accept(socket)
@@ -3038,7 +3215,7 @@ fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
 			}
 		}
 	}
-	for var index = listCount(connections) - 1; index >= 0; index -- { freeHTTPConnection(listAt(connections, index))}
+	for var index = listCount(connections) - 1; index >= 0; index -- { freeHTTPConnection(vm, listAt(connections, index))}
 	freeList(connections, false)
 	sys.Free(poll)
 	sys.Close(socket)
@@ -4892,7 +5069,7 @@ fn writeFailureDetail(detail i64) {
 //
 // VM state slots: 0 code, 1 functions, 2 texts, 3 ints, 4 function count,
 // 5 stack, 6 stack end, 7 calls, 8 call capacity, 9 entry, 10 failure,
-// 11 result count, 12 result, 16 reference maps; 23-31 are the M23
+// 11 result count, 12 result, 15 retained host roots, 16 reference maps; 23-31 are the M23
 // deadline state (see vmCheckpoint). A call record is [return pc,
 // caller base, deadline the callee owns, 1 when the callee is a defer
 // thunk]. Slots 64 and 65 hold the generation-5 adapter table and count.
@@ -4952,6 +5129,45 @@ fn vmLength(object i64) -> i64 {
 // The heap in use is native global 4: a VM, or Null while there is none.
 fn vmHeap() -> i64 { return native.GlobalLoad(4)}
 fn vmSetHeap(vm i64) { native.GlobalStore(4, vm)}
+
+// A host operation that keeps a language value after it returns registers
+// that value here. VM slot 15 is itself a collector root, and points to a
+// heap array whose words the collector traces. Kept/native blocks are not
+// scanned. Handles are one-based indexes so those blocks contain no heap
+// address. The collector is non-moving; if that changes, this root table is
+// the single place whose entries must be updated by the moving collector.
+fn vmHold(vm i64, word i64) -> i64 {
+	var roots i64 = vmPointer(vm, 15)
+	if roots == native.Null() {
+		roots = vmNewArray(0, 8)
+		vmSetPointer(vm, 15, roots)
+	}
+	for var index = 0; index < vmLength(roots); index ++ {
+		if vmPointer(vmPointer(roots, 3), index) == native.Null() {
+			vmSetWord(vmPointer(roots, 3), index, word)
+			return index + 1
+		}
+	}
+	vmAppendWord(roots, word)
+	return vmLength(roots)
+}
+
+fn vmHeld(vm i64, handle i64) -> i64 {
+	if handle <= 0 || vmPointer(vm, 15) == native.Null() || handle > vmLength(vmPointer(vm, 15)) { return native.Null()}
+	return vmWord(vmPointer(vmPointer(vm, 15), 3), handle - 1)
+}
+
+fn vmReplaceHeld(vm i64, handle i64, word i64) -> i64 {
+	if handle <= 0 { return vmHold(vm, word)}
+	vmSetWord(vmPointer(vmPointer(vm, 15), 3), handle - 1, word)
+	return handle
+}
+
+fn vmDropHeld(vm i64, handle i64) {
+	if handle > 0 && vmPointer(vm, 15) != native.Null() && handle <= vmLength(vmPointer(vm, 15)) {
+		vmSetPointer(vmPointer(vmPointer(vm, 15), 3), handle - 1, native.Null())
+	}
+}
 
 // vmMinimumThreshold is the allocation that starts the first collection
 // and the least between two (8 MB).

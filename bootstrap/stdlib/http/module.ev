@@ -19,6 +19,7 @@ type Config struct {
 	MaxResponseBytes i64
 	MaxConcurrent i64
 	ReadTimeoutMS i64
+	WriteTimeoutMS i64
 	HandlerTimeoutMS i64
 	ShutdownTimeoutMS i64
 }
@@ -60,11 +61,19 @@ type Request struct {
 	Handle i64
 }
 
+type Part struct {
+	Body[] byte
+	State text
+	WaitMS i64
+	Done bool
+}
+
 type Response struct {
 	Status i64
 	ContentType text
 	Headers[] Header
 	Body[] byte
+	Next fn(text) -> Part
 }
 
 type TransportRequest struct {
@@ -81,6 +90,14 @@ type TransportResponse struct {
 	ContentType text
 	Headers[] Header
 	Body[] byte
+	Next fn(text) -> TransportPart
+}
+
+type TransportPart struct {
+	Body[] byte
+	State text
+	WaitMS i64
+	Done bool
 }
 
 fn Cancelled(request Request) -> bool {
@@ -418,6 +435,7 @@ fn ExpireCookie(name text, pathValue text) -> (Header, bool) {
 
 fn validResponse(response Response, maximum i64) -> bool {
 	if response.Status < 100 || response.Status > 599 || len(response.Body) > maximum { return false}
+	if response.Next != nil && (response.Status == 204 || response.Status == 304) { return false}
 	if text.Index(response.ContentType, "\n") >= 0 || text.Index(response.ContentType, "\r") >= 0 { return false}
 	for var i = 0; i < len(response.Headers); i ++ {
 		let header Header = response.Headers[i]
@@ -440,6 +458,7 @@ fn Serve(capability authority.Capability, config Config, handler fn(Request) -> 
 	config.MaxResponseBytes <= 0 || config.MaxResponseBytes > 1048576 ||
 	config.MaxConcurrent <= 0 || config.MaxConcurrent > 1024 ||
 	config.ReadTimeoutMS < 0 || config.ReadTimeoutMS > 300000 ||
+	config.WriteTimeoutMS < 0 || config.WriteTimeoutMS > 300000 ||
 	config.HandlerTimeoutMS <= 0 || config.ShutdownTimeoutMS <= 0 {
 		return Status.InvalidConfig
 	}
@@ -449,9 +468,17 @@ fn Serve(capability authority.Capability, config Config, handler fn(Request) -> 
 		if ! validResponse(response, config.MaxResponseBytes) { return invalidResponse()}
 		var contentType text = response.ContentType
 		if contentType == "" { contentType = "application/octet-stream"}
+		var next fn(text) -> TransportPart
+		if response.Next != nil {
+			let responseNext fn(text) -> Part = response.Next
+			next = fn(state text) -> TransportPart{
+				let part Part = responseNext(state)
+				return TransportPart{ Body: part.Body, State: part.State, WaitMS: part.WaitMS, Done: part.Done}
+			}
+		}
 		return TransportResponse{ Status: response.Status, ContentType: contentType,
-			Headers: response.Headers, Body: response.Body}
-	}, capability.Token)
+			Headers: response.Headers, Body: response.Body, Next: next}
+	}, fn(state text) -> TransportPart{ return TransportPart{}}, capability.Token)
 	if transport == 0 { return Status.OK}
 	if transport == 1 { return Status.Unavailable}
 	return Status.ServeFailed

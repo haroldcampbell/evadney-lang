@@ -1,0 +1,25 @@
+module main
+
+use std.authority
+use std.cli
+use std.http
+use std.trace
+
+fn handle(request http.Request) -> http.Response{ return http.Response{ Status: 200}}
+
+fn config(address text, timeout i64) -> http.Config{
+	return http.Config{ Address: address, MaxRequestBytes: 64, MaxResponseBytes: 64,
+		MaxConcurrent: 1, ReadTimeoutMS: 1000, WriteTimeoutMS: timeout,
+		HandlerTimeoutMS: 1000, ShutdownTimeoutMS: 1000}
+}
+
+fn main() -> i32 {
+	let args[] text = cli.Args()
+	if len(args) != 1 { return 2}
+	let network, allowed = authority.Request(trace.SystemScope.Network)
+	if ! allowed { return 3}
+	let negative http.Status = http.Serve(network, config(args[0],-1), handle)
+	let absurd http.Status = http.Serve(network, config(args[0], 300001), handle)
+	if negative == http.Status.InvalidConfig && absurd == http.Status.InvalidConfig{ return 0}
+	return 4
+}

@@ -509,9 +509,19 @@ fn containsDefer(node frontend.BodyNode) -> bool {
 
 type ExceptionScan struct {
 	Program frontend.FrontProgram
+	Declarations map[text] frontend.FunctionInfo
+	RuntimeDeclarations map[text] frontend.FunctionInfo
 	Active map[text] bool
 	Callbacks map[text][] text
-	Remaining i64
+	Answers map[text][] text
+	Seen map[text] i64
+	ResponseAnswers map[text][] text
+	ResponseSeen map[text] i64
+	Round i64
+	Changed bool
+	Cycle bool
+	Work i64
+	Limit bool
 	Depth i64
 }
 
@@ -538,6 +548,41 @@ fn exceptionUnion(left mut []text, right[] text) -> [] text {
 	return combined
 }
 
+fn exceptionWork(scan mut ExceptionScan) -> bool {
+	scan.Work ++
+	if scan.Work <= 4000000 && scan.Depth <= 4096 { return true}
+	scan.Limit = true
+	return false
+}
+
+fn callbackFunction(scan ExceptionScan, target frontend.BodyNode) -> frontend.FunctionInfo{
+	if len(target.Checked.RuntimeBinding) > 0 && target.Checked.RuntimeBinding != target.Checked.Binding{
+		let runtime, found = scan.RuntimeDeclarations[target.Checked.RuntimeBinding]
+		if found { return runtime}
+		return frontend.FunctionInfo{}
+	}
+	let declared, found = scan.Declarations[target.Checked.Binding]
+	if found { return declared}
+	return frontend.FunctionInfo{}
+}
+
+fn callbackKey(function frontend.FunctionInfo, callbacks map[text][] text, kind text) -> text {
+	var key text = kind + "\x00" + function.Path + "\x00" + function.Name
+	for var index = 0; index < len(function.Params); index ++ {
+		let parameter frontend.ParameterInfo = function.Params[index]
+		if ! prefix(parameter.Type, "fn(") { continue}
+		let binding text = raw.Decimal(parameter.Start)
+		let answer, present = callbacks[binding]
+		key += "\x00" + binding + "="
+		if ! present { key += "?"; continue}
+		let ordered[] text = raw.SortText(answer)
+		for var item = 0; item < len(ordered); item ++ {
+			key += raw.Decimal(len(ordered[item])) + ":" + ordered[item] + ";"
+		}
+	}
+	return key
+}
+
 fn callbackExceptions(scan mut ExceptionScan, target frontend.BodyNode, arguments mut []frontend.BodyNode) -> [] text {
 	if target.Kind == "parentheses" { return callbackExceptions(mut scan, target.Operands[0], mut arguments)}
 	if target.Kind == "function" { return exceptionPaths(mut scan, target.Operands[0], mut []text {})}
@@ -546,24 +591,8 @@ fn callbackExceptions(scan mut ExceptionScan, target frontend.BodyNode, argument
 		if present && ! target.Checked.Mutable{ return known}
 		return[] text { "?"}
 	}
-	var callee frontend.FunctionInfo
-	if len(target.Checked.RuntimeBinding) > 0 && target.Checked.RuntimeBinding != target.Checked.Binding{
-		for var index = 0; index < len(scan.Program.Units); index ++ {
-			let unit frontend.UnitInfo = scan.Program.Units[index]
-			for var item = 0; item < len(unit.Functions); item ++ {
-				let candidate frontend.FunctionInfo = unit.Functions[item]
-				if candidate.RuntimeModule + "." + candidate.Name == target.Checked.RuntimeBinding{ callee = candidate}
-			}
-		}
-	} else {
-		callee = declaration(scan.Program, target.Checked.Binding)
-	}
+	let callee frontend.FunctionInfo = callbackFunction(scan, target)
 	if callee.Name == "" || callee.Body.Kind == "" { return[] text { "?"}}
-	let key text = callee.Path + "\x00" + callee.Name
-	if scan.Active[key] || scan.Depth >= 32 { return[] text { "?"}}
-	scan.Active[key] = true
-	scan.Depth ++
-	let caller map[text][] text = scan.Callbacks
 	let bound map[text][] text = make(map[text][] text)
 	for var index = 0; index < len(arguments) && index < len(callee.Params); index ++ {
 		let parameter frontend.ParameterInfo = callee.Params[index]
@@ -571,17 +600,32 @@ fn callbackExceptions(scan mut ExceptionScan, target frontend.BodyNode, argument
 			bound[raw.Decimal(parameter.Start)] = callbackExceptions(mut scan, arguments[index], mut []frontend.BodyNode{})
 		}
 	}
+	let key text = callbackKey(callee, bound, "exception")
+	let cached, known = scan.Answers[key]
+	var previous[] text = [] text {}
+	if known { previous = cached}
+	if scan.Active[key]{ scan.Cycle = true; if known { return previous}; return[] text {}}
+	if scan.Seen[key] == scan.Round && known { return previous}
+	scan.Active[key] = true
+	scan.Depth ++
+	let caller map[text][] text = scan.Callbacks
 	scan.Callbacks = bound
+	// A function starts with no caught exception; a caller's catch never
+	// changes what a bare rethrow inside a separately declared function means.
 	let paths[] text = exceptionPaths(mut scan, callee.Body, mut []text {})
 	scan.Callbacks = caller
 	scan.Depth --
 	scan.Active[key] = false
-	return paths
+	let oldLength i64 = len(previous)
+	let combined[] text = exceptionUnion(mut previous, paths)
+	if len(combined) != oldLength { scan.Changed = true}
+	scan.Answers[key] = combined
+	scan.Seen[key] = scan.Round
+	return combined
 }
 
 fn exceptionPaths(scan mut ExceptionScan, node frontend.BodyNode, caught mut []text) -> [] text {
-	scan.Remaining --
-	if scan.Remaining < 0 { return[] text { "?"}}
+	if ! exceptionWork(mut scan) { return[] text { "$work-limit"}}
 	if node.Kind == "function" { return[] text {}}
 	if node.Kind == "try" {
 		var pending[] text = exceptionPaths(mut scan, node.Operands[0], mut caught)
@@ -595,7 +639,8 @@ fn exceptionPaths(scan mut ExceptionScan, node frontend.BodyNode, caught mut []t
 				var matched[] text = [] text {}
 				for var item = 0; item < len(pending); item ++ {
 					let kind text = pending[item]
-					if arm.Names[0].Value == "_" || arm.ExpandedName == kind {
+					if kind == "$work-limit" { remaining = append(remaining, kind)
+					} else if arm.Names[0].Value == "_" || arm.ExpandedName == kind {
 						matched = append(matched, kind)
 					} else {
 						remaining = append(remaining, kind)
@@ -625,23 +670,54 @@ fn exceptionPaths(scan mut ExceptionScan, node frontend.BodyNode, caught mut []t
 	}
 	for var index = 0; index < len(node.Operands); index ++ {
 		result = exceptionUnion(mut result, exceptionPaths(mut scan, node.Operands[index], mut caught))
-		if scan.Remaining < 0 { return result}
+		if scan.Limit{ return result}
 	}
 	return result
 }
 
 fn exceptionScan(program frontend.FrontProgram) -> ExceptionScan{
-	return ExceptionScan{ Program: program, Active: make(map[text] bool), Callbacks: make(map[text][] text), Remaining: 4096}
+	let declarations map[text] frontend.FunctionInfo = make(map[text] frontend.FunctionInfo)
+	let runtime map[text] frontend.FunctionInfo = make(map[text] frontend.FunctionInfo)
+	for var unitIndex = 0; unitIndex < len(program.Units); unitIndex ++ {
+		let functions[] frontend.FunctionInfo = program.Units[unitIndex].Functions
+		for var index = 0; index < len(functions); index ++ {
+			let function frontend.FunctionInfo = functions[index]
+			declarations[name(function)] = function
+			if function.RuntimeModule != "" { runtime[function.RuntimeModule + "." + function.Name] = function}
+		}
+	}
+	return ExceptionScan{ Program: program, Declarations: declarations, RuntimeDeclarations: runtime,
+		Active: make(map[text] bool), Callbacks: make(map[text][] text),
+		Answers: make(map[text][] text), Seen: make(map[text] i64),
+		ResponseAnswers: make(map[text][] text), ResponseSeen: make(map[text] i64)}
+}
+
+fn fixedExceptionPaths(scan mut ExceptionScan, body frontend.BodyNode) -> [] text {
+	var paths[] text = [] text {}
+	// Answers are monotone approximations, not final cache entries. Seen only
+	// suppresses duplicate work in one round; a recursive cycle is rescanned
+	// until no member grows, so no answer observed through an open edge is
+	// mistaken for the completed summary.
+	for var round i64 = 0; round < 65536; round ++ {
+		scan.Round ++
+		scan.Changed = false
+		scan.Cycle = false
+		paths = exceptionPaths(mut scan, body, mut []text {})
+		if scan.Limit || ! scan.Cycle || ! scan.Changed{ return paths}
+	}
+	scan.Limit = true
+	return exceptionUnion(mut paths, [] text { "$work-limit"})
 }
 
 fn Exceptions(program frontend.FrontProgram, function frontend.FunctionInfo) -> ([] text, bool) {
 	if function.Body.Kind == "" { return[] text {}, true}
 	var scan ExceptionScan = exceptionScan(program)
-	let paths[] text = raw.SortText(exceptionPaths(mut scan, function.Body, mut []text {}))
+	let paths[] text = raw.SortText(fixedExceptionPaths(mut scan, function.Body))
 	var types[] text = [] text {}
 	var unresolved bool = false
 	for var index = 0; index < len(paths); index ++ {
-		if paths[index] == "?" { unresolved = true} else { types = append(types, paths[index])}
+		if paths[index] == "?" || paths[index] == "$work-limit" { unresolved = true
+		} else { types = append(types, paths[index])}
 	}
 	return types, unresolved
 }
@@ -727,6 +803,160 @@ fn conservativeBoundary(program frontend.FrontProgram, paths[] text) -> [] text 
 	return result
 }
 
+fn nextBoundaryExceptions(scan mut ExceptionScan, body frontend.BodyNode, value frontend.BodyNode,
+visiting map[text] bool) -> [] text {
+	if value.Kind == "name" && value.Token.Value == "nil" { return[] text {}}
+	// A call that returns a callback can select it at run time. Unless the
+	// program has no exception syntax at all, keep the boundary closed.
+	if value.Kind == "call" { return unknownBoundary(scan.Program)}
+	return boundaryExceptions(mut scan, body, value, visiting)
+}
+
+fn responseType(value text) -> bool {
+	return value == "http.Response" || value == "stdlib.http.Response"
+}
+
+fn responseNextTarget(node frontend.BodyNode) -> bool {
+	return node.Kind == "select" && node.Token.Value == "Next" && len(node.Operands) == 1 &&
+	responseType(node.Operands[0].Checked.Type)
+}
+
+fn responseIrrelevant(function frontend.FunctionInfo) -> bool {
+	if len(function.Results) == 0 { return false}
+	for var index = 0; index < len(function.Results); index ++ {
+		if ! scalar(function.Results[index]) { return false}
+	}
+	for var index = 0; index < len(function.Params); index ++ {
+		let parameter frontend.ParameterInfo = function.Params[index]
+		// A named function cannot capture its caller. With scalar results, no
+		// writable or callback parameter, a Response created in its body cannot
+		// reach the caller. Its argument expressions are still scanned below.
+		if parameter.WriteGrant || prefix(parameter.Type, "fn(") { return false}
+	}
+	return true
+}
+
+fn responseFunctionExceptions(scan mut ExceptionScan, function frontend.FunctionInfo,
+bound map[text][] text, visiting map[text] bool) -> [] text {
+	let key text = callbackKey(function, bound, "response")
+	let cached, known = scan.ResponseAnswers[key]
+	var previous[] text = [] text {}
+	if known { previous = cached}
+	if scan.Active[key]{ scan.Cycle = true; if known { return previous}; return[] text {}}
+	if scan.ResponseSeen[key] == scan.Round && known { return previous}
+	scan.Active[key] = true
+	scan.Depth ++
+	let caller map[text][] text = scan.Callbacks
+	scan.Callbacks = bound
+	let paths[] text = responseNextExceptions(mut scan, function.Body, function.Body, visiting)
+	scan.Callbacks = caller
+	scan.Depth --
+	scan.Active[key] = false
+	let oldLength i64 = len(previous)
+	let combined[] text = exceptionUnion(mut previous, paths)
+	if len(combined) != oldLength { scan.Changed = true}
+	scan.ResponseAnswers[key] = combined
+	scan.ResponseSeen[key] = scan.Round
+	return combined
+}
+
+fn responseNextExceptions(scan mut ExceptionScan, body frontend.BodyNode, node frontend.BodyNode,
+visiting map[text] bool) -> [] text {
+	if ! exceptionWork(mut scan) { return[] text { "$work-limit"}}
+	// A function used as a value may be called by whatever receives it, and set
+	// Next there. Each one starts as a literal or a declared name, so scanning
+	// both where they appear covers every later call.
+	if node.Kind == "function" { return responseNextExceptions(mut scan, body, node.Operands[0], visiting)}
+	if(node.Kind == "name" || node.Kind == "select") && ! node.Checked.Assignable{
+		let function, found = scan.Declarations[node.Checked.Binding]
+		if found && function.Body.Kind != "" {
+			if responseIrrelevant(function) { return[] text {}}
+			return responseFunctionExceptions(mut scan, function, make(map[text][] text), visiting)
+		}
+	}
+	var result[] text = [] text {}
+	if node.Kind == "assign" && len(node.Operands) == 2 {
+		let targets[] frontend.BodyNode = node.Operands[0].Operands
+		let values[] frontend.BodyNode = node.Operands[1].Operands
+		for var index = 0; index < len(targets); index ++ {
+			if responseNextTarget(targets[index]) {
+				if len(values) == 1 {
+					result = exceptionUnion(mut result,
+					nextBoundaryExceptions(mut scan, body, values[0], visiting))
+				} else if index < len(values) {
+					result = exceptionUnion(mut result,
+					nextBoundaryExceptions(mut scan, body, values[index], visiting))
+				} else { result = exceptionUnion(mut result, unknownBoundary(scan.Program))}
+			}
+		}
+	}
+	if node.Kind == "composite" && node.Declared.Kind == "named" &&
+	responseType(node.Declared.Canonical) {
+		let fields[] frontend.BodyNode = node.Operands[1].Operands
+		for var index = 0; index < len(fields); index ++ {
+			let item frontend.BodyNode = fields[index]
+			if item.Kind == "keyed" && item.Operands[0].Token.Value == "Next" {
+				result = exceptionUnion(mut result,
+				nextBoundaryExceptions(mut scan, body, item.Operands[1], visiting))
+			}
+			if item.Kind != "keyed" && index == 4 {
+				result = exceptionUnion(mut result,
+				nextBoundaryExceptions(mut scan, body, item, visiting))
+			}
+		}
+	}
+	if node.Kind == "call" {
+		let function frontend.FunctionInfo = callbackFunction(scan, node.Operands[0])
+		if function.Name != "" && function.Body.Kind != "" {
+			if responseIrrelevant(function) {
+				for var index = 1; index < len(node.Operands); index ++ {
+					result = exceptionUnion(mut result,
+					responseNextExceptions(mut scan, body, node.Operands[index], visiting))
+				}
+				return result
+			}
+			let bound map[text][] text = make(map[text][] text)
+			for var index = 1; index < len(node.Operands) && index - 1 < len(function.Params); index ++ {
+				let parameter frontend.ParameterInfo = function.Params[index - 1]
+				if prefix(parameter.Type, "fn(") {
+					bound[raw.Decimal(parameter.Start)] = boundaryExceptions(mut scan, body,
+					node.Operands[index], visiting)
+				}
+			}
+			result = exceptionUnion(mut result,
+			responseFunctionExceptions(mut scan, function, bound, visiting))
+			for var index = 1; index < len(node.Operands); index ++ {
+				result = exceptionUnion(mut result,
+				responseNextExceptions(mut scan, body, node.Operands[index], visiting))
+			}
+			return result
+		}
+		if responseType(node.Checked.Type) {
+			result = exceptionUnion(mut result, unknownBoundary(scan.Program))
+		}
+	}
+	for var index = 0; index < len(node.Operands); index ++ {
+		result = exceptionUnion(mut result,
+		responseNextExceptions(mut scan, body, node.Operands[index], visiting))
+	}
+	return result
+}
+
+fn callbackNextExceptions(scan mut ExceptionScan, value frontend.BodyNode,
+visiting map[text] bool) -> [] text {
+	if value.Kind == "function" {
+		return responseNextExceptions(mut scan, value.Operands[0], value.Operands[0], visiting)
+	}
+	if value.Checked.Assignable{
+		let _, present = scan.Callbacks[value.Checked.Binding]
+		if present { return[] text {}}
+		return unknownBoundary(scan.Program)
+	}
+	let function, found = scan.Declarations[value.Checked.Binding]
+	if ! found || function.Name == "" || function.Body.Kind == "" { return unknownBoundary(scan.Program)}
+	return responseFunctionExceptions(mut scan, function, make(map[text][] text), visiting)
+}
+
 fn boundaryExceptions(scan mut ExceptionScan, body frontend.BodyNode, value frontend.BodyNode,
 visiting map[text] bool) -> [] text {
 	if value.Kind == "parentheses" {
@@ -751,7 +981,23 @@ visiting map[text] bool) -> [] text {
 			return routeExceptions(mut scan, body, value.Operands[1], visiting)
 		}
 	}
-	return callbackExceptions(mut scan, value, mut []frontend.BodyNode{})
+	var result[] text = callbackExceptions(mut scan, value, mut []frontend.BodyNode{})
+	result = exceptionUnion(mut result, callbackNextExceptions(mut scan, value, visiting))
+	return result
+}
+
+fn fixedBoundaryExceptions(scan mut ExceptionScan, body frontend.BodyNode,
+value frontend.BodyNode) -> [] text {
+	var paths[] text = [] text {}
+	for var round i64 = 0; round < 65536; round ++ {
+		scan.Round ++
+		scan.Changed = false
+		scan.Cycle = false
+		paths = boundaryExceptions(mut scan, body, value, make(map[text] bool))
+		if scan.Limit || ! scan.Cycle || ! scan.Changed{ return paths}
+	}
+	scan.Limit = true
+	return exceptionUnion(mut paths, [] text { "$work-limit"})
 }
 
 fn routeHandlerExceptions(scan mut ExceptionScan, body frontend.BodyNode, route frontend.BodyNode,
@@ -793,8 +1039,12 @@ fn checkExceptionBoundary(program frontend.FrontProgram, function frontend.Funct
 			let operand frontend.BodyNode = node.Operands[callback]
 			var scan ExceptionScan = exceptionScan(program)
 			let paths[] text = conservativeBoundary(program,
-			boundaryExceptions(mut scan, function.Body, operand, make(map[text] bool)))
+			fixedBoundaryExceptions(mut scan, function.Body, operand))
 			if len(paths) > 0 {
+				if scan.Limit{
+					return diagnostics.Report(function.Path, function.Source, operand.Token.Start, operand.End,
+					"EV102", "exception analysis work limit reached at " + binding, "checker")
+				}
 				return diagnostics.Report(function.Path, function.Source, operand.Token.Start, operand.End,
 				"EV102", "callback may let an exception escape " + binding + "; catch and translate it inside the callback", "checker")
 			}

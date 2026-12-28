@@ -1,0 +1,44 @@
+module main
+use std.authority
+use std.http
+use std.trace
+
+fn f0() -> http.Response{ return http.Response{ Status: 200, Next: nil}}
+fn f1() -> http.Response{ let left http.Response = f0(); let right http.Response = f0(); return left}
+fn f2() -> http.Response{ let left http.Response = f1(); let right http.Response = f1(); return left}
+fn f3() -> http.Response{ let left http.Response = f2(); let right http.Response = f2(); return left}
+fn f4() -> http.Response{ let left http.Response = f3(); let right http.Response = f3(); return left}
+fn f5() -> http.Response{ let left http.Response = f4(); let right http.Response = f4(); return left}
+fn f6() -> http.Response{ let left http.Response = f5(); let right http.Response = f5(); return left}
+fn f7() -> http.Response{ let left http.Response = f6(); let right http.Response = f6(); return left}
+fn f8() -> http.Response{ let left http.Response = f7(); let right http.Response = f7(); return left}
+fn f9() -> http.Response{ let left http.Response = f8(); let right http.Response = f8(); return left}
+fn f10() -> http.Response{ let left http.Response = f9(); let right http.Response = f9(); return left}
+fn f11() -> http.Response{ let left http.Response = f10(); let right http.Response = f10(); return left}
+fn f12() -> http.Response{ let left http.Response = f11(); let right http.Response = f11(); return left}
+fn f13() -> http.Response{ let left http.Response = f12(); let right http.Response = f12(); return left}
+fn f14() -> http.Response{ let left http.Response = f13(); let right http.Response = f13(); return left}
+fn f15() -> http.Response{ let left http.Response = f14(); let right http.Response = f14(); return left}
+fn f16() -> http.Response{ let left http.Response = f15(); let right http.Response = f15(); return left}
+fn f17() -> http.Response{ let left http.Response = f16(); let right http.Response = f16(); return left}
+fn f18() -> http.Response{ let left http.Response = f17(); let right http.Response = f17(); return left}
+fn f19() -> http.Response{ let left http.Response = f18(); let right http.Response = f18(); return left}
+fn f20() -> http.Response{ let left http.Response = f19(); let right http.Response = f19(); return left}
+fn f21() -> http.Response{ let left http.Response = f20(); let right http.Response = f20(); return left}
+fn f22() -> http.Response{ let left http.Response = f21(); let right http.Response = f21(); return left}
+fn f23() -> http.Response{ let left http.Response = f22(); let right http.Response = f22(); return left}
+fn f24() -> http.Response{ let left http.Response = f23(); let right http.Response = f23(); return left}
+fn f25() -> http.Response{ let left http.Response = f24(); let right http.Response = f24(); return left}
+fn f26() -> http.Response{ let left http.Response = f25(); let right http.Response = f25(); return left}
+fn f27() -> http.Response{ let left http.Response = f26(); let right http.Response = f26(); return left}
+fn f28() -> http.Response{ let left http.Response = f27(); let right http.Response = f27(); return left}
+fn f29() -> http.Response{ let left http.Response = f28(); let right http.Response = f28(); return left}
+fn f30() -> http.Response{ let left http.Response = f29(); let right http.Response = f29(); return left}
+
+fn handle(request http.Request) -> http.Response{ return f30()}
+
+fn main() -> i32 {
+	let network, allowed = authority.Request(trace.SystemScope.Network)
+	if allowed { let status http.Status = http.Serve(network, http.Config{}, handle)}
+	return 0
+}

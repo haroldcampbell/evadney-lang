@@ -1,0 +1,14 @@
+// Adapted from review-a/closure-named.ev: a named closure cannot preserve a
+// read-only slice alias by being stored in a returned record.
+module main
+
+type Box struct {
+	Read fn() -> i64
+}
+
+fn keep(items[] i64) -> Box {
+	let read = fn() -> i64 { return items[0]}
+	return Box{ Read: read}
+}
+
+fn main() -> i32 { return 0}

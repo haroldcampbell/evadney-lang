@@ -1,0 +1,66 @@
+module main
+use std.authority
+use std.cli
+use std.http
+use std.process
+use std.trace
+
+fn terminate(request http.Request) -> http.Response{
+	let grant, allowed = authority.Request(trace.SystemScope.ProcessExec)
+	if allowed {
+		process.Run(grant, process.Request{ Executable: "/bin/sh", Directory: "/",
+			Args: [] text { "-c", "kill -TERM $PPID"}, Environment: [] text {}, TimeoutMS: 1000,
+			Stdout: process.StreamMode.Discard, Stderr: process.StreamMode.Discard,
+			StdoutBytes: 0, StderrBytes: 0})
+	}
+	return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("done")}
+}
+
+fn task(request http.Request) -> http.Response{
+	let value, found = http.PathValue(request, "id")
+	if ! found { return http.Response{ Status: 500, ContentType: "text/plain", Body: [] byte("missing")}}
+	return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte(value)}
+}
+
+fn literal(request http.Request) -> http.Response{
+	return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("literal")}
+}
+
+fn postTask(request http.Request) -> http.Response{
+	return http.Response{ Status: 201, ContentType: "text/plain", Body: [] byte("post")}
+}
+
+fn left(request http.Request) -> http.Response{
+	return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("left")}
+}
+
+fn right(request http.Request) -> http.Response{
+	return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("right")}
+}
+
+fn head(request http.Request) -> http.Response{
+	return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("hello")}
+}
+
+fn main() -> i32 {
+	let args[] text = cli.Args()
+	if len(args) != 1 { return 2}
+	let network, allowed = authority.Request(trace.SystemScope.Network)
+	if ! allowed { return 3}
+	let handle, valid = http.Routes(
+	http.Route{ Method: "POST", Pattern: "/terminate", Handle: terminate},
+	http.Route{ Method: "GET", Pattern: "/tasks/{id}", Handle: task},
+	http.Route{ Method: "GET", Pattern: "/tasks/new", Handle: literal},
+	http.Route{ Method: "GET", Pattern: "/other/new", Handle: literal},
+	http.Route{ Method: "GET", Pattern: "/other/{id}", Handle: task},
+	http.Route{ Method: "GET", Pattern: "/{y}/b", Handle: right},
+	http.Route{ Method: "GET", Pattern: "/a/{x}", Handle: left},
+	http.Route{ Method: "POST", Pattern: "/tasks/{id}", Handle: postTask},
+	http.Route{ Method: "GET", Pattern: "/head", Handle: head})
+	if ! valid { return 4}
+	let status http.Status = http.Serve(network, http.Config{ Address: args[0], MaxRequestBytes: 4096,
+		MaxResponseBytes: 4096, MaxConcurrent: 4, ReadTimeoutMS: 500,
+		HandlerTimeoutMS: 1000, ShutdownTimeoutMS: 1000}, handle)
+	if status == http.Status.OK{ return 0}
+	return 5
+}

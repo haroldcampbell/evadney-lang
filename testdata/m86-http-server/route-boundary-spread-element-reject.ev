@@ -1,0 +1,28 @@
+// M86 S02 ROUTE-06: a changed route list is unknown when spread into Routes.
+module main
+use std.authority
+use std.http
+use std.trace
+
+type Abort struct { Code i32 }
+
+fn safe(request http.Request) -> http.Response{
+	return http.Response{ Status: 200}
+}
+
+fn bad(request http.Request) -> http.Response{
+	throw Abort{ Code: 1}
+}
+
+fn main() -> i32 {
+	let capability, allowed = authority.Request(trace.SystemScope.Network)
+	if allowed {
+		let routes[] http.Route = [] http.Route{
+			http.Route{ Method: "GET", Pattern: "/", Handle: safe},
+		}
+		routes[0] = http.Route{ Method: "GET", Pattern: "/", Handle: bad}
+		let handle, ok = http.Routes(routes...)
+		let status http.Status = http.Serve(capability, http.Config{}, handle)
+	}
+	return 0
+}

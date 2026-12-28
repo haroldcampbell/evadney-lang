@@ -45,6 +45,13 @@ fn generic(mode text) {
 	pair("server.evb", "client.evb", probe, mode, raw.TestFixtureRoot(".") + "/slow.marker")
 }
 
+fn routing(mode text) {
+	let probe text = stage()
+	fixture_support.Stage("m86-http-server/route-server.ev", "route-server.ev")
+	fixture_support.Run([] text { "build", "-o", "route-server.evb", "route-server.ev"}, 0)
+	pair("route-server.evb", "client.evb", probe, mode, "")
+}
+
 // Case 8601: GET exposes the undecoded path and query and may return HTML.
 fn TestM86Case8601RequestAndResponseShape() { generic("8601")}
 
@@ -110,4 +117,61 @@ fn TestM86Case8612NetworkAuthority() {
 		Environment: [] text { "EV_CAPABILITIES="}})
 	fixture_support.Require(denied.Outcome == test.CommandOutcome.Exited && denied.ExitStatus == 0 && denied.Stdout == "1\n",
 	"Serve did not return Denied: " + denied.Stdout + denied.Stderr)
+}
+
+// Case 8620: values are decoded after splitting; bad escapes and UTF-8 get
+// 400, while a trailing slash and // remain non-matching empty segments.
+fn TestM86Case8620DecodedPathValues() { routing("8620")}
+
+// Case 8621: literal specificity is independent of list order and compares
+// from the left.
+fn TestM86Case8621LiteralPrecedence() { routing("8621")}
+
+// Case 8622: routers make 404 and 405 answers, select methods after matching
+// paths, advertise implicit HEAD, and dispatch HEAD through GET.
+fn TestM86Case8622MethodRouting() { routing("8622")}
+
+// Case 8623: invalid methods, invalid patterns, and equal route shapes are
+// rejected while the root pattern remains valid. A variadic spread snapshots
+// its caller's route list.
+fn TestM86Case8623InvalidRoutes() {
+	fixture_support.Stage("m86-http-server/route-invalid.ev", "route-invalid.ev")
+	fixture_support.Run([] text { "build", "-o", "route-invalid.evb", "route-invalid.ev"}, 0)
+	fixture_support.Run([] text { "run", "route-invalid.evb"}, 0)
+}
+
+// Case 8624: the Serve boundary follows Routes and JSONOnly bindings to every
+// statically visible handler, while retaining the conservative spread rule.
+fn TestM86Case8624RouteExceptionBoundary() {
+	let rejected[] text = [] text {
+		"route-boundary-reject.ev",
+		"route-boundary-json-handler-reject.ev",
+		"route-boundary-json-router-reject.ev",
+		"route-boundary-json-binding-reject.ev",
+		"route-boundary-runtime-reject.ev",
+		"route-boundary-spread-element-reject.ev",
+		"route-boundary-spread-helper-reject.ev",
+	}
+	for var i = 0; i < len(rejected); i ++ {
+		fixture_support.Stage("m86-http-server/" + rejected[i], rejected[i])
+		let result test.CommandResult = fixture_support.Run([] text { "build", "-o", "rejected.evb", rejected[i]}, 1)
+		fixture_support.RequireText(result.Stderr, "catch and translate it inside the callback")
+	}
+	let accepted[] text = [] text { "route-boundary-translate.ev", "route-boundary-runtime-safe.ev"}
+	for var i = 0; i < len(accepted); i ++ {
+		fixture_support.Stage("m86-http-server/" + accepted[i], accepted[i])
+		fixture_support.Run([] text { "build", "-o", accepted[i] + ".evb", accepted[i]}, 0)
+	}
+}
+
+fn TestM86Case8624SliceClosureAliasesRemainRefused() {
+	let rejected[] text = [] text {
+		"slice-closure-named-reject.ev",
+		"slice-closure-field-reject.ev",
+	}
+	for var i = 0; i < len(rejected); i ++ {
+		fixture_support.Stage("m86-http-server/" + rejected[i], rejected[i])
+		let result test.CommandResult = fixture_support.Run([] text { "build", "-o", "alias.evb", rejected[i]}, 1)
+		fixture_support.RequireText(result.Stderr, "read-only slice parameter items")
+	}
 }

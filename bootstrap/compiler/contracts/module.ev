@@ -680,6 +680,98 @@ fn ExceptionInventory(program frontend.FrontProgram) -> text {
 	return "{\"schema\":1,\"exceptions\":[]}"
 }
 
+fn bindingValue(node frontend.BodyNode, binding text) -> (frontend.BodyNode, bool) {
+	if node.Kind == "function" { return frontend.BodyNode{}, false}
+	if node.Kind == "declare" && node.Token.Value == "let" {
+		for var index = 0; index < len(node.Names); index ++ {
+			if raw.Decimal(node.Names[index].Start) != binding { continue}
+			if len(node.Operands) == 1 { return node.Operands[0], true}
+			if len(node.Operands) == len(node.Names) { return node.Operands[index], true}
+		}
+	}
+	for var index = 0; index < len(node.Operands); index ++ {
+		let value, found = bindingValue(node.Operands[index], binding)
+		if found { return value, true}
+	}
+	return frontend.BodyNode{}, false
+}
+
+fn boundaryMayUseExceptions(program frontend.FrontProgram) -> bool {
+	// The parser sets HasExceptionSyntax when a statement starts with try,
+	// throw, or defer. Repeat that test per non-stdlib unit: std has no throw
+	// statements of its own; its try statements only catch or clean up calls.
+	for var index = 0; index < len(program.Units); index ++ {
+		let unit frontend.UnitInfo = program.Units[index]
+		if prefix(unit.Path, "std.") { continue}
+		for var tokenIndex = 0; tokenIndex < len(unit.Tokens); tokenIndex ++ {
+			let value text = unit.Tokens[tokenIndex].Value
+			if value == "try" || value == "throw" || value == "defer" { return true}
+		}
+	}
+	return false
+}
+
+fn unknownBoundary(program frontend.FrontProgram) -> [] text {
+	if boundaryMayUseExceptions(program) { return[] text { "?"}}
+	return[] text {}
+}
+
+fn boundaryExceptions(scan mut ExceptionScan, body frontend.BodyNode, value frontend.BodyNode,
+visiting map[text] bool) -> [] text {
+	if value.Kind == "parentheses" {
+		return boundaryExceptions(mut scan, body, value.Operands[0], visiting)
+	}
+	if value.Kind == "name" && value.Checked.Assignable{
+		let binding text = value.Checked.Binding
+		if binding == "" || value.Checked.Mutable || visiting[binding]{ return unknownBoundary(scan.Program)}
+		let source, found = bindingValue(body, binding)
+		if ! found { return callbackExceptions(mut scan, value, mut []frontend.BodyNode{})}
+		visiting[binding] = true
+		let paths[] text = boundaryExceptions(mut scan, body, source, visiting)
+		visiting[binding] = false
+		return paths
+	}
+	if value.Kind == "call" {
+		let binding text = value.Operands[0].Checked.Binding
+		if len(value.Operands) > 1 && (binding == "http.JSONOnly" || binding == "stdlib.http.JSONOnly") {
+			return boundaryExceptions(mut scan, body, value.Operands[1], visiting)
+		}
+		if len(value.Operands) > 1 && (binding == "http.Routes" || binding == "stdlib.http.Routes") {
+			return routeExceptions(mut scan, body, value.Operands[1], visiting)
+		}
+	}
+	return callbackExceptions(mut scan, value, mut []frontend.BodyNode{})
+}
+
+fn routeHandlerExceptions(scan mut ExceptionScan, body frontend.BodyNode, route frontend.BodyNode,
+visiting map[text] bool) -> [] text {
+	if route.Kind != "composite" || route.Declared.Kind != "named" { return unknownBoundary(scan.Program)}
+	let fields[] frontend.BodyNode = route.Operands[1].Operands
+	for var index = 0; index < len(fields); index ++ {
+		let item frontend.BodyNode = fields[index]
+		if item.Kind == "keyed" && item.Operands[0].Token.Value == "Handle" {
+			return boundaryExceptions(mut scan, body, item.Operands[1], visiting)
+		}
+		if item.Kind != "keyed" && index == 2 {
+			return boundaryExceptions(mut scan, body, item, visiting)
+		}
+	}
+	return unknownBoundary(scan.Program)
+}
+
+fn routeExceptions(scan mut ExceptionScan, body frontend.BodyNode, routes frontend.BodyNode,
+visiting map[text] bool) -> [] text {
+	if routes.Kind != "composite" || routes.Declared.Kind != "slice" { return unknownBoundary(scan.Program)}
+	var result[] text = [] text {}
+	let elements[] frontend.BodyNode = routes.Operands[1].Operands
+	for var index = 0; index < len(elements); index ++ {
+		let route frontend.BodyNode = elements[index]
+		if route.Kind == "spread" { return unknownBoundary(scan.Program)}
+		result = exceptionUnion(mut result, routeHandlerExceptions(mut scan, body, route, visiting))
+	}
+	return result
+}
+
 fn checkExceptionBoundary(program frontend.FrontProgram, function frontend.FunctionInfo, node frontend.BodyNode) -> i64 {
 	if node.Kind == "call" {
 		let binding text = node.Operands[0].Checked.Binding
@@ -687,15 +779,9 @@ fn checkExceptionBoundary(program frontend.FrontProgram, function frontend.Funct
 		if binding == "http.Serve" || binding == "stdlib.http.Serve" { callback = 3}
 		if binding == "process.RunControlled" || binding == "stdlib.process.RunControlled" { callback = 4}
 		if callback > 0 && len(node.Operands) > callback {
-			var operand frontend.BodyNode = node.Operands[callback]
-			var wrapped bool = true
-			for wrapped && operand.Kind == "call" && len(operand.Operands) > 1 {
-				let wrapper text = operand.Operands[0].Checked.Binding
-				wrapped = wrapper == "http.JSONOnly" || wrapper == "stdlib.http.JSONOnly"
-				if wrapped { operand = operand.Operands[1]}
-			}
+			let operand frontend.BodyNode = node.Operands[callback]
 			var scan ExceptionScan = exceptionScan(program)
-			let paths[] text = callbackExceptions(mut scan, operand, mut []frontend.BodyNode{})
+			let paths[] text = boundaryExceptions(mut scan, function.Body, operand, make(map[text] bool))
 			if len(paths) > 0 {
 				return diagnostics.Report(function.Path, function.Source, operand.Token.Start, operand.End,
 				"EV102", "callback may let an exception escape " + binding + "; catch and translate it inside the callback", "checker")

@@ -181,6 +181,32 @@ if ($mode eq '8601') {
     close $idle;
     print "ok\n";
     exit 0;
+} elsif ($mode eq '8620') {
+    my ($slash, $slash_headers, $slash_body) = parts(exchange($port, request('GET', '/tasks/a%2Fb', ''), 0));
+    my ($utf8, $utf8_headers, $utf8_body) = parts(exchange($port, request('GET', '/tasks/caf%C3%A9', ''), 0));
+    my ($escape) = parts(exchange($port, request('GET', '/tasks/%zz', ''), 0));
+    my ($encoding) = parts(exchange($port, request('GET', '/tasks/%FF', ''), 0));
+    my ($trailing) = parts(exchange($port, request('GET', '/tasks/', ''), 0));
+    my ($empty) = parts(exchange($port, request('GET', '/tasks//new', ''), 0));
+    my ($double_root) = parts(exchange($port, request('GET', '//', ''), 0));
+    die unless $slash == 200 && $slash_body eq 'a/b' &&
+        $utf8 == 200 && $utf8_body eq pack('C*', 99, 97, 102, 195, 169) && $escape == 400 && $encoding == 400 &&
+        $trailing == 404 && $empty == 404 && $double_root == 404;
+} elsif ($mode eq '8621') {
+    my ($after, $after_headers, $after_body) = parts(exchange($port, request('GET', '/tasks/new', ''), 0));
+    my ($before, $before_headers, $before_body) = parts(exchange($port, request('GET', '/other/new', ''), 0));
+    my ($left, $left_headers, $left_body) = parts(exchange($port, request('GET', '/a/b', ''), 0));
+    die unless $after == 200 && $after_body eq 'literal' && $before == 200 && $before_body eq 'literal' &&
+        $left == 200 && $left_body eq 'left';
+} elsif ($mode eq '8622') {
+    my ($missing, $missing_headers, $missing_body) = parts(exchange($port, request('GET', '/missing', ''), 0));
+    my ($post, $post_headers, $post_body) = parts(exchange($port, request('POST', '/tasks/new', ''), 0));
+    my ($method, $method_headers, $method_body) = parts(exchange($port, request('PUT', '/tasks/new', ''), 0));
+    my ($head, $head_headers, $head_body) = parts(exchange($port, request('HEAD', '/head', ''), 0));
+    die unless $missing == 404 && $missing_headers =~ /Content-Type: text\/plain/ &&
+        $post == 201 && $post_body eq 'post' && $method == 405 &&
+        $method_headers =~ /Allow: GET, HEAD, POST/ && $method_headers =~ /Content-Type: text\/plain/ &&
+        $head == 200 && $head_headers =~ /Content-Length: 5/ && $head_body eq '';
 } else {
     die "unknown mode $mode\n";
 }

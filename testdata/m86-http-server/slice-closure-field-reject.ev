@@ -1,0 +1,15 @@
+// Adapted from review-a/closure-named.ev: reading a closure back from a
+// record field cannot preserve an alias of a read-only slice parameter.
+module main
+
+type Box struct {
+	Read fn() -> i64
+}
+
+fn keep(items[] i64) -> fn() -> i64 {
+	let read = fn() -> i64 { return items[0]}
+	let box Box = Box{ Read: read}
+	return box.Read
+}
+
+fn main() -> i32 { return 0}

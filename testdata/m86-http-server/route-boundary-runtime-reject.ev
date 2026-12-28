@@ -1,0 +1,31 @@
+// M86 S02 ROUTE-06: an unresolved run-time route slice stays conservative when exceptions exist.
+module main
+use std.authority
+use std.http
+use std.trace
+
+fn unusedExceptionSyntax() {
+	try {
+	} catch _ {
+	}
+}
+
+fn callback(request http.Request) -> http.Response{
+	return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("ok")}
+}
+
+fn configured(enabled bool) -> [] http.Route {
+	var routes[] http.Route = [] http.Route {}
+	if enabled { routes = append(routes, http.Route{ Method: "GET", Pattern: "/", Handle: callback})}
+	return routes
+}
+
+fn main() -> i32 {
+	let capability, allowed = authority.Request(trace.SystemScope.Network)
+	if allowed {
+		let routes[] http.Route = configured(allowed)
+		let handle, ok = http.Routes(routes...)
+		let status http.Status = http.Serve(capability, http.Config{}, handle)
+	}
+	return 0
+}

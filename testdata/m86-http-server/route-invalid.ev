@@ -1,0 +1,39 @@
+module main
+use std.http
+
+fn answer(request http.Request) -> http.Response{
+	return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("ok")}
+}
+
+fn changed(request http.Request) -> http.Response{
+	return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("changed")}
+}
+
+fn refused(routes ...http.Route) -> bool {
+	let unused, ok = http.Routes(routes...)
+	return !ok
+}
+
+fn main() -> i32 {
+	let good, root = http.Routes(http.Route{ Method: "GET", Pattern: "/", Handle: answer})
+	if ! root { return 1}
+	if ! refused(http.Route{ Method: "GET", Pattern: "tasks", Handle: answer}) { return 2}
+	if ! refused(http.Route{ Method: "GET", Pattern: "/tasks/", Handle: answer}) { return 3}
+	if ! refused(http.Route{ Method: "GET", Pattern: "/tasks//new", Handle: answer}) { return 4}
+	if ! refused(http.Route{ Method: "GET", Pattern: "/{}", Handle: answer}) { return 5}
+	if ! refused(http.Route{ Method: "GET", Pattern: "/{id}/{id}", Handle: answer}) { return 6}
+	if ! refused(http.Route{ Method: "GET", Pattern: "/ta{sk", Handle: answer}) { return 7}
+	if ! refused(http.Route{ Method: "", Pattern: "/tasks", Handle: answer}) { return 8}
+	if ! refused(http.Route{ Method: "BAD METHOD", Pattern: "/tasks", Handle: answer}) { return 9}
+	if ! refused(
+	http.Route{ Method: "GET", Pattern: "/tasks/{id}", Handle: answer},
+	http.Route{ Method: "GET", Pattern: "/tasks/{name}", Handle: answer}) { return 10}
+	if ! refused(http.Route{ Method: "GET", Pattern: "/"}) { return 11}
+	var routes[] http.Route = [] http.Route{ http.Route{ Method: "GET", Pattern: "/", Handle: answer}}
+	let snapshot, copied = http.Routes(routes...)
+	if ! copied { return 12}
+	routes[0].Handle = changed
+	let response http.Response = snapshot(http.Request{ Method: "GET", Path: "/"})
+	if text(response.Body) != "ok" { return 13}
+	return 0
+}

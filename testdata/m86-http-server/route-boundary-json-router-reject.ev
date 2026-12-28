@@ -1,0 +1,20 @@
+// M86 S02 ROUTE-06: JSONOnly around a router does not hide route exceptions.
+module main
+use std.authority
+use std.http
+use std.trace
+
+type Abort struct { Code i32 }
+
+fn callback(request http.Request) -> http.Response{
+	throw Abort{ Code: 1}
+}
+
+fn main() -> i32 {
+	let capability, allowed = authority.Request(trace.SystemScope.Network)
+	if allowed {
+		let handle, ok = http.Routes(http.Route{ Method: "POST", Pattern: "/", Handle: callback})
+		let status http.Status = http.Serve(capability, http.Config{}, http.JSONOnly(handle))
+	}
+	return 0
+}

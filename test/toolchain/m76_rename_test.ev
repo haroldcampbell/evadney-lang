@@ -5,7 +5,7 @@ use std.text
 use fixture_support
 
 // M76: Axiom is renamed Evadney. The toolchain is ev, sources are .ev
-// files, artifacts .evb files of generation 8, packages ev.json and ev.lock,
+// files, artifacts .evb files of generation 9, packages ev.json and ev.lock,
 // and variables EV_*. The old names are not recognized.
 
 fn folder(path text) {

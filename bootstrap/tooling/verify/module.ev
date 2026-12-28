@@ -1019,6 +1019,9 @@ fn verifyNativeBranches(evidence Evidence) -> bool {
 
 fn verifyNativeRejections(probe NativeProbe) -> bool {
 	let stem text = probe.Work + "/"
+	// The bytes of a built artifact's generation follow its 52-byte header and "ABF3".
+	let built, builtRead = raw.ReadBytes(stem + "native-a/tag.evb", 16777216)
+	if ! builtRead || len(built) < 60 { return failure("native-a/tag.evb has no generation")}
 	// The source checker rejects `go` and missing calls before lowering.
 	// A minimal ABF v3 artifact exercises the independent native call check.
 	if ! jobExpected(probe.Report, "compile-unsupported", probe.Runner,
@@ -1029,7 +1032,7 @@ fn verifyNativeRejections(probe NativeProbe) -> bool {
 	[] text { "run", probe.Compiler, "--", "build", "-o", stem + "unresolved-source.evb", probeInput(probe, "unresolved")},
 	probe.SubjectEnv, 30000, 0, 1) ||
 	! evidenceContains(probe.Report, "compile-unresolved.stderr", "EV102: unresolved call missingBranchTarget") ||
-	! raw.AtomicWrite(stem + "unresolved.evb", unresolvedArtifact()) ||
+	! raw.AtomicWrite(stem + "unresolved.evb", unresolvedArtifact(built[56: 60])) ||
 	! emitProbe(probe, "unresolved", stem + "unresolved.evb", stem + "unresolved", stem + "unresolved.tsv", 1) ||
 	! evidenceContains(probe.Report, "emit-unresolved.stderr", "unresolved branch target function 5") ||
 	! compileProbe(probe, "invalid-register", probeInput(probe, "invalidRegister"), stem + "invalid-register.evb") ||
@@ -1075,11 +1078,12 @@ fn appendBytes(bytes mut []byte, more[] byte) -> [] byte {
 	return result
 }
 
-// unresolvedArtifact is an ABF v3 generation 7 artifact whose one function,
+// unresolvedArtifact is an ABF v3 artifact of the given generation (its four
+// bytes, taken from an artifact this toolchain built) whose one function,
 // main.main, calls function 5, which it does not have. Its sections are
 // texts ("main.main"), functions, code, names and its reference map (no
 // slot holds a reference); the others are empty.
-fn unresolvedArtifact() -> [] byte {
+fn unresolvedArtifact(generation[] byte) -> [] byte {
 	var texts[] byte = appendBytes(mut appendU32(mut []byte {}, 9), [] byte("main.main"))
 	texts = append(texts, 0, 0, 0)
 	var functions[] byte = appendU32(mut appendU32(mut []byte {}, 0), 0)
@@ -1091,7 +1095,7 @@ fn unresolvedArtifact() -> [] byte {
 	let refs[] byte = appendU32(mut []byte {}, 0)
 	let sizes[] i64 = [] i64 { len(texts), 0, 0, len(functions), len(code), 0, 0, 0, len(names), len(refs), 0}
 	let counts[] i64 = [] i64 { 1, 0, 0, 1, 2, 0, 0, 0, 1, 1, 0}
-	var payload[] byte = appendU32(mut appendU32(mut appendU32(mut appendU32(mut []byte("ABF3"), 8), 1), 0), 11)
+	var payload[] byte = appendU32(mut appendU32(mut appendU32(mut appendBytes(mut []byte("ABF3"), generation), 1), 0), 11)
 	var offset i64 = 20 + 11 * 16
 	for var index = 0; index < 11; index ++ {
 		payload = appendU32(mut appendU32(mut appendU32(mut appendU32(mut payload, index + 1), offset), sizes[index]), counts[index])

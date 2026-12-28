@@ -176,6 +176,22 @@ fn TestM86Case8624SliceClosureAliasesRemainRefused() {
 	}
 }
 
+// Case 8640: cookie fields are searched across every Cookie header in wire
+// order, with exact names, first-value precedence, and quoted values intact.
+fn TestM86Case8640CookieLookup() { generic("8640")}
+
+// Case 8641: cookie response attributes have a stable order and defaults,
+// every policy option changes the wire value, and duplicate headers survive.
+fn TestM86Case8641CookieResponseHeaders() { generic("8641")}
+
+// Case 8642: invalid names, values, paths, ages, and prefix/SameSite policies
+// are refused instead of being escaped into a different cookie.
+fn TestM86Case8642CookieValidation() {
+	fixture_support.Stage("m86-http-server/cookies-invalid.ev", "cookies-invalid.ev")
+	fixture_support.Run([] text { "build", "-o", "cookies-invalid.evb", "cookies-invalid.ev"}, 0)
+	fixture_support.Run([] text { "run", "cookies-invalid.evb"}, 0)
+}
+
 // Bug 024: an unresolved callback uses the conservative program-wide rule:
 // safe returned and forwarded handlers build, while exception syntax makes
 // the same unknown boundary fail closed.

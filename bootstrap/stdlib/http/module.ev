@@ -28,6 +28,22 @@ type Header struct {
 	Value text
 }
 
+type SameSite enum {
+	Lax
+	Strict
+	None
+}
+
+type Cookie struct {
+	Name text
+	Value text
+	Path text
+	MaxAgeSeconds i64
+	AllowScript bool
+	AllowInsecure bool
+	SameSite SameSite
+}
+
 // PathParameter is one decoded {name} value selected by Routes.
 type PathParameter struct {
 	Name text
@@ -89,6 +105,38 @@ fn equalHeaderName(left text, right text) -> bool {
 fn HeaderValue(request Request, name text) -> (text, bool) {
 	for var i = 0; i < len(request.Headers); i ++ {
 		if equalHeaderName(request.Headers[i].Name, name) { return request.Headers[i].Value, true}
+	}
+	return "", false
+}
+
+fn trimCookiePair(value text) -> text {
+	var start i64 = 0
+	var end i64 = len(value)
+	for start < end && (value[start] == ' ' || value[start] == '\t') { start ++}
+	for end > start && (value[end - 1] == ' ' || value[end - 1] == '\t') { end --}
+	return value[start: end]
+}
+
+fn cookieHeaderValue(header text, name text) -> (text, bool) {
+	var start i64 = 0
+	for var i = 0; i <= len(header); i ++ {
+		if i != len(header) && header[i] != ';' { continue}
+		let pair text = trimCookiePair(header[start: i])
+		var equal i64 = 0
+		for equal < len(pair) && pair[equal] != '=' { equal ++}
+		if equal > 0 && equal < len(pair) && validHeaderName(pair[: equal]) && pair[: equal] == name {
+			return pair[equal + 1:], true
+		}
+		start = i + 1
+	}
+	return "", false
+}
+
+fn CookieValue(request Request, name text) -> (text, bool) {
+	for var i = 0; i < len(request.Headers); i ++ {
+		if ! equalHeaderName(request.Headers[i].Name, "Cookie") { continue}
+		let value, found = cookieHeaderValue(request.Headers[i].Value, name)
+		if found { return value, true}
 	}
 	return "", false
 }
@@ -303,6 +351,69 @@ fn validHeaderName(name text) -> bool {
 		value != '`' && value != '|' && value != '~' { return false}
 	}
 	return true
+}
+
+fn validCookieValue(value text) -> bool {
+	for var i = 0; i < len(value); i ++ {
+		let item byte = value[i]
+		if item == 33 || item >= 35 && item <= 43 || item >= 45 && item <= 58 ||
+		item >= 60 && item <= 91 || item >= 93 && item <= 126 { continue}
+		return false
+	}
+	return true
+}
+
+fn cookiePath(path text) -> (text, bool) {
+	if path == "" { return "/", true}
+	if path[0] != '/' { return "", false}
+	for var i = 0; i < len(path); i ++ {
+		let item byte = path[i]
+		if item <= 31 || item == ';' || item >= 127 { return "", false}
+	}
+	return path, true
+}
+
+fn sameSiteValue(value SameSite) -> text {
+	if value == SameSite.Strict{ return "Strict"}
+	if value == SameSite.None{ return "None"}
+	return "Lax"
+}
+
+// Browsers match these name prefixes in any case, and drop a cookie that
+// has one without the attributes it promises.
+fn cookiePrefix(name text, prefix text) -> bool {
+	let lower, ok = text.LowerASCII(name)
+	return ok && text.HasPrefix(lower, prefix)
+}
+
+fn securePrefix(name text) -> bool { return cookiePrefix(name, "__secure-")}
+
+fn hostPrefix(name text) -> bool { return cookiePrefix(name, "__host-")}
+
+fn SetCookie(cookie Cookie) -> (Header, bool) {
+	let path, pathOK = cookiePath(cookie.Path)
+	let secure bool = !cookie.AllowInsecure
+	if ! validHeaderName(cookie.Name) || ! validCookieValue(cookie.Value) || ! pathOK ||
+	cookie.MaxAgeSeconds < 0 || cookie.SameSite == SameSite.None && ! secure ||
+	securePrefix(cookie.Name) && ! secure || hostPrefix(cookie.Name) && (!secure || path != "/") {
+		return Header{}, false
+	}
+	var value text = cookie.Name + "=" + cookie.Value + "; Path=" + path
+	if cookie.MaxAgeSeconds > 0 { value += "; Max-Age=" + text(cookie.MaxAgeSeconds)}
+	if ! cookie.AllowScript{ value += "; HttpOnly"}
+	if secure { value += "; Secure"}
+	value += "; SameSite=" + sameSiteValue(cookie.SameSite)
+	return Header{ Name: "Set-Cookie", Value: value}, true
+}
+
+fn ExpireCookie(name text, pathValue text) -> (Header, bool) {
+	let path, pathOK = cookiePath(pathValue)
+	let secure bool = securePrefix(name) || hostPrefix(name)
+	if ! validHeaderName(name) || ! pathOK || hostPrefix(name) && path != "/" { return Header{}, false}
+	var value text = name + "=; Path=" + path + "; Max-Age=0; HttpOnly"
+	if secure { value += "; Secure"}
+	value += "; SameSite=Lax"
+	return Header{ Name: "Set-Cookie", Value: value}, true
 }
 
 fn validResponse(response Response, maximum i64) -> bool {

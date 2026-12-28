@@ -15,6 +15,42 @@ fn terminate() {
 	}
 }
 
+fn cookieResponse() -> http.Response{
+	let session, sessionOK = http.SetCookie(http.Cookie{ Name: "session", Value: "one"})
+	let lasting, lastingOK = http.SetCookie(http.Cookie{ Name: "lasting", Value: "two", Path: "/app", MaxAgeSeconds: 42})
+	let script, scriptOK = http.SetCookie(http.Cookie{ Name: "script", Value: "three", AllowScript: true})
+	let plain, plainOK = http.SetCookie(http.Cookie{ Name: "plain", Value: "four", AllowInsecure: true})
+	let strict, strictOK = http.SetCookie(http.Cookie{ Name: "strict", Value: "five", SameSite: http.SameSite.Strict})
+	let cross, crossOK = http.SetCookie(http.Cookie{ Name: "cross", Value: "six", SameSite: http.SameSite.None})
+	let gone, goneOK = http.ExpireCookie("gone", "/app")
+	let secureGone, secureGoneOK = http.ExpireCookie("__Secure-gone", "")
+	let hostGone, hostGoneOK = http.ExpireCookie("__Host-gone", "/")
+	if ! sessionOK || ! lastingOK || ! scriptOK || ! plainOK || ! strictOK || ! crossOK ||
+	! goneOK || ! secureGoneOK || ! hostGoneOK {
+		return http.Response{ Status: 500, ContentType: "text/plain", Body: [] byte("cookie setup failed")}
+	}
+	return http.Response{ Status: 200, ContentType: "text/plain",
+		Headers: [] http.Header{ session, lasting, script, plain, strict, cross, gone, secureGone, hostGone},
+		Body: [] byte("cookies")}
+}
+
+fn cookieLookup(request http.Request) -> http.Response{
+	let first, firstOK = http.CookieValue(request, "first")
+	let quoted, quotedOK = http.CookieValue(request, "quoted")
+	let upper, upperOK = http.CookieValue(request, "Case")
+	let lower, lowerOK = http.CookieValue(request, "case")
+	let empty, emptyOK = http.CookieValue(request, "empty")
+	let missing, missingOK = http.CookieValue(request, "missing")
+	let malformed, malformedOK = http.CookieValue(request, "broken")
+	let malformedName, malformedNameOK = http.CookieValue(request, "bad name")
+	if firstOK && quotedOK && upperOK && lowerOK && emptyOK && ! missingOK && ! malformedOK && ! malformedNameOK {
+		return http.Response{ Status: 200, ContentType: "text/plain",
+			Body: [] byte(first + "|" + quoted + "|" + upper + "|" + lower + "|" + empty + "|" +
+			missing + malformed + malformedName)}
+	}
+	return http.Response{ Status: 500, ContentType: "text/plain", Body: [] byte("lookup failed")}
+}
+
 fn handle(request http.Request, marker text) -> http.Response{
 	if request.Path == "/terminate" {
 		terminate()
@@ -35,6 +71,8 @@ fn handle(request http.Request, marker text) -> http.Response{
 	if request.Path == "/body" {
 		return http.Response{ Status: 200, ContentType: "application/octet-stream", Body: request.Body}
 	}
+	if request.Path == "/cookies-read" { return cookieLookup(request)}
+	if request.Path == "/cookies-write" { return cookieResponse()}
 	if request.Path == "/method" {
 		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte(request.Method)}
 	}

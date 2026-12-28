@@ -244,6 +244,26 @@ if ($mode eq '8601') {
         $post == 201 && $post_body eq 'post' && $method == 405 &&
         $method_headers =~ /Allow: GET, HEAD, POST/ && $method_headers =~ /Content-Type: text\/plain/ &&
         $head == 200 && $head_headers =~ /Content-Length: 5/ && $head_body eq '';
+} elsif ($mode eq '8640') {
+    my ($status, $headers, $body) = parts(exchange($port, request('GET', '/cookies-read', '',
+        "Cookie: \tfirst=one ; broken ; =nameless; bad name=value; quoted=\"x y\"\t",
+        'Cookie: first=two; Case=upper; case=lower; empty='), 0));
+    die unless $status == 200 && $body eq "one|\"x y\"|upper|lower||";
+} elsif ($mode eq '8641') {
+    my ($status, $headers, $body) = parts(exchange($port, request('GET', '/cookies-write', ''), 0));
+    my @cookies = ($headers =~ /^Set-Cookie: ([^\r\n]*)/mg);
+    my @expected = (
+        'session=one; Path=/; HttpOnly; Secure; SameSite=Lax',
+        'lasting=two; Path=/app; Max-Age=42; HttpOnly; Secure; SameSite=Lax',
+        'script=three; Path=/; Secure; SameSite=Lax',
+        'plain=four; Path=/; HttpOnly; SameSite=Lax',
+        'strict=five; Path=/; HttpOnly; Secure; SameSite=Strict',
+        'cross=six; Path=/; HttpOnly; Secure; SameSite=None',
+        'gone=; Path=/app; Max-Age=0; HttpOnly; SameSite=Lax',
+        '__Secure-gone=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax',
+        '__Host-gone=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax',
+    );
+    die unless $status == 200 && $body eq 'cookies' && "@cookies" eq "@expected";
 } else {
     die "unknown mode $mode\n";
 }

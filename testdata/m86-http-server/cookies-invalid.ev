@@ -1,0 +1,53 @@
+module main
+use std.http
+
+fn refused(cookie http.Cookie) -> bool {
+	let _, ok = http.SetCookie(cookie)
+	return !ok
+}
+
+fn expiryRefused(name text, path text) -> bool {
+	let _, ok = http.ExpireCookie(name, path)
+	return !ok
+}
+
+fn main() -> i32 {
+	let invalidNames[] text = [] text { "", "bad name", "bad:name", "café"}
+	for var i = 0; i < len(invalidNames); i ++ {
+		if ! refused(http.Cookie{ Name: invalidNames[i]}) { return 10 + i32(i)}
+		if ! expiryRefused(invalidNames[i], "/") { return 20 + i32(i)}
+	}
+	let invalidValues[] text = [] text { "\"", ",", ";", "\\", " ", "\n", "\t", "é"}
+	for var i = 0; i < len(invalidValues); i ++ {
+		if ! refused(http.Cookie{ Name: "name", Value: invalidValues[i]}) { return 30 + i32(i)}
+	}
+	let invalidPaths[] text = [] text { "relative", "/semi;colon", "/line\nbreak", "/café"}
+	for var i = 0; i < len(invalidPaths); i ++ {
+		if ! refused(http.Cookie{ Name: "name", Path: invalidPaths[i]}) { return 40 + i32(i)}
+		if ! expiryRefused("name", invalidPaths[i]) { return 50 + i32(i)}
+	}
+	if ! refused(http.Cookie{ Name: "name", MaxAgeSeconds: - 1}) { return 60}
+	if ! refused(http.Cookie{ Name: "name", SameSite: http.SameSite.None, AllowInsecure: true}) { return 61}
+	if ! refused(http.Cookie{ Name: "__Secure-name", AllowInsecure: true}) { return 62}
+	if ! refused(http.Cookie{ Name: "__Host-name", AllowInsecure: true}) { return 63}
+	if ! refused(http.Cookie{ Name: "__Host-name", Path: "/elsewhere"}) { return 64}
+	if ! expiryRefused("__Host-name", "/elsewhere") { return 65}
+	if ! refused(http.Cookie{ Name: "__secure-name", AllowInsecure: true}) { return 66}
+	if ! refused(http.Cookie{ Name: "__HOST-name", Path: "/elsewhere"}) { return 67}
+
+	let empty, emptyOK = http.SetCookie(http.Cookie{ Name: "empty"})
+	if ! emptyOK || empty.Value != "empty=; Path=/; HttpOnly; Secure; SameSite=Lax" { return 70}
+	let octets, octetsOK = http.SetCookie(http.Cookie{ Name: "octets", Value: "!#$%&'()*+-./:<=>?@[]^_{|}~"})
+	if ! octetsOK { return 71}
+	let unusualPath, unusualPathOK = http.SetCookie(http.Cookie{ Name: "path", Path: "/a b,\"\\c"})
+	if ! unusualPathOK { return 72}
+	let secure, secureOK = http.SetCookie(http.Cookie{ Name: "__Secure-name"})
+	let host, hostOK = http.SetCookie(http.Cookie{ Name: "__Host-name"})
+	if ! secureOK || ! hostOK { return 73}
+	let expiredSecure, expiredSecureOK = http.ExpireCookie("__Secure-name", "")
+	let expiredHost, expiredHostOK = http.ExpireCookie("__Host-name", "")
+	if ! expiredSecureOK || ! expiredHostOK ||
+	expiredSecure.Value != "__Secure-name=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax" ||
+	expiredHost.Value != "__Host-name=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax" { return 74}
+	return 0
+}

@@ -5177,15 +5177,13 @@ fn vmCollect(vm i64, base i64, pc i64, depth i64) {
 	}
 	let marked i64 = vmNow()
 	vmSweep(vm, false)
-	// When survivors are small, leave one live set of slack. After
-	// 46 MiB, aim for 92 MiB before the next mark. Even a large live
-	// set gets a 20 MiB window to amortize full tracing. Keep the
-	// initial floor and the explicit stress and disabled modes.
+	// Collect again once the heap has grown by three quarters, so that the
+	// time spent marking stays in proportion to what the program allocates.
+	// Doubling is a little faster, but compiling the toolchain then passes
+	// its 450 MB limit. Keep the initial floor and the explicit stress and
+	// disabled modes.
 	let live i64 = vmGet(vm, 45)
-	var window i64 = 92 * 1048576 - live
-	if window < 20 * 1048576 { window = 20 * 1048576}
-	var threshold i64 = live
-	if threshold > window { threshold = window}
+	var threshold i64 = live / 4 * 3
 	if threshold < vmMinimumThreshold() { threshold = vmMinimumThreshold()}
 	if vmGet(vm, 43) == 0 { vmSet(vm, 40, threshold)}
 	vmSet(vm, 39, 0)

@@ -310,7 +310,7 @@ Tests: accept m82NilAndInterface/m82_nil_interface_test.ev:TestM82Case8233Interf
 
 ### types.named-record
 
-A record type is identified by its declaration. Imported names use their module qualifier.
+A record type is identified by its declaration.
 
 ```ev reject EV102 line=8
 module main
@@ -339,6 +339,37 @@ fn main() -> i32 {
     let a = A{N: 7}
     let b B = B{N: a.N}
     return b.N
+}
+```
+
+### types.imported-name
+
+A type from another module is written with its module name.
+
+```ev reject EV102 line=6
+module main
+
+use std.json
+
+fn main() -> i32 {
+    let limits Limits = json.DefaultLimits()
+    return 0
+}
+```
+
+Why: Importing a module does not add its types to the local names.
+
+Fix: Put the module name before the type name.
+
+```ev run 1
+module main
+
+use std.json
+
+fn main() -> i32 {
+    let limits json.Limits = json.DefaultLimits()
+    if limits == json.DefaultLimits() { return 1 }
+    return 0
 }
 ```
 
@@ -417,6 +448,37 @@ module main
 fn main() -> i32 {
     let m = map[text]i32{"a": 7}
     return m["a"]
+}
+```
+
+### types.map-key
+
+A map key must have a comparable type. `text`, `bool`, integers and enums qualify. Records, arrays, slices, maps, pointers and functions do not.
+
+```ev reject EV102 line=6
+module main
+
+type City struct { Name text }
+
+fn main() -> i32 {
+    let m = map[City]i32{}
+    return 0
+}
+```
+
+Why: A record cannot serve as a map key, even though two records can be compared with `==`.
+
+Fix: Key the map by a field that identifies the record.
+
+```ev run 7
+module main
+
+type City struct { Name text }
+
+fn main() -> i32 {
+    let home = City{Name: "a"}
+    let m = map[text]i32{"a": 7}
+    return m[home.Name]
 }
 ```
 
@@ -707,6 +769,8 @@ fn main() -> i32 {
     return i32(n)
 }
 ```
+
+Tests: reject m71IntegerTypes/m71_integer_types_test.ev:TestM71Case7149Conversions
 
 ### types.mixed-operands
 

@@ -524,3 +524,42 @@ fn TestM86Bug024ReturnedAndForwardedHandlers() {
 		fixture_support.RequireText(result.Stderr, "catch and translate it inside the callback")
 	}
 }
+
+fn timeoutServer(mode text) {
+	fixture_support.Stage("m86-http-server/timeout-server.ev", "timeout-server.ev")
+	fixture_support.Stage("m86-http-server/stream-client.ev", "timeout-client.ev")
+	fixture_support.Stage("m86-http-server/timeout-probe.py", "timeout-probe.py")
+	fixture_support.Run([] text { "build", "-o", "timeout-server.evb", "timeout-server.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "timeout-client.evb", "timeout-client.ev"}, 0)
+	let root text = raw.TestFixtureRoot(".")
+	if mode == "tls" { tlsStage()}
+	let probe text = root + "/timeout-probe.py"
+	let port text = freePort("timeout-client.evb", probe)
+	let served, probed = test.RunEvPair(
+	test.Command{ Args: [] text { "run", "timeout-server.evb", "--", "127.0.0.1:" + port, mode, root},
+		Environment: [] text { "EV_CAPABILITIES=network,process.exec"}},
+	test.Command{ Args: [] text { "run", "timeout-client.evb", "--", probe, mode, port, root},
+		Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	fixture_support.Require(probed.Outcome == test.CommandOutcome.Exited && probed.ExitStatus == 0 &&
+	probed.Stdout == "ok\n" && served.Outcome == test.CommandOutcome.Exited && served.ExitStatus == 0,
+	mode + " timeout probe: " + probed.Stdout + probed.Stderr + served.Stdout + served.Stderr)
+}
+
+fn TestBug028HandlerReturnsOwnLateAnswer() {
+	fixture_support.Stage("m86-http-server/probe.pl", "probe.pl")
+	let probe text = raw.TestFixtureRoot(".") + "/probe.pl"
+	fixture_support.Stage("m86-http-server/m5-service.ev", "m5-service.ev")
+	fixture_support.Stage("m86-http-server/stream-client.ev", "timeout-client.ev")
+	fixture_support.Run([] text { "build", "-o", "m5-service.evb", "m5-service.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "timeout-client.evb", "timeout-client.ev"}, 0)
+	pair("m5-service.evb", "timeout-client.evb", probe, "028-m5", "")
+}
+
+fn TestBug028RunControlledChecksWaitZero() { timeoutServer("child")}
+fn TestBug028NextGetsFreshDeadline() { timeoutServer("next")}
+fn TestBug028SignalDuringWait() { timeoutServer("signal")}
+fn TestBug028SignalDuringTLSWait() { timeoutServer("tls")}
+fn TestBug028NonreaderAndOpenStreamsDrain() { timeoutServer("drain")}
+fn TestBug028IdleShutdownAndWaitOutsideServe() { timeoutServer("idle")}
+fn TestBug028NestedServeRestoresHandlerDeadline() { timeoutServer("nested")}
+fn TestBug028HandlerLimitDuringShutdown() { timeoutServer("handler-first")}

@@ -1061,8 +1061,8 @@ fn freeMemo(memo i64) {
 // root, 18 its workspace, 19 its name, 20 set for ev verify release,
 // 21 the last test artifact (loadProgram's memo), 22 a callback's failure,
 // 23 set when that was an exception, 24 the command arguments (a list),
-// when they are not this process's, 25 C resources (a list).
-fn newHostState() -> i64 { return sys.Allocate(26 * 8)}
+// when they are not this process's, 25 C resources (a list), 26 the active HTTP server.
+fn newHostState() -> i64 { return sys.Allocate(27 * 8)}
 
 fn hostState(vm i64) -> i64 {
 	if vmGet(vm, 14) == 0 { vmSetPointer(vm, 14, newHostState())}
@@ -1893,6 +1893,10 @@ fn hostProcess(vm i64, host i64, entry i64, frame i64) -> bool {
 	if host == 74 { return returnPointer(frame, textWith(vmConcat(textOf("{\"peakRSSBytes\":"), vmDecimal(sys.PeakMemory())), "}\n"))}
 	if host == 75 { return returnTruth(frame, false)}
 	if host == 76 {
+		let server i64 = vmPointer(hostState(vm), 26)
+		if server != native.Null() && vmGet(server, 4) != 0 {
+			return returnTruth(frame, waitHTTP(server, vmWord(frame, 1)))
+		}
 		let duration i64 = vmGet(frame, 1)
 		if duration < 0 { return returnTruth(frame, false)}
 		sys.SleepMicros(duration * 1000)
@@ -3660,7 +3664,7 @@ fn answerHTTPConnection(vm i64, entry i64, frame i64, connection i64, most i64) 
 	var contentType i64 = native.Null()
 	var headers i64 = native.Null()
 	var next i64 = native.Null()
-	if vmCallback(vm, descriptor, vmPointer(frame, 1), request, answer) {
+	if httpCallback(vm, descriptor, vmPointer(frame, 1), request, answer) {
 		let response i64 = vmPointer(answer, 0)
 		let reply i64 = callbackType(vm, descriptor, 1)
 		if response != native.Null() {
@@ -3719,13 +3723,61 @@ fn streamDeadline(now i64, wait i64) -> i64 {
 	return now + wait
 }
 
+// Timeouts arrive as full VM i64 words. Clamp before tagging them for runner arithmetic.
+fn httpMilliseconds(word i64) -> i64 {
+	if native.RawLess(native.Untag(2305843009213693951), word) { return 2305843009213693951}
+	return native.Tag(word)
+}
+
+// A Serve frame holds its listener, handler and shutdown budgets, shutdown deadline,
+// current callback deadline, and enclosing server. A blocked signal stays pending.
+fn observeHTTPShutdown(server i64) -> i64 {
+	if vmGet(server, 3) == 0 && sys.PendingSignals() & 16386 != 0 {
+		let now i64 = milliseconds()
+		var active i64 = server
+		for active != native.Null() && vmGet(active, 3) == 0 {
+			vmSet(active, 3, streamDeadline(now, vmGet(active, 2)))
+			sys.Close(vmGet(active, 0))
+			vmSet(active, 0,-1)
+			active = vmPointer(active, 5)
+		}
+	}
+	return vmGet(server, 3)
+}
+
+fn waitHTTP(server i64, duration i64) -> bool {
+	if native.RawLess(duration, native.Untag(0)) { return false}
+	let end i64 = streamDeadline(milliseconds(), httpMilliseconds(duration))
+	for true {
+		let shutdown i64 = observeHTTPShutdown(server)
+		var limit i64 = vmGet(server, 4)
+		if shutdown != 0 && shutdown < limit { limit = shutdown}
+		let now i64 = milliseconds()
+		if now >= limit { return false}
+		if now >= end { return true}
+		var delay i64 = nearerHTTPDeadline(50, limit)
+		delay = nearerHTTPDeadline(delay, end)
+		sys.SleepMicros(delay * 1000)
+	}
+	return false
+}
+
+fn httpCallback(vm i64, descriptor i64, closure i64, argument i64, answer i64) -> bool {
+	let server i64 = vmPointer(hostState(vm), 26)
+	let saved i64 = vmGet(server, 4)
+	vmSet(server, 4, streamDeadline(milliseconds(), vmGet(server, 1)))
+	let called bool = vmCallback(vm, descriptor, closure, argument, answer)
+	vmSet(server, 4, saved)
+	return called
+}
+
 fn answerHTTPPart(vm i64, tls i64, connection i64) -> bool {
 	let answer i64 = sys.Allocate(8)
 	if answer == native.Null() { return false}
 	var state i64 = textOf("")
 	if vmGet(connection, 12) > 0 { state = vmHeld(vm, vmGet(connection, 12))}
 	let descriptor i64 = native.Untag(vmGet(connection, 16))
-	let called bool = vmCallback(vm, descriptor, vmHeld(vm, vmGet(connection, 11)), state, answer)
+	let called bool = httpCallback(vm, descriptor, vmHeld(vm, vmGet(connection, 11)), state, answer)
 	if ! called {
 		nameCallbackFailure(vm, "HTTP stream")
 		sys.Free(answer)
@@ -3874,12 +3926,26 @@ fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
 	if poll == native.Null() { sys.Close(socket); freeHTTPServerTLS(tls); return 1}
 	let connections i64 = newList()
 	if connections == native.Null() { sys.Free(poll); sys.Close(socket); freeHTTPServerTLS(tls); return 1}
-	for sys.PendingSignals() & 16386 == 0 {
-		if listCount(connections) < maximum { sys.SetPoll(poll, 0, socket)} else { sys.SetPoll(poll, 0,-1)}
+	let server i64 = sys.Allocate(6 * 8)
+	if server == native.Null() { freeList(connections, false); sys.Free(poll); sys.Close(socket); freeHTTPServerTLS(tls); return 1}
+	let hostData i64 = hostState(vm)
+	vmSetPointer(server, 5, vmPointer(hostData, 26))
+	vmSetPointer(hostData, 26, server)
+	vmSet(server, 0, socket)
+	vmSet(server, 1, httpMilliseconds(fieldWord(vm, entry, frame, 0, "HandlerTimeoutMS")))
+	vmSet(server, 2, httpMilliseconds(fieldWord(vm, entry, frame, 0, "ShutdownTimeoutMS")))
+	for observeHTTPShutdown(server) == 0 || listCount(connections) > 0 {
+		if listCount(connections) < maximum { sys.SetPoll(poll, 0, vmGet(server, 0))} else { sys.SetPoll(poll, 0,-1)}
 		var delay i64 = 100
+		let shutdown i64 = vmGet(server, 3)
+		if shutdown != 0 { delay = nearerHTTPDeadline(delay, shutdown)}
 		for var index = 0; index < listCount(connections); index ++ {
 			let connection i64 = listAt(connections, index)
-			if vmGet(connection, 1) == 0 {
+			if shutdown != 0 && vmGet(connection, 1) != 0 && vmGet(connection, 1) != 2 && vmGet(connection, 1) != 6 {
+				sys.SetPoll(poll, index + 1,-1)
+				delay = 0
+			} else if vmGet(connection, 1) == 0 {
+				if shutdown != 0 { delay = 0}
 				if tls == native.Null() { sys.SetPoll(poll, index + 1, vmGet(connection, 0))
 				} else { setHTTPPoll(tls, poll, index + 1, connection, false)}
 				delay = nearerHTTPDeadline(delay, vmGet(connection, 4) + timeout)
@@ -3910,8 +3976,15 @@ fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
 		sys.Poll(poll, count + 1, delay)
 		for var index = count - 1; index >= 0; index -- {
 			let connection i64 = listAt(connections, index)
-			var open bool = true
-			if vmGet(connection, 1) == 5 && sys.PollReady(poll, index + 1) { open = transportHandshake(tls, connection)}
+			let phase i64 = vmGet(connection, 1)
+			let drain i64 = observeHTTPShutdown(server)
+			var open bool = drain == 0 || phase == 1 || (phase == 2 || phase == 6) && milliseconds() < drain
+			// A request can arrive while another client's handler runs. Read what
+			// is here, and close once a poll during shutdown finds nothing more.
+			if ! open && phase == 0 && milliseconds() < drain {
+				open = shutdown == 0 || sys.PollReady(poll, index + 1) || tls != native.Null() && transportPending(tls, connection)
+			}
+			if open && vmGet(connection, 1) == 5 && sys.PollReady(poll, index + 1) { open = transportHandshake(tls, connection)}
 			if open && vmGet(connection, 1) == 5 && milliseconds() - vmGet(connection, 4) >= timeout { open = false}
 			let expired bool = vmGet(connection, 1) == 0 && milliseconds() - vmGet(connection, 4) >= timeout
 			if open && vmGet(connection, 1) == 0 && (sys.PollReady(poll, index + 1) || expired ||
@@ -3919,13 +3992,24 @@ fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
 				open = readHTTPConnection(tls, connection, most)
 			}
 			if open && vmGet(connection, 1) == 0 && milliseconds() - vmGet(connection, 4) >= timeout { open = false}
-			if open && vmGet(connection, 1) == 1 { answerHTTPConnection(vm, entry, frame, connection, mostResponse)}
+			let answering bool = open && vmGet(connection, 1) == 1
+			if answering {
+				answerHTTPConnection(vm, entry, frame, connection, mostResponse)
+				observeHTTPShutdown(server)
+			}
+			// A fresh answer gets one nonblocking write even if its callback ran late.
+			if open && ! answering && vmGet(connection, 1) == 2 && milliseconds() - vmGet(connection, 18) >= writeTimeout { open = false}
+			if open && vmGet(connection, 1) == 2 && (answering || sys.PollReady(poll, index + 1)) { open = writeHTTPConnection(tls, connection, writeTimeout)}
 			if open && vmGet(connection, 1) == 2 && milliseconds() - vmGet(connection, 18) >= writeTimeout { open = false}
-			if open && vmGet(connection, 1) == 2 && sys.PollReady(poll, index + 1) { open = writeHTTPConnection(tls, connection, writeTimeout)}
-			if open && vmGet(connection, 1) == 2 && milliseconds() - vmGet(connection, 18) >= writeTimeout { open = false}
+			if open && vmGet(connection, 1) == 3 && observeHTTPShutdown(server) != 0 { open = false}
 			if open && vmGet(connection, 1) == 3 && (sys.PollReady(poll, index + 1) ||
 			tls != native.Null() && transportPending(tls, connection)) { open = readHTTPConnection(tls, connection, most)}
-			if open && vmGet(connection, 1) == 3 && milliseconds() >= vmGet(connection, 14) { open = answerHTTPPart(vm, tls, connection)}
+			if open && vmGet(connection, 1) == 3 && milliseconds() >= vmGet(connection, 14) {
+				open = answerHTTPPart(vm, tls, connection)
+				if observeHTTPShutdown(server) != 0 && open && vmGet(connection, 1) == 2 {
+					open = writeHTTPConnection(tls, connection, writeTimeout)
+				}
+			}
 			if open && vmGet(connection, 1) == 4 && sys.PollReady(poll, index + 1) { open = readHTTPConnection(tls, connection, most)}
 			if open && vmGet(connection, 1) == 4 &&
 			(milliseconds() >= vmGet(connection, 19) || milliseconds() >= vmGet(connection, 22)) { open = false}
@@ -3933,7 +4017,7 @@ fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
 			if open && vmGet(connection, 1) == 6 && sys.PollReady(poll, index + 1) { open = finishHTTPShutdown(tls, connection)}
 			if ! open { removeHTTPConnection(vm, tls, connections, index)}
 		}
-		if listCount(connections) < maximum && sys.PollReady(poll, 0) {
+		if observeHTTPShutdown(server) == 0 && listCount(connections) < maximum && sys.PollReady(poll, 0) {
 			let client i64 = sys.Accept(socket)
 			if client >= 0 {
 				let connection i64 = newHTTPConnection(tls, client)
@@ -3941,10 +4025,10 @@ fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
 			}
 		}
 	}
-	for var index = listCount(connections) - 1; index >= 0; index -- { freeHTTPConnection(vm, tls, listAt(connections, index))}
+	vmSetPointer(hostData, 26, vmPointer(server, 5))
+	sys.Free(server)
 	freeList(connections, false)
 	sys.Free(poll)
-	sys.Close(socket)
 	freeHTTPServerTLS(tls)
 	return 0
 }

@@ -1,0 +1,101 @@
+module main
+use std.authority
+use std.cli
+use std.http
+use std.process
+use std.trace
+
+fn reply(body text) -> http.Response{
+	return http.Response{ Status: 200, Body: [] byte(body)}
+}
+
+fn outsideWait() -> bool {
+	let start i64 = raw.MonotonicMillis()
+	return !http.Wait(http.Request{},-1) && http.Wait(http.Request{}, 80) &&
+	raw.MonotonicMillis() - start >= 70 && raw.MonotonicMillis() - start < 1500
+}
+
+fn handle(request http.Request, root text) -> http.Response{
+	if request.Path == "/nested" {
+		let network, allowed = authority.Request(trace.SystemScope.Network)
+		if ! allowed { return reply("denied")}
+		let nested http.Config = http.Config{ Address: "127.0.0.1:" + request.Query, MaxRequestBytes: 256,
+			MaxResponseBytes: 256, MaxConcurrent: 2, HandlerTimeoutMS: 9223372036854775807, ShutdownTimeoutMS: 150}
+		let status http.Status = http.Serve(network, nested, fn(inner http.Request) -> http.Response{
+			if http.Wait(inner, 400) { return reply("inner")}
+			return reply("unexpected limit")
+		})
+		if status == http.Status.OK && ! http.Wait(request, 0) { return reply("outer expired")}
+	}
+	if request.Path == "/child" {
+		let grant, allowed = authority.Request(trace.SystemScope.ProcessExec)
+		if ! allowed { return reply("denied")}
+		let child process.Result = process.RunControlled(grant, process.Request{ Executable: "/bin/sleep",
+			Directory: "/", Args: [] text { "3"}, TimeoutMS: 5000}, [] byte {}, fn() -> bool {
+			return !http.Wait(request, 0)
+		})
+		if child.Outcome == process.Outcome.Cancelled{ return reply("cancelled child")}
+	}
+	if request.Path == "/wait" {
+		raw.AtomicWrite(root + "/waiting", [] byte("in handler"))
+		if ! http.Wait(request, 3500) && ! http.Wait(request, 0) {
+			raw.AtomicWrite(root + "/cancelled", [] byte(raw.Decimal(raw.MonotonicMillis())))
+			return http.Response{ Status: 503, Body: [] byte("handler cancelled")}
+		}
+	}
+	if request.Path == "/next" {
+		return http.Response{ Status: 200, Next: fn(state text) -> http.Part{
+				if state == "" { return http.Part{ State: "second", WaitMS: 450}}
+				if http.Wait(request, 30) && ! http.Wait(request, 3000) && ! http.Wait(request, 0) {
+					return http.Part{ Body: [] byte("fresh limit"), Done: true}
+				}
+				return http.Part{ Body: [] byte("wrong limit"), Done: true}
+			}}
+	}
+	if request.Path == "/large" { return http.Response{ Status: 200, Body: make([] byte, 1048576)}}
+	if request.Path == "/part" {
+		return http.Response{ Status: 200, Next: fn(state text) -> http.Part{
+				if state == "" { return http.Part{ Body: make([] byte, 1048576), State: "sent"}}
+				raw.AtomicWrite(root + "/extra", [] byte("unexpected Next"))
+				return http.Part{ Done: true}
+			}}
+	}
+	if request.Path == "/stream" {
+		return http.Response{ Status: 200, Next: fn(state text) -> http.Part{
+				raw.AtomicWrite(root + "/streaming", [] byte("waiting"))
+				return http.Part{ Body: [] byte("first"), WaitMS: 60000}
+			}}
+	}
+	if request.Path == "/short" && http.Wait(request, 25) && ! http.Wait(request,-1) { return reply("short wait")}
+	return reply("page")
+}
+
+fn main() -> i32 {
+	let args[] text = cli.Args()
+	if len(args) != 3 { return 2}
+	let network, allowed = authority.Request(trace.SystemScope.Network)
+	let grant, granted = authority.Request(trace.SystemScope.ProcessExec)
+	if ! allowed || ! granted { return 3}
+	let root text = args[2]
+	let pid process.Result = process.Run(grant, process.Request{ Executable: "/bin/sh", Directory: "/",
+		Args: [] text { "-c", "echo $PPID"}, TimeoutMS: 2000, Stdout: process.StreamMode.Capture, StdoutBytes: 32})
+	raw.AtomicWrite(root + "/server.pid", pid.Stdout)
+	var config http.Config = http.Config{ Address: args[0], MaxRequestBytes: 256,
+		MaxResponseBytes: 1048576, MaxConcurrent: 16, HandlerTimeoutMS: 200, ShutdownTimeoutMS: 500}
+	if args[1] == "idle" || args[1] == "signal" || args[1] == "tls" || args[1] == "drain" {
+		config.HandlerTimeoutMS = 9223372036854775807
+	}
+	if args[1] == "idle" || args[1] == "child" || args[1] == "nested" { config.ShutdownTimeoutMS = 9223372036854775807}
+	if args[1] == "signal" || args[1] == "tls" { config.ShutdownTimeoutMS = 900}
+	if args[1] == "handler-first" {
+		config.HandlerTimeoutMS = 1000
+		config.ShutdownTimeoutMS = 9223372036854775807
+	}
+	if args[1] == "tls" { config.TLS = http.TLSFiles{ Certificate: "tls-test-cert.pem", Key: "tls-test-key.pem"}}
+	let status http.Status = http.Serve(network, config, fn(request http.Request) -> http.Response{
+		return handle(request, root)
+	})
+	raw.AtomicWrite(root + "/done", [] byte(raw.Decimal(raw.MonotonicMillis())))
+	if status != http.Status.OK || ! outsideWait() { return 4}
+	return 0
+}

@@ -73,10 +73,10 @@ sub send_all {
 }
 
 sub read_all {
-    my ($socket) = @_;
+    my ($socket, $timeout) = @_;
     my $answer = '';
     local $SIG{ALRM} = sub { die "read deadline\n" };
-    alarm 2;
+    alarm($timeout // 2);
     while (1) {
         my $count = sysread($socket, my $part, 8192);
         die "read: $!\n" unless defined $count;
@@ -170,6 +170,17 @@ if ($mode eq '8601') {
     die unless $ok == 200 && $ok_body eq '{"value":42}' && $bad == 400 && $bad_body =~ /malformed_json/ &&
         $method == 405 && $method_body =~ /method/ && $large == 413 && $large_body =~ /request_too_large/;
 	stop_server($port);
+    print "ok\n";
+    exit 0;
+} elsif ($mode eq '028-m5') {
+    my $peer = connect_loopback($port);
+    my $start = time();
+    send_all($peer, request('POST', '/', '"slow"', 'Content-Type: application/json'));
+    my ($status, undef, $body) = parts(read_all($peer, 8));
+    my $elapsed = time() - $start;
+    stop_server($port);
+    die "M5 returned $status $body after ${elapsed}s\n"
+        unless $status == 503 && $body eq '{"error":"cancelled"}' && $elapsed >= 0.12 && $elapsed < 2;
     print "ok\n";
     exit 0;
 } elsif ($mode eq '8609') {

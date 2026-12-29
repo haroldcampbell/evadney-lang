@@ -6,6 +6,17 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## Bug 028 · Server timeouts
+
+- **Fixed:** `http.Wait` returns `false` when the handler reaches
+  `HandlerTimeoutMS`. Each call to `Response.Next` gets a fresh limit.
+  The server sends the answer the handler returns, even when it is late.
+- **Fixed:** on SIGINT or SIGTERM, the server closes the listener and drains
+  complete requests and writes for up to `ShutdownTimeoutMS`. A waiting
+  handler observes the earlier deadline. A handler that never calls
+  `http.Wait` can delay other clients and shutdown until it returns.
+  `process.Run` and `http.Fetch` have their own time limits.
+
 ## Bugs 031 and 032 · Array lengths and character literals
 
 - **Fixed:** a `[2]T` is refused where a `[3]T` is needed, with `EV102`. Lengths

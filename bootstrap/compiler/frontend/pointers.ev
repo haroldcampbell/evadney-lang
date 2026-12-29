@@ -328,6 +328,10 @@ fn pointerFacts(context SemanticContext, node BodyNode, when bool) -> [] Pointer
 	if ! context.Optionals{ return[] PointerFact{}}
 	if node.Kind == "parentheses" { return pointerFacts(context, node.Operands[0], when)}
 	if node.Kind == "unary" && node.Token.Value == "!" { return pointerFacts(context, node.Operands[0], !when)}
+	if node.Kind == "call" && ! when && len(node.Operands) == 2 && node.Operands[0].Checked.Type == "builtin:isNil" {
+		let variable BodyNode = unparenthesized(node.Operands[1])
+		if variable.Kind == "name" { return variableFact(context, variable.Token.Value)}
+	}
 	if node.Kind != "binary" { return[] PointerFact{}}
 	return operatorFacts(context, node, len(node.Operators), when)
 }
@@ -349,7 +353,7 @@ fn operatorFacts(context SemanticContext, node BodyNode, count i64, when bool) -
 
 fn variableFact(context SemanticContext, name text) -> [] PointerFact{
 	let index i64 = findBinding(context, name)
-	if index < 0 || ! optionalPointer(context.Bindings[index].Type) { return[] PointerFact{}}
+	if index < 0 || ! optionalPointer(context.Bindings[index].Type) && ! matchType(context.Program, context.Bindings[index].Type) { return[] PointerFact{}}
 	if context.Bindings[index].Mutable && takesWritableAddress(context.Body, name) { return[] PointerFact{}}
 	return[] PointerFact{ PointerFact{ Start: context.Bindings[index].Start, Name: name}}
 }

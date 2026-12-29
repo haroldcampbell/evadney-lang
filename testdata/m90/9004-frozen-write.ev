@@ -1,0 +1,7 @@
+module main
+fn main() -> i32 {
+	var p *mut i64
+	let alias = p
+	*alias = 9
+	return 0
+}

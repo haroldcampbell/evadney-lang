@@ -1,0 +1,58 @@
+module main
+use std.authority
+use std.trace
+
+type Named i64
+type Pair struct { N Named}
+type Choice enum { None Selected(n i32)}
+fn fresh<T>() -> T{ var value T return value}
+fn main() -> i32 {
+	var value0 bool
+	if ! isNil(value0) || ! isNil(fresh<bool>()) { return 1}
+	var value1 byte
+	if ! isNil(value1) || ! isNil(fresh<byte>()) { return 2}
+	var value2 i8
+	if ! isNil(value2) || ! isNil(fresh<i8>()) { return 3}
+	var value3 u8
+	if ! isNil(value3) || ! isNil(fresh<u8>()) { return 4}
+	var value4 i16
+	if ! isNil(value4) || ! isNil(fresh<i16>()) { return 5}
+	var value5 u16
+	if ! isNil(value5) || ! isNil(fresh<u16>()) { return 6}
+	var value6 i32
+	if ! isNil(value6) || ! isNil(fresh<i32>()) { return 7}
+	var value7 u32
+	if ! isNil(value7) || ! isNil(fresh<u32>()) { return 8}
+	var value8 i64
+	if ! isNil(value8) || ! isNil(fresh<i64>()) { return 9}
+	var value9 u64
+	if ! isNil(value9) || ! isNil(fresh<u64>()) { return 10}
+	var value10 text
+	if ! isNil(value10) || ! isNil(fresh<text>()) { return 11}
+	var value11[] i32
+	if ! isNil(value11) || ! isNil(fresh<[] i32>()) { return 12}
+	var value12 map[text] i32
+	if ! isNil(value12) || ! isNil(fresh<map[text] i32>()) { return 13}
+	var value13[2] i32
+	if ! isNil(value13) || ! isNil(fresh<[2] i32>()) { return 14}
+	var value14 Named
+	if ! isNil(value14) || ! isNil(fresh<Named>()) { return 15}
+	var value15 Pair
+	if ! isNil(value15) || ! isNil(fresh<Pair>()) { return 16}
+	var value16 Choice
+	if ! isNil(value16) || ! isNil(fresh<Choice>()) { return 17}
+	var value17 Result<i32, text>
+	if ! isNil(value17) || ! isNil(fresh<Result<i32, text>>()) { return 18}
+	var value18 *i32
+	if ! isNil(value18) || ! isNil(fresh<*i32>()) { return 19}
+	var value19 ?*i32
+	if ! isNil(value19) || ! isNil(fresh<?*i32>()) { return 20}
+	var value20 fn() -> i32
+	if ! isNil(value20) || ! isNil(fresh<fn() -> i32>()) { return 21}
+	var value21 interface
+	if ! isNil(value21) || ! isNil(fresh<interface>()) { return 22}
+	var value22 authority.Capability
+	if ! isNil(value22) || ! isNil(fresh<authority.Capability>()) { return 23}
+	if authority.Check(value22, trace.SystemScope.Network) { return 24}
+	return 0
+}

@@ -12,7 +12,7 @@ fn run(args[] text, expected i32) -> test.CommandResult{
 }
 
 fn TestTypedResultHandlingAndPropagation() {
-	test.Assert(test.StageFixture("m67-read-only-slice-parameters/adapted/m30", "m30"))
+	test.Assert(test.StageFixture("m90/m30", "m30"))
 	run([] text { "build", "-o", "results.evb", "m30/results.ev"}, 0)
 	let result test.CommandResult = run([] text { "run", "results.evb"}, 0)
 	test.Assert(result.Stdout == "42\n")
@@ -34,9 +34,10 @@ fn TestTypedResultDiagnostics() {
 
 fn TestTypedResultFailureEffectsAndFormatting() {
 	test.Assert(test.StageFixture("m30", "m30"))
-	let denied test.CommandResult = run([] text { "check", "m30/scoped.ev"}, 1)
+	test.Assert(test.StageFixture("m90/m30/scoped.ev.in", "scoped.ev"))
+	let denied test.CommandResult = run([] text { "check", "scoped.ev"}, 1)
 	test.Assert(raw.TextContains(denied.Stderr, "filesystem"))
-	test.Assert(test.StageFixture("m67-read-only-slice-parameters/adapted/m30", "m67-results"))
+	test.Assert(test.StageFixture("m90/m30", "m67-results"))
 	run([] text { "fmt", "m67-results/results.ev"}, 0)
 	run([] text { "fmt", "--check", "m67-results/results.ev"}, 0)
 	run([] text { "build", "-o", "formatted.evb", "m67-results/results.ev"}, 0)

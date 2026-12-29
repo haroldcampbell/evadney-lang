@@ -1,0 +1,21 @@
+module main
+type R struct { P *i64}
+fn main() -> i32 {
+	var p *mut i64
+	var q ?*mut i64
+	if ! isNil(p) || ! isNil(q) || *p != 0 || ! isNil(*p) { return 1}
+	let wrapped ?*mut i64 = p
+	if isNil(wrapped) { return 2}
+	if wrapped != nil { let plain *mut i64 = wrapped
+		if ! isNil(plain) || ! isNil(*wrapped) { return 3}}
+	var real i64
+	p =&mut real
+	if isNil(p) || ! isNil(*p) { return 4}
+	*p = 0
+	if isNil(real) { return 5}
+	var points[1000] * i64
+	if ! isNil(points[999]) || *points[999] != 0 { return 6}
+	var r R
+	if *r.P != 0 { return 7}
+	return 0
+}

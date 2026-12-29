@@ -65,7 +65,7 @@ fn TestM82Case8231InterfaceRoutes() {
 	prints(declarations() + "", "var x interface = \"a\"\nshow(x)\nx = Box{N: 1}\nshow(x)\nshow(Box{N: 1})\ncli.Out(\"\\n\")", "text Box Box ")
 	prints(declarations() + "type H struct { V interface }\nfn f() -> interface { return Box{N: 1} }", "let h = H{V: Box{N: 1}}\nshow(h.V)\nshow(f())\ncli.Out(\"\\n\")", "Box Box ")
 	prints(declarations() + "", "var xs = []interface{Box{N: 1}}\nxs = append(xs, Box{N: 1})\nxs[0] = \"t\"\nlet m = map[text]interface{\"a\": Box{N: 1}}\nshow(xs[0])\nshow(xs[1])\nshow(m[\"a\"])\ncli.Out(\"\\n\")", "text Box Box ")
-	prints(declarations() + "fn f() -> Result<interface, text> { let b = Box{N: 1}\nreturn (Ok(b)) }\nfn g() -> Result<i32, interface> { return Err(Box{N: 1}) }", "match f() { Ok(v) { show(v) } Err(_) {} }\nmatch g() { Ok(_) {} Err(v) { show(v) } }\ncli.Out(\"\\n\")", "Box Box ")
+	prints(declarations() + "fn f() -> Result<interface, text> { let b = Box{N: 1}\nreturn (Ok(b)) }\nfn g() -> Result<i32, interface> { return Err(Box{N: 1}) }", "match f() { nil { return 1 } Ok(v) { show(v) } Err(_) {} }\nmatch g() { nil { return 1 } Ok(_) {} Err(v) { show(v) } }\ncli.Out(\"\\n\")", "Box Box ")
 	prints(declarations() + "", "match Res.Some(Box{N: 1}) { None {} Some(v) { show(v) } }\nshow(id<interface>(Box{N: 1}))\ncli.Out(\"\\n\")", "Box Box ")
 	prints(declarations() + "fn first<T>(x T, y T) -> T { return y }", "let i interface = \"a\"\nshow(first(i, Box{N: 1}))\ncli.Out(\"\\n\")", "Box ")
 }

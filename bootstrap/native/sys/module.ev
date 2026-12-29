@@ -87,6 +87,7 @@ fn Free(block i64) { native.Call1(function(2, "free"), block)}
 fn Copy<T: Address>(to i64, from T, count i64) { native.Call3(function(3, "memcpy"), to, from, native.Untag(count))}
 // Move copies between ranges that may overlap.
 fn Move(to i64, from i64, count i64) { native.Call3(function(4, "memmove"), to, from, native.Untag(count))}
+fn Fill(at i64, count i64, value i64) { native.Call3(function(5, "memset"), at, native.Untag(value), native.Untag(count))}
 fn Clear(at i64, count i64) { native.Call3(function(5, "memset"), at, native.Null(), native.Untag(count))}
 // Compare orders count bytes: negative, zero or positive.
 fn Compare<T: Address>(left i64, right T, count i64) -> i64 { return number(native.Call3(function(6, "memcmp"), left, right, native.Untag(count)))}

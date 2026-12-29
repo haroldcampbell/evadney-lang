@@ -98,6 +98,6 @@ fn TestDeadlineDiagnostics() {
 	test.Assert(ordinary.Stdout == "")
 	let badDuration test.CommandResult = fixture_support.Run([] text { "check", "cost/duration.ev"}, 1)
 	fixture_support.RequireText(badDuration.Stderr, "deadline duration must be positive")
-	let badHandler test.CommandResult = fixture_support.Run([] text { "check", "cost/handler-type.ev"}, 1)
+	let badHandler test.CommandResult = fixture_support.Run([] text { "check", "--library", "cost/handler-type.ev"}, 1)
 	fixture_support.RequireText(badHandler.Stderr, "deadline handler must have zero parameters and the same results")
 }

@@ -1,0 +1,70 @@
+module main
+use std.cli
+
+constraint Small = i32 | text
+
+type Team struct { Name text}
+type Box<T> struct { Value T}
+type Pair<A, B> struct { First A Second B}
+type Loadable<T> enum {
+	Loading
+	Ready(value T)
+	Failed(reason text)
+}
+type Tree<T> struct { Value T Children[] Tree<T>}
+type Page<T> struct { Items[] T Next text}
+type Tiny<T: Small> struct { V T}
+alias type Teams = Loadable<Team>
+
+fn First<T>(page Page<T>) -> Loadable<T> {
+	if len(page.Items) == 0 { return Loadable.Loading}
+	return Loadable<T>.Ready(page.Items[0])
+}
+fn Unwrap<T>(l Loadable<T>, fallback T) -> T{
+	match l {
+		Ready(value) { return value}
+		default { return fallback}
+	}
+}
+fn Wrap<T>(v T) -> Pair<T, T> { return Pair{ First: v, Second: v}}
+fn sum(t Tree<i32>) -> i32 {
+	var total = t.Value
+	for var i = 0; i < len(t.Children); i ++ { total += sum(t.Children[i])}
+	return total
+}
+fn show(page Loadable<i32>) -> text {
+	match page {
+		nil { return "absent"}
+		Loading{ return "loading"}
+		Ready(value) { return $"ready: ${value}"}
+		Failed(reason) { return "failed: " + reason}
+	}
+}
+fn main() -> i32 {
+	let b = Box{ Value: 3}
+	let c = Box<text> { Value: "hi"}
+	let d Box<Box<i32>> = Box{ Value: Box{ Value: 9}}
+	cli.Out($"${b.Value} ${c.Value} ${d.Value.Value}\n")
+	let page = Loadable.Ready(3)
+	let empty Loadable<i32> = Loadable.Loading
+	cli.Out($"${show(page)} ${show(empty)} ${show(Loadable.Failed("x"))}\n")
+	let t = Tree{ Value: 1, Children: [] Tree<i32> { Tree{ Value: 2}, Tree{ Value: 3}}}
+	cli.Out($"${sum(t)}\n")
+	cli.Out($"${show(First(Page{Items: []i32{7}}))} ${show(First(Page<i32>{}))}\n")
+	cli.Out($"${Unwrap(page, 0)} ${Unwrap(empty, 5)}\n")
+	var w = Wrap(Team{ Name: "a"})
+	w.First.Name = "b"
+	cli.Out($"${w.First.Name} ${w.Second.Name}\n")
+	var list = [] Loadable<i32> {}
+	list = append(list, Loadable.Loading, Loadable.Ready(8))
+	cli.Out($"${show(list[1])} ${len(list)}\n")
+	if list[0] == Loadable.Loading{ cli.Out("eq\n")}
+	if Loadable.Loading != list[1]{ cli.Out("ne\n")}
+	let teams Teams = Teams.Ready(Team{ Name: "z"})
+	match teams { Ready(team) { cli.Out($"${team.Name}\n")} default {}}
+	let p = new(Box<i32>)
+	cli.Out($"${(*p).Value} ${Tiny{V: "q"}.V}\n")
+	let mm = map[text] Box<text> { "a": Box{ Value: "m"}}
+	cli.Out($"${mm["a"].Value}\n")
+	return 0
+}

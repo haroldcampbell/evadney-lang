@@ -1,0 +1,103 @@
+module main
+use std.cli
+
+type Team struct { Name text}
+
+type GameResult enum {
+	Pending
+	Winner(team Team)
+	TiedGame(home i32, away i32)
+	MatchCancelled(reason text)
+}
+
+type Shape enum {
+	Circle(radius i32)
+	Box(sides[2] i32, tags[] text)
+	Unit
+}
+
+type Expr enum {
+	Number(value i32)
+	Sum(items[] Expr)
+	Neg(inner * Expr)
+}
+
+type Color enum { Red Green Blue}
+type Mode enum<text> { Fast: "fast" Slow: "slow"}
+
+type Fixture struct {
+	Id i32
+	Result GameResult
+}
+
+fn describe(result GameResult) -> text {
+	match result {
+		nil { return "absent"}
+		Pending{ return "not played"}
+		Winner(team) { return $"${team.Name} won"}
+		TiedGame(home, _) { return $"tied at ${home}"}
+		MatchCancelled(reason) { return "cancelled: " + reason}
+	}
+}
+
+fn eval(e Expr) -> i32 {
+	match e {
+		nil { return 0}
+		Number(value) { return value}
+		Sum(items) {
+			var total i32 = 0
+			for var i = 0; i < len(items); i ++ { total += eval(items[i])}
+			return total
+		}
+		Neg(inner) { return-eval(*inner)}
+	}
+}
+
+fn area(s Shape) -> i32 {
+	match s {
+		Circle(radius) { return radius * 3}
+		Box(sides, tags) { return i32(sides[0] * sides[1] + len(tags))}
+		default { return 1}
+	}
+}
+
+fn color(c Color) -> text {
+	match c {
+		Red{ return "red"}
+		default { return "other"}
+	}
+}
+
+fn mode(m Mode) -> text {
+	match m { nil { return ""} Fast{ return "F"} Slow{ return "S"}}
+}
+
+fn main() -> i32 {
+	var r GameResult
+	cli.Out($"${describe(r)}\n")
+	r = GameResult.Winner(Team{ Name: "Lions"})
+	let kept = r
+	cli.Out($"${describe(r)} ${describe(GameResult.TiedGame(2, 2))}\n")
+	r = GameResult.MatchCancelled("rain")
+	cli.Out($"${describe(r)} ${describe(kept)}\n")
+	let items = make([] GameResult, 2)
+	if items[1] == GameResult.Pending{ cli.Out("pending\n")}
+	if r != GameResult.Pending && GameResult.Pending == items[0]{ cli.Out("both\n")}
+	let f = Fixture{ Id: 1}
+	cli.Out($"${describe(f.Result)}\n")
+	let m = map[text] GameResult{ "a": GameResult.TiedGame(1, 0)}
+	cli.Out($"${describe(m["a"])} ${describe(m["b"])}\n")
+	var n = Expr.Number(4)
+	let e = Expr.Sum([] Expr{ Expr.Number(1), Expr.Neg(&n), Expr.Sum([] Expr{ Expr.Number(10)})})
+	cli.Out($"${eval(e)}\n")
+	let shapes = [] Shape{ Shape.Circle(2), Shape.Box([2] i32 { 3, 4}, [] text { "x"}), Shape.Unit}
+	let again = shapes[1]
+	let unit = shapes[2]
+	cli.Out($"${area(shapes[0])} ${area(again)} ${area(unit)}\n")
+	cli.Out($"${color(Color.Red)}${color(Color.Blue)}${mode(Mode.Slow)}\n")
+	let codes = map[text] Shape{ "u": Shape.Unit}
+	let value, found = codes["zz"]
+	if ! found { cli.Out("missing\n")}
+	if found { return area(value)}
+	return 0
+}

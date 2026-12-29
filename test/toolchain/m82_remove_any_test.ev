@@ -60,11 +60,11 @@ fn TestM82Case8252Generation() {
 	fixture_support.RequireText(ran.Stderr, "generation 8")
 	let inspected test.CommandResult = test.RunEv([] text { "inspect", "eight.evb"})
 	fixture_support.RequireText(inspected.Stderr, "artifact from compiler generation 8; this ev reads generation 9")
-	// A match on a missing map entry is the one instruction that stays.
-	fixture_support.WriteText("unset.ev", "module main\ntype E enum { A(n i32) B(s text) }\nfn main() -> i32 {\nlet m = map[text]E{}\nlet e, ok = m[\"x\"]\nmatch e { A(n) { return n } B(s) { return 2 } }\nreturn 0\n}\n")
+	// A missing map entry selects the absent arm without boxing.
+	fixture_support.WriteText("unset.ev", "module main\ntype E enum { A(n i32) B(s text) }\nfn main() -> i32 {\nlet m = map[text]E{}\nlet e, ok = m[\"x\"]\nmatch e { nil { return 0 } A(n) { return n } B(s) { return 2 } }\nreturn 0\n}\n")
 	fixture_support.Run([] text { "build", "-o", "unset.evb", "unset.ev"}, 0)
-	fixture_support.RequireText(fixture_support.Run([] text { "run", "unset.evb"}, 2).Stderr, "runtime: no value of type main.E; test found before using a map entry")
+	fixture_support.RequireText(fixture_support.Run([] text { "run", "unset.evb"}, 0).Stdout, "0\n")
 	let listing text = fixture_support.Run([] text { "inspect", "unset.evb"}, 0).Stdout
-	fixture_support.RequireText(listing, "FAIL")
+	fixture_support.RequireText(listing, "MAPGET")
 	fixture_support.Require(!raw.TextContains(listing, "BOX"), "an instruction of any is left")
 }

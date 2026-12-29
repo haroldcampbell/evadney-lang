@@ -1,0 +1,13 @@
+module main
+use std.cli
+
+fn main() -> i32 {
+	let n i32
+	let status = isNil(n)
+	if ! status { return 1}
+	cli.Out(n)
+	if ! isNil(n) { return 2}
+	let explicit i32 = 0
+	if isNil(explicit) { return 3}
+	return 0
+}

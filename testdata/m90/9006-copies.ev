@@ -1,0 +1,29 @@
+module main
+
+type R struct { N i64}
+fn pass<T>(v T) -> T{ return v}
+fn main() -> i32 {
+	var n i64
+	var r R
+	if ! isNil(r.N) { return 1}
+	r.N = 0
+	if isNil(r) || isNil(r.N) { return 2}
+	r.N = n
+	if ! isNil(r.N) { return 3}
+	let duplicate = r
+	if ! isNil(duplicate.N) || ! isNil(pass(n)) { return 4}
+	let list = make([] i64, 2)
+	if ! isNil(list[1]) { return 5}
+	list[1] = 0
+	if isNil(list[1]) { return 6}
+	let table = make(map[text] i64)
+	table["key"] = n
+	let stored, found = table["key"]
+	if ! isNil(stored) || ! found || ! isNil(table["missing"]) { return 7}
+	var xs[2] i64
+	xs[1] = 0
+	let copy = xs
+	if ! isNil(copy[0]) || isNil(copy[1]) { return 8}
+	if isNil(n + 0) { return 9}
+	return 0
+}

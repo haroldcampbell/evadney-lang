@@ -525,10 +525,10 @@ fn TestM86Bug024ReturnedAndForwardedHandlers() {
 	}
 }
 
-fn timeoutServer(mode text) {
-	fixture_support.Stage("m86-http-server/timeout-server.ev", "timeout-server.ev")
+fn timeoutFixture(folder text, mode text) {
+	fixture_support.Stage(folder + "/timeout-server.ev", "timeout-server.ev")
 	fixture_support.Stage("m86-http-server/stream-client.ev", "timeout-client.ev")
-	fixture_support.Stage("m86-http-server/timeout-probe.py", "timeout-probe.py")
+	fixture_support.Stage(folder + "/timeout-probe.py", "timeout-probe.py")
 	fixture_support.Run([] text { "build", "-o", "timeout-server.evb", "timeout-server.ev"}, 0)
 	fixture_support.Run([] text { "build", "-o", "timeout-client.evb", "timeout-client.ev"}, 0)
 	let root text = raw.TestFixtureRoot(".")
@@ -563,3 +563,11 @@ fn TestBug028NonreaderAndOpenStreamsDrain() { timeoutServer("drain")}
 fn TestBug028IdleShutdownAndWaitOutsideServe() { timeoutServer("idle")}
 fn TestBug028NestedServeRestoresHandlerDeadline() { timeoutServer("nested")}
 fn TestBug028HandlerLimitDuringShutdown() { timeoutServer("handler-first")}
+
+fn timeoutServer(mode text) { timeoutFixture("m86-http-server", mode)}
+
+fn TestM90Case9021NonPollingHandler() { timeoutFixture("m90", "cpu")}
+fn TestM90Case9021BlockingProcess() { timeoutFixture("m90", "native")}
+fn TestM90Case9022SignalTerm() { timeoutFixture("m90", "term")}
+fn TestM90Case9022SignalInt() { timeoutFixture("m90", "int")}
+fn TestM90Case9023CommittedStream() { timeoutFixture("m90", "stream")}

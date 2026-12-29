@@ -5,12 +5,12 @@ use semantic_fixture
 
 fn accepts(source text) {
 	fixture_support.WriteText("main.ev", "module main\n" + source)
-	fixture_support.Run([] text { "check", "main.ev"}, 0)
+	fixture_support.Run([] text { "check", "--library", "main.ev"}, 0)
 }
 
 fn rejects(source text, message text) {
 	fixture_support.WriteText("main.ev", "module main\n" + source)
-	let outcome test.CommandResult = fixture_support.Run([] text { "check", "main.ev"}, 1)
+	let outcome test.CommandResult = fixture_support.Run([] text { "check", "--library", "main.ev"}, 1)
 	fixture_support.RequireText(outcome.Stderr, message)
 }
 
@@ -120,7 +120,7 @@ fn TestM67Case6721VariadicStorageIsOwned() {
 fn TestM67Case6722SliceDiagnosticRelatedSite() {
 	fixture_support.WriteText("main.ev", "module main\nfn F(values[] i32) { let alias = values; alias[0] ++ }\n")
 	let result test.CommandResult = test.RunEvWith(test.Command{
-		Args: [] text { "check", "main.ev"},
+		Args: [] text { "check", "--library", "main.ev"},
 		Environment: [] text { "EV_DIAGNOSTIC_FORMAT=json-v1"},
 	})
 	fixture_support.Require(result.ExitStatus == 1, result.Stderr)
@@ -151,7 +151,7 @@ fn TestM67Case6719CopyBytesPermissionsAndOverlap() {
 	fixture_support.Run([] text { "build", "-o", "copy.evb", "main.ev"}, 0)
 	fixture_support.Run([] text { "run", "copy.evb"}, 0)
 	fixture_support.WriteText("main.ev", "module main\nuse std.collections\nfn F(data[] byte) { collections.CopyBytes(mut data, 1, data, 0, 1) }\n")
-	fixture_support.RequireText(fixture_support.Run([] text { "check", "main.ev"}, 1).Stderr, "read-only slice parameter data")
+	fixture_support.RequireText(fixture_support.Run([] text { "check", "--library", "main.ev"}, 1).Stderr, "read-only slice parameter data")
 }
 
 fn TestM67Case6733ShallowCopiesPreserveNestedPermission() {
@@ -180,9 +180,9 @@ fn TestM67Case6740WriteCallbackModeCannotBeErased() {
 
 fn TestM67Case6741TemplateSlicePermissions() {
 	fixture_support.WriteText("main.ev", "module main\nuse std.syntax\nmacro Count(values[] i32) -> i64 { return quote! { len(splice(values)) } }\nfn Read(values[] i32) -> i64 { return Count!(values) }\n")
-	fixture_support.Run([] text { "check", "main.ev"}, 0)
+	fixture_support.Run([] text { "check", "--library", "main.ev"}, 0)
 	fixture_support.WriteText("main.ev", "module main\nuse std.syntax\nmacro Escape(values[] i32) -> []i32 { return quote! { splice(values) } }\n")
-	fixture_support.RequireText(fixture_support.Run([] text { "check", "main.ev"}, 1).Stderr, "cannot let a template alias escape")
+	fixture_support.RequireText(fixture_support.Run([] text { "check", "--library", "main.ev"}, 1).Stderr, "cannot let a template alias escape")
 }
 
 fn TestM67Case6736PermissionIdentityAndCache() {
@@ -206,7 +206,7 @@ fn TestM67Case6736PermissionIdentityAndCache() {
 
 fn sliceCacheCheck(path text, trace text) -> test.CommandResult{
 	return test.RunEvWith(test.Command{
-		Args: [] text { "check", path},
+		Args: [] text { "check", "--library", path},
 		Environment: [] text { "EV_COMPILER_CACHE=cache", "EV_COMPILER_TRACE=" + trace},
 	})
 }

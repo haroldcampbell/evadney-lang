@@ -11,12 +11,12 @@ fn runs(name text, source text) {
 }
 
 fn accepts(source text) {
-	fixture_support.WriteText("main.ev", types() + source)
+	fixture_support.WriteText("main.ev", types() + source + "\nfn main() -> i32 { return 0 }\n")
 	fixture_support.Run([] text { "check", "main.ev"}, 0)
 }
 
 fn rejects(source text, message text) {
-	fixture_support.WriteText("main.ev", types() + source)
+	fixture_support.WriteText("main.ev", types() + source + "\nfn main() -> i32 { return 0 }\n")
 	let outcome test.CommandResult = fixture_support.Run([] text { "check", "main.ev"}, 1)
 	fixture_support.RequireText(outcome.Stderr, message)
 }
@@ -54,7 +54,7 @@ fn TestBug022ValuesInsideValues() {
 	accepts("fn take(shape Shape) {}\nfn f(shapes []Shape) -> Shape { take(shapes[0])\n return shapes[0] }\n")
 	accepts("fn take(slot Slot<text>) {}\nfn f(slots []Slot<text>) -> Slot<text> { take(slots[0])\n return slots[0] }\n")
 	accepts("fn take(reader Reader) {}\nfn f(readers []Reader) { take(readers[0]) }\n")
-	accepts("fn name(item Item) -> text { return item.Name }\nfn f(shapes []Shape) -> text { match shapes[0] {\n Named(item) { return name(item) }\n Dot { return \"\" }\n }\n return \"\" }\n")
+	accepts("fn name(item Item) -> text { return item.Name }\nfn f(shapes []Shape) -> text { match shapes[0] {\n nil { return \"\" }\n Named(item) { return name(item) }\n Dot { return \"\" }\n }\n return \"\" }\n")
 }
 
 // A copy that can still reach the original's storage stays read-only.

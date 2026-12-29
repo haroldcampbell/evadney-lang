@@ -11,8 +11,10 @@ fn In(limit i64) -> ([] byte, bool) {
 	return raw.CLIIn(limit)
 }
 
-fn Out(value text) {
-	raw.CLIOut(value)
+constraint OutputValue = text | i32
+
+fn Out<T: OutputValue>(value T) {
+	raw.CLIOut(text(value))
 }
 
 fn Err(value text) {

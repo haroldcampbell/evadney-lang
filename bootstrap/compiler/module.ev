@@ -151,6 +151,10 @@ fn BuildWithOptions(path text, output text, policies mut []frontend.PackagePolic
 	return status, options
 }
 fn Check(path text) -> i64 { return check(path)}
+fn CheckLibrary(path text) -> i64 {
+	var options frontend.BuildOptions = frontend.BuildOptions{ Library: true}
+	return compileConfigured(path, "", false, false, true, mut checkPolicies(path), nil, raw.Getenv("EV_COMPILER_TRACE"), mut []text {}, false, "", mut options)
+}
 fn CheckRecords(path text) -> i64 {
 	var options frontend.BuildOptions = frontend.BuildOptions{ RecordsAudit: true}
 	return compileConfigured(path, "", false, false, false, mut checkPolicies(path), nil, "", mut []text {}, false, "", mut options)
@@ -311,14 +315,17 @@ fn compileConfigured(path text, output text, requireEntry bool, testing bool, al
 	times.Load = profile.Elapsed(mut times)
 	var program frontend.FrontProgram
 	var status i64 = 0
+	// Checking a main module validates the same entry declaration as building it.
+	// Emission and publication still depend on the requested command.
+	let executable bool = requireEntry || ! testing && ! options.Library && frontend.PackageModuleHeader(source) == "main"
 	if options.RecordsAudit && ! requireEntry && ! testing {
 		program, status = frontend.PrepareRecordAudit(input, source, mut policies)
 	} else if shared != nil && len(policies) == 0 {
-		program, status = frontend.PrepareShared(input, source, requireEntry, testing, trace != "", shared)
+		program, status = frontend.PrepareShared(input, source, executable, testing, trace != "", shared)
 	} else if len(policies) == 0 {
-		program, status = frontend.Prepare(input, source, requireEntry, testing, trace != "")
+		program, status = frontend.Prepare(input, source, executable, testing, trace != "")
 	} else {
-		program, status = frontend.PreparePackage(input, source, requireEntry, testing, trace != "", mut policies)
+		program, status = frontend.PreparePackage(input, source, executable, testing, trace != "", mut policies)
 	}
 	profile.Elapsed(mut times)
 	if status != 0 {
@@ -336,7 +343,8 @@ fn compileConfigured(path text, output text, requireEntry bool, testing bool, al
 			for var index = 0; index < len(unitAdvice); index ++ { program.Advice = append(program.Advice, unitAdvice[index])}
 		}
 	}
-	let emitting bool = requireEntry || testing
+	let publishing bool = requireEntry || testing
+	let lower bool = publishing || executable && ! options.RecordsAudit
 	var cachePlan cache.Plan
 	let macroGraph bool = program.MacroCount != 0 || len(program.Expansions) != 0 || frontend.HasMacroInvocations(program)
 	if allowReuse && ! macroGraph {
@@ -345,30 +353,31 @@ fn compileConfigured(path text, output text, requireEntry bool, testing bool, al
 			var route text = "check"
 			if testing { route = "test"} else if requireEntry { route = "build"}
 			if len(policies) != 0 { route = "package"}
-			cachePlan = cache.Prepare(directory, program, cache.Context{ Route: route, RequireEntry: requireEntry,
+			if options.Library{ route = "library"}
+			cachePlan = cache.Prepare(directory, program, cache.Context{ Route: route, RequireEntry: requireEntry, ValidateExecutable: lower && ! publishing,
 				Testing: testing, Managed: options.Managed, Hints: program.BuildHints, ScopeGate: scopeGate,
 				ScopeInputs: [] text { allowed..., policy}})
 		}
 	}
 	var payload text = cachePlan.Payload
-	if payload == "" {
+	if payload == "" && ! cachePlan.Validated{
 		let retainScopeBodies bool = scopeGate || frontend.HasScopeGroups(program)
 		let exceptionGraph bool = contracts.MayUseExceptions(program)
 		let retainWholeProgramBodies bool = retainScopeBodies || frontend.HasExecutionContracts(program) || exceptionGraph
-		status = frontend.CheckSemantics(mut program, cachePlan.Reuse, emitting || retainWholeProgramBodies || options.RecordsAudit, retainWholeProgramBodies)
+		status = frontend.CheckSemantics(mut program, cachePlan.Reuse, lower || retainWholeProgramBodies || options.RecordsAudit, retainWholeProgramBodies || lower && ! publishing)
 		times.Check = profile.Elapsed(mut times) - program.BodyParseMillis
 		if status == 0 && program.BuildHints{ orderAdvice(mut program)}
 		if status == 0 { status = contracts.Verify(mut program)}
 		if status == 0 { status = frontend.CheckScopes(mut program, mut allowed, scopeGate, policy)}
 		if status == 0 && options.RecordsAudit{ frontend.AuditRecords(mut program)}
-		if status == 0 && emitting {
+		if status == 0 && lower {
 			payload, status = emit(mut program, testing)
 			times.Lowered = len(program.EmitOrder)
 			times.Lower = profile.Elapsed(mut times)
 		}
 		if status == 0 && len(program.Advice) == 0 { cache.Save(cachePlan, payload)}
 	}
-	if status == 0 && emitting {
+	if status == 0 && publishing {
 		if options.Managed{ status = backend.PublishManaged(payload, output)} else { status = backend.Publish(payload, output)}
 		times.Publish = profile.Elapsed(mut times)
 	}

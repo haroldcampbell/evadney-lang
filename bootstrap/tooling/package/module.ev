@@ -158,7 +158,12 @@ fn BuildCommand(args[] text, compileSource CompileSource, checkSource CompileSou
 	var options frontend.BuildOptions = frontend.BuildOptions{ Managed: managedOutput(output), Hints: hints != "off"}
 	var status i64 = 0
 	if ! raw.IsDir(input) {
-		status, options = compileSource(input, output, mut []frontend.PackagePolicy{}, scopePolicy, options)
+		let folder text = fileDependencyRoot(input)
+		if folder == "" {
+			status, options = compileSource(input, output, mut []frontend.PackagePolicy{}, scopePolicy, options)
+		} else {
+			status = buildLockedPackageWithOptions(folder, canonicalRoot(input), "", output, cache, locked || offline, locked, scopePolicy, mut options, compileSource)
+		}
 	} else { status = buildLockedPackageWithOptions(input, "", "", output, cache, locked || offline, locked, scopePolicy, mut options, compileSource)}
 	if status == 0 { emitBuildAdvice(options)}
 	return status
@@ -884,27 +889,35 @@ fn CheckCommand(args[] text, compileSource CompileSource, checkHintsOn fn(text) 
 // CheckFile checks one source file. A file whose package has dependencies is
 // checked with them, so its from imports resolve as they do in a build.
 fn CheckFile(path text, replaced text, hints bool, checkSource fn(text) -> i64, compileSource CompileSource) -> i64 {
+	let folder text = fileDependencyRoot(path)
+	if folder == "" { return checkSource(path)}
 	let file text = canonicalRoot(path)
-	var folder text = raw.PathDir(file)
-	for ! common.HasManifest(folder) {
-		let parent text = raw.PathDir(folder)
-		if parent == folder { return checkSource(path)}
-		folder = parent
-	}
-	let source, ok = raw.ReadText(common.ManifestPath(folder), 1048576)
-	let manifest, valid, message = ParseManifest(source)
-	if ! ok || ! valid { return checkSource(path)}
-	let relative, related = raw.PathRelative(raw.PathClean(raw.PathJoin(folder, manifest.Source)), file)
-	if ! related || text.HasPrefix(relative, "..") { return checkSource(path)}
-	var depends bool = len(manifest.Dependencies) > 0
-	let body, readable = raw.ReadText(file, 1048576)
-	let imports[] frontend.ImportInfo = frontend.PackageImports(body)
-	for var index = 0; readable && index < len(imports); index ++ { if imports[index].From != "" { depends = true}}
-	if ! depends { return checkSource(path)}
 	var options frontend.BuildOptions = frontend.BuildOptions{ Hints: hints}
 	let status i64 = buildLockedPackageWithOptions(folder, file, replaced, "", "", false, false, "", mut options, compileSource)
 	if status == 0 && hints { emitBuildAdvice(options)}
 	return status
+}
+
+// Use the same package and dependency policy for file builds and file checks.
+fn fileDependencyRoot(path text) -> text {
+	let file text = canonicalRoot(path)
+	var folder text = raw.PathDir(file)
+	for ! common.HasManifest(folder) {
+		let parent text = raw.PathDir(folder)
+		if parent == folder { return ""}
+		folder = parent
+	}
+	let source, ok = raw.ReadText(common.ManifestPath(folder), 1048576)
+	let manifest, valid, message = ParseManifest(source)
+	if ! ok || ! valid { return ""}
+	let relative, related = raw.PathRelative(raw.PathClean(raw.PathJoin(folder, manifest.Source)), file)
+	if ! related || text.HasPrefix(relative, "..") { return ""}
+	var depends bool = len(manifest.Dependencies) > 0
+	let body, readable = raw.ReadText(file, 1048576)
+	let imports[] frontend.ImportInfo = frontend.PackageImports(body)
+	for var index = 0; readable && index < len(imports); index ++ { if imports[index].From != "" { depends = true}}
+	if ! depends { return ""}
+	return folder
 }
 
 fn CanonicalRoot(path text) -> text { return canonicalRoot(path)}

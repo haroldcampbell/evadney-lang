@@ -5,6 +5,8 @@ use fixture_support
 
 fn runOutput(name text) {
 	fixture_support.Stage("m74-pointers", "m74")
+	test.Assert(raw.Remove("m74/7404-pointers.ev"))
+	fixture_support.Stage("m90/7404-pointers.ev", "m74/7404-pointers.ev")
 	fixture_support.Run([] text { "build", "-o", name + ".evb", "m74/" + name + ".ev"}, 0)
 	let ran test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "run", name + ".evb"}, Environment: [] text { "EV_VM_GC=stress"}})
 	let wanted text = fixture_support.ReadFixtureText("m74/" + name + ".expected")
@@ -115,20 +117,20 @@ fn TestM74Case7414Collection() { runOutput("7414-collection")}
 // Cases 7430 to 7434: what builds, and its output.
 fn TestM74Case7430Optional() { runOutput("7430-optional")}
 
-// Case 7431: nil only fits ?*T, and a *T has no zero value.
+// Case 7431: explicit nil only fits ?*T. Implicit *T uses the frozen target.
 fn TestM74Case7431Nil() {
 	let missing text = "*Node cannot be nil; use ?*Node for a pointer that may be missing"
 	refused("", "let p *Node = nil", missing)
-	refused("", "var p *Node", missing)
+	prints("", "var p *Node", "")
 	refused("", "let n = &Node{Value: 1}\nif n == nil { }", missing)
 	refused("fn f(p *Node) { }", "f(nil)", missing)
 	refused("fn f() -> *Node { return nil }", "", missing)
-	refused("", "let xs = make([]*Node, 2)", missing)
-	refused("", "let job = Job{}", "set field Progress")
-	refused("type H struct { J Job }", "var h H", "H has no default value; it holds a *mut i64, which cannot be nil")
-	refused("", "var xs [2]*Node", "has no default value; it holds a *Node, which cannot be nil")
-	refused("", "let job = new(Job)", "Job has no default value; it holds a *mut i64, which cannot be nil")
-	refused("", "let m = map[text]*Node{}\nlet p = m[\"a\"]", "use let value, found = m[key]")
+	prints("", "let xs = make([]*Node, 2)", "")
+	prints("", "let job = Job{}", "")
+	prints("type H struct { J Job }", "var h H", "")
+	prints("", "var xs [2]*Node", "")
+	prints("", "let job = new(Job)", "")
+	prints("", "let m = map[text]*Node{}\nlet p = m[\"a\"]", "")
 }
 
 // Cases 7432 and 7433: where a check holds, and use without one.
@@ -206,5 +208,7 @@ fn TestM74Formatter() {
 	fixture_support.WriteText("again.ev", shown.Stdout)
 	fixture_support.Run([] text { "fmt", "--check", "again.ev"}, 0)
 	fixture_support.Stage("m74-pointers", "m74")
+	test.Assert(raw.Remove("m74/7404-pointers.ev"))
+	fixture_support.Stage("m90/7404-pointers.ev", "m74/7404-pointers.ev")
 	fixture_support.Run([] text { "fmt", "--check", "m74"}, 0)
 }

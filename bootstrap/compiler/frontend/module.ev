@@ -280,6 +280,7 @@ type PackagePolicy struct {
 }
 
 type FrontProgram struct {
+	TracksPresence bool
 	RecordsAudit bool
 	SharedModules map[i64] bool
 	BuildHints bool
@@ -352,6 +353,7 @@ type FrontProgram struct {
 }
 
 type BuildOptions struct {
+	Library bool
 	RecordsAudit bool
 	Managed bool
 	Hints bool
@@ -884,7 +886,7 @@ fn loadPackageNamespace(program mut FrontProgram, path text, source text, requir
 				return false
 			}
 			if packageModuleHeader(body.Text) == module {
-				if ! loadUnit(mut program, candidate, body.Text, false, false) { return false}
+				if ! loadUnit(mut program, candidate, body.Text, false, entry) { return false}
 			}
 		}
 	}
@@ -3053,26 +3055,30 @@ fn checkDeclarationsWith(program mut FrontProgram, requireEntry bool, testing bo
 	if requireEntry && ! testing {
 		let driverEntry bool = contains(program.Units[0].Source, "// ev:driver")
 		var found bool = false
-		for var functionIndex = 0; functionIndex < len(program.Units[0].Functions); functionIndex ++ {
-			let function FunctionInfo = program.Units[0].Functions[functionIndex]
-			if function.Macro{ continue}
-			if function.Name == "main" && ! driverEntry {
-				found = true
-				if len(function.Params) != 0 || len(function.Results) != 1 || function.Results[0] != "i32" {
-					reject(mut program, function.Path, function.Source, function.NameStart, function.NameEnd, "EV102", "expected fn main() -> i32", "checker")
-					return declarationFailure(program, quiet)
-				}
-			} else if function.Name == "build" && driverEntry {
-				found = true
-				if len(function.Params) != 2 || function.Params[0].Type != "text" || function.Params[1].Type != "text" || len(function.Results) != 1 || function.Results[0] != "i64" {
-					reject(mut program, function.Path, function.Source, function.NameStart, function.NameEnd, "EV102", "expected driver build(text, text) -> i64", "checker")
-					return declarationFailure(program, quiet)
-				}
-			} else if function.Name == "command" && driverEntry {
-				found = true
-				if len(function.Params) != 1 || function.Params[0].Type != "[]text" || len(function.Results) != 1 || function.Results[0] != "i64" {
-					reject(mut program, function.Path, function.Source, function.NameStart, function.NameEnd, "EV102", "expected driver command([]text) -> i64", "checker")
-					return declarationFailure(program, quiet)
+		for var entryIndex = 0; entryIndex < len(program.Units); entryIndex ++ {
+			let entryUnit UnitInfo = program.Units[entryIndex]
+			if ! entryUnit.Entry{ continue}
+			for var functionIndex = 0; functionIndex < len(entryUnit.Functions); functionIndex ++ {
+				let function FunctionInfo = entryUnit.Functions[functionIndex]
+				if function.Macro{ continue}
+				if function.Name == "main" && ! driverEntry {
+					found = true
+					if len(function.Params) != 0 || len(function.Results) != 1 || function.Results[0] != "i32" {
+						reject(mut program, function.Path, function.Source, function.NameStart, function.NameEnd, "EV102", "expected fn main() -> i32", "checker")
+						return declarationFailure(program, quiet)
+					}
+				} else if function.Name == "build" && driverEntry {
+					found = true
+					if len(function.Params) != 2 || function.Params[0].Type != "text" || function.Params[1].Type != "text" || len(function.Results) != 1 || function.Results[0] != "i64" {
+						reject(mut program, function.Path, function.Source, function.NameStart, function.NameEnd, "EV102", "expected driver build(text, text) -> i64", "checker")
+						return declarationFailure(program, quiet)
+					}
+				} else if function.Name == "command" && driverEntry {
+					found = true
+					if len(function.Params) != 1 || function.Params[0].Type != "[]text" || len(function.Results) != 1 || function.Results[0] != "i64" {
+						reject(mut program, function.Path, function.Source, function.NameStart, function.NameEnd, "EV102", "expected driver command([]text) -> i64", "checker")
+						return declarationFailure(program, quiet)
+					}
 				}
 			}
 		}
@@ -3801,9 +3807,9 @@ fn readMatch(parser mut BodyParser, token FrontToken) -> BodyNode{
 	expect(mut parser.Cursor, "{")
 	for parser.Cursor.Token.Value != "}" && parser.Cursor.Token.Value != "eof" && ! parser.Cursor.Failed{
 		let branch FrontToken = parser.Cursor.Token
-		if branch.Value == "default" { advance(mut parser.Cursor)} else { identifier(mut parser.Cursor)}
+		if branch.Value == "default" || branch.Value == "nil" { advance(mut parser.Cursor)} else { identifier(mut parser.Cursor)}
 		var names[] FrontToken = [] FrontToken{}
-		if parser.Cursor.Token.Value == "(" && branch.Value != "default" {
+		if parser.Cursor.Token.Value == "(" && branch.Value != "default" && branch.Value != "nil" {
 			advance(mut parser.Cursor)
 			for ! parser.Cursor.Failed{
 				names = append(names, parser.Cursor.Token)
@@ -4264,6 +4270,7 @@ fn compatibilityTokenEnd(source text, start i64) -> i64 {
 // body-level results to the caller at each pass boundary. Tables and the
 // unit list already share storage with the caller.
 fn mergeBodyState(program mut FrontProgram, body FrontProgram) {
+	program.TracksPresence = program.TracksPresence || body.TracksPresence
 	program.BodyParses = body.BodyParses
 	program.HasExceptionSyntax = body.HasExceptionSyntax
 	program.NativeSubset = body.NativeSubset
@@ -4831,6 +4838,27 @@ fn ResultTypeArguments(value text) -> [] text {
 	return[] text {}
 }
 
+fn matchType(program FrontProgram, type text) -> bool {
+	return hasPrefix(type, "enum:") || hasPrefix(type, "Result<") || dataEnum(program, type)
+}
+
+fn presentExpression(context SemanticContext, value BodyNode) -> bool {
+	let node BodyNode = unparenthesized(value)
+	if node.Kind == "variant" || node.ResultBranch != "" || node.Checked.EnumTag != "" { return true}
+	if node.Kind == "name" {
+		let index i64 = findBinding(context, node.Token.Value)
+		return index >= 0 && knownPointer(context.Flow, context.Bindings[index].Start)
+	}
+	return false
+}
+
+fn requireAbsentArm(context mut SemanticContext, node BodyNode, covered bool) {
+	if ! covered && ! presentExpression(context, node.Operands[0]) {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, node.Token.Start, node.End, "EV102",
+		"match may receive an absent value; add a nil or default arm, or check isNil first", "checker")
+	}
+}
+
 fn checkResultMatch(context mut SemanticContext, node mut BodyNode) -> bool {
 	let input ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
 	let types[] text = ResultTypeArguments(input.Type)
@@ -4846,11 +4874,16 @@ fn checkResultMatch(context mut SemanticContext, node mut BodyNode) -> bool {
 	for var index = 1; index < len(node.Operands) && ! context.Program.Failed; index ++ {
 		let arm BodyNode = node.Operands[index]
 		let branch text = arm.Token.Value
-		if(branch != "Ok" && branch != "Err") || seen[branch]{
+		let fallback bool = branch == "default" || branch == "nil"
+		if branch == "default" && index != len(node.Operands) - 1 {
+			reject(mut context.Program, context.Function.Path, context.Function.Source, arm.Token.Start, arm.Token.End, "EV102", "default must be the last match arm", "checker")
+			return false
+		}
+		if(!fallback && branch != "Ok" && branch != "Err") || seen[branch]{
 			reject(mut context.Program, context.Function.Path, context.Function.Source, arm.Token.Start, arm.Token.End, "EV102", "expected one Ok arm and one Err arm", "checker")
 			return false
 		}
-		if len(arm.Names) != 1 {
+		if ! fallback && len(arm.Names) != 1 {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, arm.Token.Start, arm.Token.End, "EV102", branch + " carries one value; write " + branch + "(name) or " + branch + "(_)", "checker")
 			return false
 		}
@@ -4859,16 +4892,17 @@ fn checkResultMatch(context mut SemanticContext, node mut BodyNode) -> bool {
 		if branch == "Err" { payload = types[1]}
 		context.Scope ++
 		context.Flow = entry
-		if arm.Names[0].Value != "_" { bind(mut context, arm.Names[0], throughType(input, payload), false)}
+		if ! fallback && arm.Names[0].Value != "_" { bind(mut context, arm.Names[0], throughType(input, payload), false)}
 		if ! checkBlock(mut context, mut node.Operands[index].Operands[0]) { returned = false}
 		merged = mergeFlow(merged, context.Flow)
 		trimBindings(mut context, context.Scope)
 		context.Scope --
 	}
-	if ! seen["Ok"] || ! seen["Err"]{
+	if ! seen["default"] && (!seen["Ok"] || ! seen["Err"]) {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, node.Token.Start, node.End, "EV102", "match must handle both Ok and Err", "checker")
 		return false
 	}
+	requireAbsentArm(mut context, node, seen["default"] || seen["nil"])
 	context.Flow = merged
 	return returned
 }
@@ -4911,11 +4945,10 @@ fn checkLocalDeclaration(context mut SemanticContext, node mut BodyNode) -> bool
 	if declared != "" { node.Declared.Canonical = declared}
 	if declared == "i64" { node.Declared.Spelling = "i64"}
 	if newType(declared) { node.Declared.Spelling = newTypeBase(declared)}
-	if len(ResultTypeArguments(declared)) == 2 && (len(names) != 1 || len(node.Operands) != 1 || names[0].Value == "_") {
+	if len(ResultTypeArguments(declared)) == 2 && (len(names) != 1 || len(node.Operands) > 1 || names[0].Value == "_") {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, names[0].Start, node.End, "EV102", "Result local requires one named, initialized binding", "checker")
 		return false
 	}
-	if len(node.Operands) == 0 { requireDefault(mut context, declared, names[0].Start, node.End, "")}
 	if hasPrefix(declared, "enum:") {
 		node.Declared.Spelling = "i32"
 		if UsesEnumText(context.Program.Enums[declared]) { node.Declared.Spelling = "text"}
@@ -4965,7 +4998,8 @@ fn checkLocalDeclaration(context mut SemanticContext, node mut BodyNode) -> bool
 		}
 		bind(mut context, names[index], bindingType, node.Token.Value == "var")
 		if names[index].Value != "_" { bindLiteral(mut context, group)}
-		if widened && names[index].Value != "_" { context.Flow = flowWith(context.Flow, mut variableFact(context, names[index].Value))}
+		let constructed bool = index < len(node.Operands) && matchType(context.Program, bindingType) && presentExpression(context, node.Operands[index])
+		if(widened || constructed) && names[index].Value != "_" { context.Flow = flowWith(context.Flow, mut variableFact(context, names[index].Value))}
 	}
 	return false
 }
@@ -6187,7 +6221,6 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 			if fixed { element = "[]" + element} else { element = base.Type}
 		}
 		if element == "" { element = "(unknown)"}
-		if node.Kind == "index" && keyType != "" && ! node.AssignTarget{ requireDefault(mut context, element, base.Start, node.End, "use let value, found = m[key]")}
 		// An element of a fixed array is written through the array, so a
 		// let array or an array parameter is read-only (M55-EQ-05).
 		if fixed && node.Kind == "index" {
@@ -6509,9 +6542,6 @@ fn checkRecordEnumFields(context mut SemanticContext, node mut BodyNode, element
 		if hasPrefix(field.Type, "enum:") && ! initialized[field.Name]{ defaults = append(defaults, field.Name)}
 	}
 	node.EnumDefaults = defaults
-	for var index = 0; index < len(fields) && ! context.Program.Failed; index ++ {
-		if ! initialized[fields[index].Name]{ requireDefault(mut context, fields[index].Type, node.Token.Start, node.End, "set field " + fields[index].Name)}
-	}
 }
 
 fn checkTypeOperand(context mut SemanticContext, node mut BodyNode) {
@@ -6744,6 +6774,7 @@ fn bindingExpression(context mut SemanticContext, index i64, name text, start i6
 }
 
 fn resolveDeclaration(context mut SemanticContext, name text, start i64, end i64, fieldStart i64) -> ExpressionInfo{
+	if name == "isNil" { return ExpressionInfo{ Type: "builtin:isNil", Name: name, Start: start, End: end}}
 	if name == "len" { return ExpressionInfo{ Type: "builtin:len", Name: name, Start: start, End: end}}
 	if name == "append" { return ExpressionInfo{ Type: "builtin:append", Name: name, Start: start, End: end}}
 	if name == "make" { return ExpressionInfo{ Type: "builtin:make", Name: name, Start: start, End: end}}
@@ -7125,6 +7156,13 @@ fn checkWriteGrants(context mut SemanticContext, callable ExpressionInfo, nodes 
 
 fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mut []BodyNode, arguments mut []ExpressionInfo, start i64, end i64) -> ExpressionInfo{
 	if ! spreadAccepted(mut context, callable, arguments) { return ExpressionInfo{ Type: "(unknown)", Start: start, End: end}}
+	if callable.Type == "builtin:isNil" {
+		context.Program.TracksPresence = true
+		if len(arguments) != 1 {
+			reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "isNil expects one value", "checker")
+		} else if plainNil(nodes[0]) { rejectUnknown(mut context, nodes[0])}
+		return ExpressionInfo{ Type: "bool", Start: start, End: end}
+	}
 	if callable.Type == "builtin:len" && len(nodes) == 1 && plainNil(nodes[0]) { rejectUnknown(mut context, nodes[0])}
 	if callable.Type == "builtin:len" && len(arguments) == 1 { checkLength(mut context, arguments[0])}
 	if callable.Type == "builtin:len" || callable.Type == "builtin:copy" { return ExpressionInfo{ Type: "i64", Start: start, End: end}}
@@ -7139,7 +7177,6 @@ fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mu
 			reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", "new expects a type, for example new(i32)", "checker")
 			return ExpressionInfo{ Type: "(unknown)", Start: start, End: end}
 		}
-		requireDefault(mut context, arguments[0].Type[5:], start, end, "")
 		return ExpressionInfo{ Type: "*mut " + arguments[0].Type[5:], Start: start, End: end}
 	}
 	if callable.Type == "builtin:typeName" {
@@ -7169,9 +7206,6 @@ fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mu
 	if callable.Type == "builtin:make" {
 		if len(arguments) == 0 { return ExpressionInfo{ Type: "(unknown)", Start: start, End: end}}
 		if hasPrefix(arguments[0].Type, "type:") {
-			if len(arguments) > 1 && hasPrefix(arguments[0].Type, "type:[") && signedDecimal(nodes[1]) != "0" {
-				requireDefault(mut context, indexedType(arguments[0].Type[5:]), start, end, "start from an empty slice and append")
-			}
 			return ExpressionInfo{ Type: arguments[0].Type[5:], Start: start, End: end}
 		}
 		return ExpressionInfo{ Type: "(unknown)", Start: start, End: end}
@@ -7200,7 +7234,7 @@ fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mu
 			let wanted text = withoutBases(callable.Type[5:])
 			reject(mut context.Program, context.Function.Path, context.Function.Source, arguments[0].Start, arguments[0].End,
 			"EV102", "cannot convert " + withoutBases(arguments[0].Type) + " to " + wanted + "; write its elements in " + wanted + "{...}", "checker")
-		} else if ! sliceConvertible(callable.Type[5:], arguments[0].Type) {
+		} else if ! sliceConvertible(callable.Type[5:], arguments[0].Type) || callable.Type == "type:text" && ! textConversionAllowed(context, arguments[0].Type) {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, arguments[0].Start, arguments[0].End,
 			"EV102", "cannot convert " + arguments[0].Type + " to " + callable.Type[5:], "checker")
 		}
@@ -7820,7 +7854,7 @@ fn pushBinding(context mut SemanticContext, incoming BindingInfo) {
 	}
 	context.BindingCount ++
 	context.BindingIndex[binding.Name] = context.BindingCount
-	if optionalPointer(binding.Type) { context.Optionals = true}
+	if optionalPointer(binding.Type) || matchType(context.Program, binding.Type) { context.Optionals = true}
 }
 
 // _ discards a value, so it names nothing and can appear again.
@@ -7931,6 +7965,18 @@ fn arrayLengthsDiffer(wanted text, got text) -> bool {
 // arrays are values) or a []E with the same element type, text when E is
 // byte. Other targets are not
 // checked here.
+fn textConversionAllowed(context SemanticContext, source text) -> bool {
+	let members, constrained = context.TypeSets[source]
+	if constrained {
+		for var index = 0; index < len(members); index ++ {
+			if members[index] != "text" && ! concreteInteger(members[index]) { return false}
+		}
+		return len(members) > 0
+	}
+	let stored text = StoredType(source)
+	return stored == "text" || normalizeType(stored) == "[]byte" || numeric(stored) || stored == "wide-number"
+}
+
 fn sliceConvertible(wanted text, got text) -> bool {
 	if ! hasPrefix(wanted, "[]") || got == "(unknown)" || got == "" { return true}
 	let element text = normalizeType(wanted[2:])

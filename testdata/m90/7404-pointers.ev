@@ -1,0 +1,150 @@
+module main
+use std.cli
+
+// Writable pointers, cases 7404 to 7413: conversions, allocation, reads and
+// writes through a path, writes in a call, exclusivity and closures.
+
+type Job struct {
+	Progress *mut i64
+	Name text
+}
+
+type Node struct {
+	Value i64
+	Next ?*mut Node
+	Counts[2] i64
+	Tags[] text
+	Inner Point
+}
+
+type Point struct {
+	X i64
+}
+
+type Box<T> struct {
+	Item T
+	Next ?*Box<T>
+}
+
+type Tree enum {
+	Leaf(value i64)
+	Add(left *Tree, right *Tree)
+}
+
+fn run(job mut Job) {*job.Progress += 10}
+fn report(job Job) -> i64 { return*job.Progress}
+fn show(label text, value i64) { cli.Out($"${label} ${value}\n")}
+fn read(p *i64) -> i64 { return*p}
+fn raise(p *mut i64) {
+	*p += 1
+	*p ++
+	(*p) ++
+}
+fn move(point mut Point) { point.X += 100}
+fn both(node mut Node, other *Node) {
+	node.Value = 5
+	show("seen through the pointer", other.Value)
+}
+fn same(a *Node, b *Node) -> bool { return a == b}
+fn next(calls mut []i64, node *mut Node) -> *mut Node{
+	calls[0] ++
+	return node
+}
+fn set<T>(p *mut T, value T) {*p = value}
+fn sum(tree Tree) -> i64 {
+	match tree {
+		nil { return 0}
+		Leaf(value) { return value}
+		Add(left, right) { return sum(*left) + sum(*right)}
+	}
+}
+fn counter() -> *mut i64 {
+	var local i64 = 40
+	return&mut local
+}
+
+fn main() -> i32 {
+	// 7404, 7409: a writable pointer in a record.
+	var done i64 = 0
+	var job = Job{ Progress: &mut done, Name: "a"}
+	run(mut job)
+	show("done", done)
+	show("report", report(job))
+	raise(&mut done)
+	show("raised", done)
+	show("read", read(&mut done) + read(job.Progress))
+	let reader *i64 = job.Progress
+	show("reader", *reader)
+
+	// 7406: allocation. Each evaluation is a new variable.
+	let first =&mut Node{ Value: 1, Tags: [] text { "x"}}
+	let second =&mut Node{ Value: 1}
+	first.Value = 9
+	show("first", first.Value)
+	show("second", second.Value)
+	let cell = new(i64)
+	show("zero", *cell)
+	*cell = 7
+	show("cell", *cell)
+	show("tree", sum(Tree.Add(&Tree.Leaf(1), &Tree.Add(&Tree.Leaf(2), &Tree.Leaf(3)))))
+
+	// 7408, 7410: paths through pointers, fields, arrays and slices.
+	first.Next = second
+	second.Next =&mut Node{ Value: 3}
+	let after = first.Next ?? first
+	after.Value *= 4
+	after.Inner.X = 2
+	after.Counts[1] += 6
+	first.Tags = append(first.Tags, "y")
+	first.Tags[0] = "z"
+	let last = after.Next ?? after
+	last.Value ++
+	cli.Out($"path ${second.Value} ${second.Inner.X} ${second.Counts[1]} ${first.Tags[0]}${first.Tags[1]} ${last.Value}\n")
+	move(mut second.Inner)
+	show("moved", second.Inner.X)
+	*second = Node{ Value: 8}
+	show("whole", after.Value + after.Inner.X)
+
+	// A copy of what a pointer refers to is a separate record.
+	var copy =*first
+	copy.Value = 50
+	show("copy", first.Value)
+
+	// The target of a write runs once.
+	var calls = [] i64 { 0}
+	next(mut calls, first).Value += 1
+	*next(mut calls, first) = Node{ Value: 60}
+	show("calls", calls[0])
+	show("value", first.Value)
+
+	// 7411, 7412: a pointer sees the writes that a mut parameter makes.
+	var node = Node{ Value: 1}
+	let alias =&node
+	both(mut node, alias)
+	show("after the call", node.Value)
+	cli.Out($"same ${same(&node, alias)} ${same(first, second)}\n")
+
+	// 7413: a closure writes through a pointer it captured.
+	let total =&mut done
+	let add = fn(value i64) {*total += value}
+	add(5)
+	add(5)
+	show("closure", done)
+
+	// Pointers in collections and generic code, and to pointers.
+	let list = []*mut Node{&mut Node{ Value: 1}, &mut Node{ Value: 2}}
+	list[1].Value += 5
+	show("list", list[0].Value + list[1].Value)
+	let box *mut Box<i64> =&mut Box{ Item: 1}
+	box.Item = 2
+	set(&mut done, 3)
+	show("generic", box.Item + done)
+	var pointer =&mut done
+	let outer =&mut pointer
+	**outer = 11
+	*outer = counter()
+	**outer += 2
+	show("replaced", *pointer)
+	show("kept", done)
+	return 0
+}

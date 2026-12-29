@@ -27,6 +27,9 @@ use tooling.help
 fn build(path text, output text) -> i64 { return compiler.Build(path, output)}
 
 fn command(args[] text) -> i64 {
+	if len(args) == 3 && args[0] == "check" && args[1] == "--library" && len(args[2]) > 0 && args[2][0] != '-' {
+		return checkFile(args[2], "")
+	}
 	if len(args) == 0 {
 		topHelp(false)
 		return 2
@@ -69,13 +72,19 @@ fn command(args[] text) -> i64 {
 	return 2
 }
 
-fn checkFile(path text, replaced text) -> i64 { return package.CheckFile(path, replaced, false, compiler.Check, checkPackage)}
+fn checkFile(path text, replaced text) -> i64 { return package.CheckFile(path, replaced, false, compiler.CheckLibrary, checkLibraryPackage)}
 
 // checkHintsOn and checkHintsOff check one file for ev check --hints.
 fn checkHintsOn(path text) -> i64 { return package.CheckFile(path, "", true, checkWithHints, checkPackage)}
 fn checkHintsOff(path text) -> i64 { return package.CheckFile(path, "", false, checkWithoutHints, checkPackage)}
 fn checkWithHints(path text) -> i64 { return compiler.CheckHinted(path, true)}
 fn checkWithoutHints(path text) -> i64 { return compiler.CheckHinted(path, false)}
+
+fn checkLibraryPackage(path text, output text, policies mut []frontend.PackagePolicy, policy text, request frontend.BuildOptions) -> (i64, frontend.BuildOptions) {
+	var options frontend.BuildOptions = request
+	options.Library = true
+	return checkPackage(path, output, mut policies, policy, options)
+}
 
 // checkPackage has the shape of a build that writes no artifact.
 fn checkPackage(path text, output text, policies mut []frontend.PackagePolicy, policy text, request frontend.BuildOptions) -> (i64, frontend.BuildOptions) {

@@ -46,7 +46,7 @@ fn outputs(path text, expected text) {
 // Case 8401: every base, in variables, fields, collections, generic code,
 // constraints and text.
 fn TestM84Case8401Values() {
-	fixture_support.Stage("m84-new-types/8401-values.ev", "8401-values.ev")
+	fixture_support.Stage("m90/8401-values.ev", "8401-values.ev")
 	outputs("8401-values.ev", "8401-values.expected")
 	fixture_support.Run([] text { "fmt", "--check", "8401-values.ev"}, 0)
 }

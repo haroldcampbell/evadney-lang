@@ -4,6 +4,8 @@ use fixture_support
 
 fn runOutput(name text) {
 	fixture_support.Stage("m79-record-storage", "m79")
+	test.Assert(raw.Remove("m79/7901-generic-stores.ev"))
+	fixture_support.Stage("m90/7901-generic-stores.ev", "m79/7901-generic-stores.ev")
 	fixture_support.Run([] text { "build", "-o", name + ".evb", "m79/" + name + ".ev"}, 0)
 	let ran test.CommandResult = fixture_support.Run([] text { "run", name + ".evb"}, 0)
 	let wanted text = fixture_support.ReadFixtureText("m79/" + name + ".expected")
@@ -42,5 +44,7 @@ fn TestM79Case7912MissingMapKey() {
 // Formatting a checked-in fixture changes nothing.
 fn TestM79Case7901Formatter() {
 	fixture_support.Stage("m79-record-storage", "m79")
+	test.Assert(raw.Remove("m79/7901-generic-stores.ev"))
+	fixture_support.Stage("m90/7901-generic-stores.ev", "m79/7901-generic-stores.ev")
 	fixture_support.Run([] text { "fmt", "--check", "m79"}, 0)
 }

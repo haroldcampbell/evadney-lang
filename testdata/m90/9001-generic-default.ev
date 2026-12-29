@@ -1,0 +1,17 @@
+module main
+
+type Count struct { N i32}
+
+fn zero<T>(sample T) -> T{
+	var x T
+	return x
+}
+
+fn main() -> i32 {
+	let n i32 = 7
+	let count = zero(Count{ N: n})
+	if zero(n) != 0 { return 1}
+	if zero("sample") != "" { return 2}
+	if count.N != 0 { return 3}
+	return 0
+}

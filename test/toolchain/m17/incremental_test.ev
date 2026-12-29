@@ -92,7 +92,7 @@ fn TestM63IncrementalCache() {
 	test.Assert(test.StageFixture("m63/636-incremental/base", "source"))
 	test.Assert(test.StageFixture("m63/636-incremental", "variants"))
 	compiled("first", "42\n")
-	trace("first", "\"loaded\":5,\"parsed\":5,\"checked\":5,\"reused\":0,\"lowered\":0")
+	trace("first", "\"loaded\":5,\"parsed\":5,\"checked\":5,\"reused\":0,\"lowered\":5")
 	trace("first-build", "\"loaded\":5,\"parsed\":5,\"checked\":5,\"reused\":0,\"lowered\":5")
 	trace("first", "\"import_source_reads\":4,\"import_source_hits\":1")
 	trace("first", "\"reverse_edges\":5")
@@ -194,4 +194,86 @@ fn TestM90BareReturnAndResultArity() {
 	let checked = command([] text { "check", "bad.ev"}, [] text {}, 1)
 	let built = command([] text { "build", "-o", "bad.evb", "bad.ev"}, [] text {}, 1)
 	require(checked.Stderr == built.Stderr && raw.TextContains(checked.Stderr, "EV102: bare return"), checked.Stderr)
+}
+
+fn TestM90Case9003ExecutableEntryParity() {
+	let sources[] text = [] text { "module main\nfn main() -> i64 { return 0 }", "module main\nfn helper() {}", "module main\nfn main() -> i32 { let n i64 = text(1) return 0 }"}
+	for var i = 0; i < len(sources); i ++ {
+		require(raw.AtomicWrite("entry.ev", [] byte(sources[i])), "could not write entry fixture")
+		let env = [] text { "EV_COMPILER_CACHE=cache", "EV_DIAGNOSTIC_FORMAT=json-v1"}
+		for var attempt = 0; attempt < 2; attempt ++ {
+			let checked = command([] text { "check", "entry.ev"}, env, 1)
+			let built = command([] text { "build", "-o", "entry.evb", "entry.ev"}, env, 1)
+			require(checked.Stderr == built.Stderr && raw.TextContains(checked.Stderr, "EV102"), checked.Stderr)
+			test.Assert(!test.WorkspaceExists("entry.evb"))
+		}
+	}
+	test.Assert(test.StageFixture("m38/3814/dependency", "dep"))
+	let env = [] text { "EV_COMPILER_CACHE=dep-cache"}
+	for var attempt = 0; attempt < 2; attempt ++ {
+		let checked = command([] text { "check", "dep/app/src/main.ev"}, env, 0)
+		let built = command([] text { "build", "-o", "dep.evb", "dep/app/src/main.ev"}, env, 0)
+		require(checked.Stderr == built.Stderr, built.Stderr)
+		test.Assert(raw.Remove("dep.evb"))
+	}
+}
+
+fn TestM90Case9001GenericZero() {
+	test.Assert(test.StageFixture("m90/9001-generic-default.ev", "defaults.ev"))
+	test.Assert(test.StageFixture("m90/9001-pick.ev", "pick.ev"))
+	let programs[] text = [] text { "defaults", "pick"}
+	let outputs[] text = [] text { "0\n", "a\n0\n"}
+	for var index = 0; index < len(programs); index ++ {
+		let source text = programs[index] + ".ev"
+		command([] text { "check", source}, [] text {}, 0)
+		command([] text { "build", "-o", programs[index] + ".evb", source}, [] text {}, 0)
+		test.Assert(command([] text { "run", programs[index] + ".evb"}, [] text {}, 0).Stdout == outputs[index])
+	}
+}
+
+fn TestM90Case9005TextAssignment() {
+	let expressions[] text = [] text { "text(\"a\")", "text(1)"}
+	for var index = 0; index < len(expressions); index ++ {
+		let source text = "module main\nfn main() -> i32 { let n i64 = " + expressions[index] + " return 0 }"
+		require(raw.AtomicWrite("bad.ev", [] byte(source)), "write assignment")
+		let checked = command([] text { "check", "bad.ev"}, [] text {}, 1)
+		let built = command([] text { "build", "-o", "bad.evb", "bad.ev"}, [] text {}, 1)
+		require(checked.Stderr == built.Stderr && raw.TextContains(checked.Stderr, "EV102"), checked.Stderr)
+	}
+	require(raw.AtomicWrite("ok.ev", [] byte("module main\nfn main() -> i32 { let n i64 = 1 return 0 }")), "write corrected assignment")
+	command([] text { "check", "ok.ev"}, [] text {}, 0)
+	command([] text { "build", "-o", "ok.evb", "ok.ev"}, [] text {}, 0)
+}
+
+fn TestM90Case9006ObservableScalarDefault() {
+	let files[] text = [] text { "9006-implicit-i32", "9006-copies"}
+	let output[] text = [] text { "00\n", "0\n"}
+	for var index = 0; index < len(files); index ++ {
+		let source text = files[index] + ".ev"
+		let artifact text = files[index] + ".evb"
+		test.Assert(test.StageFixture("m90/" + source, source))
+		command([] text { "check", source}, [] text {}, 0)
+		command([] text { "build", "-o", artifact, source}, [] text {}, 0)
+		test.Assert(command([] text { "run", artifact}, [] text {}, 0).Stdout == output[index])
+	}
+}
+
+fn TestM90Case9002AbsentVariants() {
+	test.Assert(test.StageFixture("m90/9002-absent-variants.ev", "variants.ev"))
+	command([] text { "check", "variants.ev"}, [] text {}, 0)
+	command([] text { "build", "-o", "variants.evb", "variants.ev"}, [] text {}, 0)
+	test.Assert(command([] text { "run", "variants.evb"}, [] text {}, 0).Stdout == "0\n")
+}
+
+fn TestM90Case9004FrozenTargets() {
+	test.Assert(test.StageFixture("m90/9004-types.ev", "matrix.ev"))
+	command([] text { "build", "-o", "matrix.evb", "matrix.ev"}, [] text {}, 0)
+	test.Assert(command([] text { "run", "matrix.evb"}, [] text {}, 0).Stdout == "0\n")
+	test.Assert(test.StageFixture("m90/9004-pointers.ev", "pointers.ev"))
+	test.Assert(test.StageFixture("m90/9004-frozen-write.ev", "write.ev"))
+	command([] text { "build", "-o", "pointers.evb", "pointers.ev"}, [] text {}, 0)
+	test.Assert(command([] text { "run", "pointers.evb"}, [] text {}, 0).Stdout == "0\n")
+	command([] text { "build", "-o", "write.evb", "write.ev"}, [] text {}, 0)
+	let ran = command([] text { "run", "write.evb"}, [] text {}, 2)
+	require(raw.TextContains(ran.Stderr, "cannot write through a pointer to a frozen zero value"), ran.Stderr)
 }

@@ -116,6 +116,9 @@ fn checkRecordCycle(program mut FrontProgram, root text, record RecordInfo) -> b
 fn recordCycle(program FrontProgram, root text, value text, seen map[text] bool) -> text {
 	var key text = value
 	for fixedArrayLength(key) > 0 { key = indexedType(key)}
+	// A data enum stores its selected variant in an immutable, shareable
+	// object. Its tag and object reference have finite size at any depth.
+	if dataEnum(program, key) { return ""}
 	if key == root { return root}
 	if ! program.Records[key] || seen[key]{ return ""}
 	seen[key] = true

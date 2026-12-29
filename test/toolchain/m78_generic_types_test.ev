@@ -78,14 +78,14 @@ fn breaks(before text, after text) {
 // Cases 7801, 7804, 7805 and 7807: declarations, construction, inference,
 // generic functions and recursion.
 fn TestM78Case7801Types() {
-	fixture_support.StageWithNewAliases("m78-generic-types/7801-types.ev", "7801-types.ev")
+	fixture_support.Stage("m90/7801-types.ev", "7801-types.ev")
 	outputs("7801-types", "7801-types.ev")
 }
 
 // Cases 7803 and 7806: instances shared by modules, and copies taken from
 // a generic function's result.
 fn TestM78Case7803Modules() {
-	fixture_support.StageWithoutAny("m78-generic-types/7803-modules", "modules")
+	fixture_support.Stage("m90/7803", "modules")
 	outputs("7803-modules", "modules/main.ev")
 }
 
@@ -133,9 +133,17 @@ fn TestM78Case7830Formatter() {
 	fixture_support.Stage("m78-generic-types", "m78")
 	test.Assert(raw.Remove("m78/7803-modules/main.ev") && raw.Remove("m78/7801-types.ev"))
 	fixture_support.StageWithNewAliases("m78-generic-types", "renamed")
+	test.Assert(raw.Remove("renamed/7801-types.ev"))
+	fixture_support.Stage("m90/7801-types.ev", "renamed/7801-types.ev")
 	fixture_support.Run([] text { "fmt", "--check", "renamed"}, 0)
+	test.Assert(raw.Remove("m78/7803-modules/shapes/module.ev"))
+	fixture_support.Stage("m90/7803/shapes/module.ev", "m78/7803-modules/shapes/module.ev")
 	fixture_support.Run([] text { "fmt", "--check", "m78"}, 0)
 	fixture_support.StageWithoutAny("m78-generic-types", "adapted")
+	test.Assert(raw.Remove("adapted/7803-modules/main.ev"))
+	fixture_support.Stage("m90/7803/main.ev", "adapted/7803-modules/main.ev")
+	test.Assert(raw.Remove("adapted/7803-modules/shapes/module.ev"))
+	fixture_support.Stage("m90/7803/shapes/module.ev", "adapted/7803-modules/shapes/module.ev")
 	fixture_support.Run([] text { "fmt", "--check", "adapted"}, 0)
 }
 

@@ -57,7 +57,7 @@ fn recordSource(body text) -> text {
 
 fn denied(body text, message text) {
 	fixture_support.WriteText("bad.ev", recordSource(body))
-	let result test.CommandResult = fixture_support.Run([] text { "check", "bad.ev"}, 1)
+	let result test.CommandResult = fixture_support.Run([] text { "check", "--library", "bad.ev"}, 1)
 	fixture_support.RequireText(result.Stderr, "EV102: " + message)
 }
 
@@ -66,7 +66,7 @@ fn TestM70Case7005Declaration() {
 	fixture_support.Run([] text { "check", "m70/places.ev"}, 0)
 	fixture_support.Run([] text { "fmt", "--check", "m70/places.ev"}, 0)
 	fixture_support.WriteText("literal.ev", recordSource("fn F() { var a = Counter{}; let cb = fn(arg mut Counter) { bump(mut arg) }; cb(mut a) }"))
-	fixture_support.Run([] text { "check", "literal.ev"}, 0)
+	fixture_support.Run([] text { "check", "--library", "literal.ev"}, 0)
 }
 
 fn TestM70Case7006InvariantCallbacks() {
@@ -96,18 +96,18 @@ fn TestM70Case7009ExclusiveGrants() {
 	denied("fn F() { var s = State{}; pair(mut s, mut s.Inner) }", "s is passed as mut twice in one call")
 	denied("fn F() { var xs = []Counter{Counter{}, Counter{}}; swap(mut xs[0], mut xs[1]) }", "xs is passed as mut twice in one call")
 	fixture_support.WriteText("siblings.ev", recordSource("fn F() { var s = State{}; swap(mut s.Inner, mut s.Other) }"))
-	fixture_support.Run([] text { "check", "siblings.ev"}, 0)
+	fixture_support.Run([] text { "check", "--library", "siblings.ev"}, 0)
 }
 
 fn TestM70Case7010Forwarding() {
 	fixture_support.WriteText("ok.ev", recordSource("fn F(a mut Counter) { bump(mut a) }"))
-	fixture_support.Run([] text { "check", "ok.ev"}, 0)
+	fixture_support.Run([] text { "check", "--library", "ok.ev"}, 0)
 	denied("fn F(a Counter) { bump(mut a) }", "a is a plain parameter")
 }
 
 fn TestM70Case7011Callback() {
 	fixture_support.WriteText("cb.ev", recordSource("fn F(cb fn(mut Counter), a mut Counter) { cb(mut a) }"))
-	fixture_support.Run([] text { "check", "cb.ev"}, 0)
+	fixture_support.Run([] text { "check", "--library", "cb.ev"}, 0)
 	denied("fn F(cb fn(mut Counter), a mut Counter) { cb(a) }", "cb changes its argument; pass mut a")
 }
 
@@ -152,7 +152,7 @@ fn TestM70Case7014PathsAndShadowing() {
 
 fn TestM70Case7015AliasesAndCallbackGrant() {
 	fixture_support.WriteText("alias.ev", recordSource("alias type CountAlias = Counter\nfn Move(x mut CountAlias) { bump(mut x) }\nfn Apply(f fn(mut CountAlias), x mut CountAlias) { f(mut x) }\nfn F() { var x = Counter{}; Apply(Move, mut x) }"))
-	fixture_support.Run([] text { "check", "alias.ev"}, 0)
+	fixture_support.Run([] text { "check", "--library", "alias.ev"}, 0)
 	denied("fn F() { let boxed interface = bump }", "cannot use")
 }
 
@@ -174,14 +174,14 @@ fn TestM70Case7020ReadOnlyRecordParameter() {
 fn TestM70Case7021LetRecordAndSlice() {
 	denied("fn F() { let r = State{}; r.Inner.N = 1 }", "r is declared with let; declare it with var to change it")
 	fixture_support.WriteText("slice.ev", recordSource("type Group struct { Members[] Counter }\nfn F() { let g = Group{Members: [] Counter{Counter{}}}; g.Members[0].N ++ }"))
-	fixture_support.Run([] text { "check", "slice.ev"}, 0)
+	fixture_support.Run([] text { "check", "--library", "slice.ev"}, 0)
 }
 
 fn TestM70Case7022RecordLayout() {
 	denied("type Loop struct { Again Loop }", "recursive record main.Loop.Again -> main.Loop")
 	denied("type Left struct { Child[2] Right }\ntype Right struct { Parent Left }", "recursive record main.Left.Child -> main.Right.Parent -> main.Left")
 	fixture_support.WriteText("tree.ev", recordSource("type Tree struct { Children[] Tree\nParent *Tree\nNames map[text]Tree }"))
-	fixture_support.Run([] text { "check", "tree.ev"}, 0)
+	fixture_support.Run([] text { "check", "--library", "tree.ev"}, 0)
 }
 
 fn expectValues(body text) {

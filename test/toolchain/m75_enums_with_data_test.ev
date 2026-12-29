@@ -3,7 +3,7 @@ use std.test
 use fixture_support
 
 fn runOutput(name text, source text) {
-	fixture_support.Stage("m75-enums-with-data", "m75")
+	fixture_support.Stage("m90/m75", "m75")
 	fixture_support.Run([] text { "build", "-o", name + ".evb", "m75/" + source}, 0)
 	let ran test.CommandResult = fixture_support.Run([] text { "run", name + ".evb"}, 0)
 	let wanted text = fixture_support.ReadFixtureText("m75/" + name + ".expected")
@@ -39,13 +39,12 @@ fn body(statements text, message text) { rejected("fn main() -> i32 {\n" + state
 
 fn declares(source text, message text) { rejected(source + "\nfn main() -> i32 { return 0 }\n", message)}
 
-// stops requires a program to build and then stop with this runtime error.
-fn stops(statements text, message text) {
-	fixture_support.WriteText("stops.ev", preamble() + "fn main() -> i32 {\n" + statements + "\nreturn 0 }\n")
-	fixture_support.Run([] text { "build", "-o", "stops.evb", "stops.ev"}, 0)
-	let ran test.CommandResult = test.RunEv([] text { "run", "stops.evb"})
-	fixture_support.Require(ran.ExitStatus == 2 && raw.TextContains(ran.Stderr, message), statements + ":\n" + ran.Stderr + "\nexpected: " + message)
-	test.Assert(raw.Remove("stops.evb"))
+fn succeeds(source text) {
+	fixture_support.WriteText("accepted.ev", preamble() + source)
+	fixture_support.Run([] text { "check", "accepted.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "accepted.evb", "accepted.ev"}, 0)
+	fixture_support.RequireText(fixture_support.Run([] text { "run", "accepted.evb"}, 0).Stdout, "0\n")
+	test.Assert(raw.Remove("accepted.evb"))
 }
 
 fn package(source text) {
@@ -123,35 +122,27 @@ fn TestM75Case7507EnumHelpers() {
 	body("let x, ok = enums.TryParse(R, \"x\")", "EV102: invalid arguments to enums.TryParse")
 }
 
-// Case 7509: a value cannot contain itself.
+// Data-enum payloads have reference representation and a finite absent default.
 fn TestM75Case7509Cycles() {
-	declares("type E enum { A(e E) B }", "EV102: recursive enum main.E.A.e -> main.E; use a slice, map or pointer to break the cycle")
-	declares("type P struct { E E2 }\ntype E2 enum { A(p [2]P) B }", "EV102: recursive record main.P.E -> main.E2.A.p -> main.P; use a slice, map or pointer to break the cycle")
+	succeeds("type E enum { A(e E) B }\nfn main() -> i32 { var e E if !isNil(e) { return 1 } return 0 }")
+	succeeds("type P struct { E E2 }\ntype E2 enum { A(p [2]P) B }\nfn main() -> i32 { var p P if !isNil(p.E) { return 1 } return 0 }")
 }
 
 // Formatting a checked-in fixture changes nothing.
 fn TestM75Case7510Formatter() {
-	fixture_support.Stage("m75-enums-with-data", "m75")
+	fixture_support.Stage("m90/m75", "m75")
 	fixture_support.Run([] text { "fmt", "--check", "m75"}, 0)
 }
 
-// Case 7511: without a default, nothing can be created implicitly.
-fn TestM75Case7511NoDefault() {
-	body("var n N", "EV102: N has no default value; its first variant carries data")
-	body("let n = make([]N, 2)", "EV102: N has no default value; its first variant carries data; start from an empty slice and append")
-	body("var n [2]N", "EV102: [2]main.N has no default value; the first variant of N carries data")
-	body("let m = M{Id: 1}", "EV102: N has no default value; its first variant carries data; set field Kind")
-	body("let m = new(N)", "EV102: N has no default value; its first variant carries data")
-	body("let m = map[text]N{}\nlet n = m[\"a\"]", "EV102: N has no default value; its first variant carries data; use let value, found = m[key]")
-	body("var m M", "EV102: M has no default value; the first variant of N carries data")
-	body("let m = map[text]M{}\nlet n = m[\"a\"].Id", "EV102: M has no default value; the first variant of N carries data; use let value, found = m[key]")
+// M90 supplies an absent value in every former no-default context.
+fn TestM75Case7511AbsentDefaults() {
+	succeeds("fn main() -> i32 { var n N let items = make([]N, 2) var a [2]N let record = M{Id: 1} let p = new(N) let m = map[text]N{} var outer M if !isNil(n) || !isNil(items[1]) || !isNil(a[1]) || !isNil(record.Kind) || !isNil(*p) || !isNil(m[\"a\"]) || !isNil(outer.Kind) { return 1 } return 0 }")
 }
 
-// Case 7512: a two-result lookup works for every data enum, but the value
-// of a missing entry cannot be matched.
 fn TestM75Case7512MissingEntry() {
-	stops("let m = map[text]N{\"a\": N.Num(1)}\nlet v, found = m[\"b\"]\nmatch v { Num(_) {} Neg(_) {} }", "no value of type main.N; test found before using a map entry")
-	stops("let m = map[text]N{\"a\": N.Num(1)}\nlet v, found = m[\"b\"]\nmatch v { Num(_) {} default {} }", "no value of type main.N; test found before using a map entry")
+	let lookup text = "let m = map[text]N{\"a\": N.Num(1)}\nlet v, found = m[\"b\"]\n"
+	body(lookup + "match v { Num(_) {} Neg(_) {} }", "EV102: match may receive an absent value; add a nil or default arm, or check isNil first")
+	succeeds("fn main() -> i32 {" + lookup + "match v { Num(_) { return 1 } Neg(_) { return 2 } nil { if found { return 3 } return 0 } } }")
 }
 
 // Case 7513: no map keys, interpolation or write grants.

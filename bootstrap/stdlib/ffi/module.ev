@@ -125,6 +125,7 @@ fn argumentTypes(signature text) -> ([] text, bool) {
 
 fn wordAt(values[] Value, index i64) -> (text, i64) {
 	match values[index]{
+		nil { return "", 0}
 		None{ return "", 0}
 		I8(number) { return "i8", number}
 		I16(number) { return "i16", number}
@@ -134,14 +135,14 @@ fn wordAt(values[] Value, index i64) -> (text, i64) {
 		U16(number) { return "u16", number}
 		U32(number) { return "u32", number}
 		U64(number) { return "u64", signedWord(number)}
-		I8Out(target) { return "*i8", *target}
-		I16Out(target) { return "*i16", *target}
-		I32Out(target) { return "*i32", *target}
-		I64Out(target) { return "*i64", *target}
-		U8Out(target) { return "*u8", *target}
-		U16Out(target) { return "*u16", *target}
-		U32Out(target) { return "*u32", *target}
-		U64Out(target) { return "*u64", signedWord(*target)}
+		I8Out(target) { if isNil(target) { return "", 0}; return "*i8", *target}
+		I16Out(target) { if isNil(target) { return "", 0}; return "*i16", *target}
+		I32Out(target) { if isNil(target) { return "", 0}; return "*i32", *target}
+		I64Out(target) { if isNil(target) { return "", 0}; return "*i64", *target}
+		U8Out(target) { if isNil(target) { return "", 0}; return "*u8", *target}
+		U16Out(target) { if isNil(target) { return "", 0}; return "*u16", *target}
+		U32Out(target) { if isNil(target) { return "", 0}; return "*u32", *target}
+		U64Out(target) { if isNil(target) { return "", 0}; return "*u64", signedWord(*target)}
 	}
 }
 

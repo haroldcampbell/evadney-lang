@@ -1,0 +1,10 @@
+module shapes
+type Team struct { Name text}
+type Entry enum { None Held(team Team, at[2] i32)}
+type Box<T> struct { Value T}
+type Load<T> enum { Ready(value T) Gone}
+type hidden enum { A(v i32) B}
+fn Open(name text) -> Entry{ return Entry.Held(Team{ Name: name}, [2] i32 { 1, 2})}
+fn Pack<T>(v T) -> Box<T> { return Box{ Value: v}}
+fn Take<T>(b Box<T>) -> (T, bool) { return b.Value, true}
+fn Must<T>(l Load<T>) -> T{ match l { nil { throw Box{ Value: "absent"}} Ready(v) { return v} Gone{ throw Box{ Value: "gone"}}}}

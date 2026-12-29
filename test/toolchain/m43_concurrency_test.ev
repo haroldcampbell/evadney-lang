@@ -47,7 +47,7 @@ fn TestM43SerializedProcessBoundaryOutcomes() {
 }
 
 fn TestM43Case4311TaskLifetimeFailureAndResultConformance() {
-	fixture_support.Stage("m43-concurrency/task_lifetime.ev", "task_lifetime.ev")
+	fixture_support.Stage("m90/task_lifetime.ev", "task_lifetime.ev")
 	fixture_support.Run([] text { "check", "task_lifetime.ev"}, 0)
 	fixture_support.Run([] text { "build", "-o", "task_lifetime.evb", "task_lifetime.ev"}, 0)
 	let ran test.CommandResult = fixture_support.Run([] text { "run", "task_lifetime.evb"}, 0)

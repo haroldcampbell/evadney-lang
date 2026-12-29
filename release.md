@@ -6,6 +6,24 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M87 · Long-running jobs and signed-in requests
+
+- **New:** `process.Launch` starts a job that keeps running after the program
+  that started it exits. Any later program can use `process.CheckJob` to read
+  its state and `process.StopJob` to stop it. Every job has a time limit of up
+  to 24 hours, and its output goes to files with a size limit.
+- **New:** `http.ClientRequest.Authorization` signs a request in. The value is
+  sent only over HTTPS or to this Mac, never appears in the process list and is
+  never written to disk. Redirects are not followed.
+- **New:** `http.ClientResult.Headers` holds the response headers, and
+  `http.ResultHeader` reads one by name. `http.Fetch` also accepts general
+  request headers, `HEAD` and `OPTIONS`.
+- **Changed:** `process.RunControlled` passes child input through a pipe. It
+  used a temporary file.
+- **Pilot:** `ev verify spec` checks the executable language chapter in
+  `spec/`. The chapter isn't adopted yet and no release check depends on it.
+- **Fixed:** test failures that compare with `nil` produce valid JSON.
+
 ## Bug 022 · Records from read-only slices
 
 - **Fixed:** a record, data enum or fixed-size array from a plain `[]T`

@@ -385,8 +385,25 @@ fn verifyHelp(route[] text) -> text {
 		return help.Menu("verify", "Verify release builds, filesystem modules, and conformance evidence.", [] help.Detail{
 			help.Row("release", "Qualify and retain evidence for a release from its source checkout."),
 			help.Row("modules", "Audit active Evadney sources against directory-owned module identity."),
+			help.Row("spec", "Verify executable language chapters or read their rule inventory."),
 			help.Row("syntax", "Check installed test evidence against a syntax inventory."),
 			help.Row("milestones", "Inventory milestone evidence and validate an exact release ledger."),
+		})
+	}
+	if route[0] == "spec" {
+		return help.Page("ev verify spec [--root DIR] [--chapter N] [--json] [--index [--code CODE] [--rule ID] | --results FILE ...]",
+		"Run trusted examples with EV_CAPABILITIES=process.exec and the matching ev on PATH.", [] help.Detail{
+			help.Row("--root DIR", "Checkout containing spec/. Defaults to the current directory."),
+			help.Row("--chapter N", "Select one numbered chapter."),
+			help.Row("--json", "Emit the schema 1 rule report with results and diagnostics."),
+			help.Row("--index", "Read the JSON inventory without executing examples."),
+			help.Row("--code CODE", "With --index, return every matching rejection rule."),
+			help.Row("--rule ID", "With --index, select an exact rule ID."),
+			help.Row("--results FILE", "Use complete matching ev test --json results for links. Repeat for more streams."),
+		}, [] help.Detail{
+			help.Row("0", "Verified, or index read. Pending questions are listed separately."),
+			help.Row("1", "An assertion failed or evidence is missing."),
+			help.Row("2", "Invalid input or unavailable runner."),
 		})
 	}
 	if route[0] == "milestones" {

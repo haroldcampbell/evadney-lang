@@ -19,7 +19,7 @@ fn checkNil(context mut SemanticContext, wanted text, got ExpressionInfo) -> boo
 	if wanted == "number" { name = "i32"}
 	var message text = name + " cannot be nil"
 	if pointerType(wanted) { message = nilMessage(context, wanted)}
-	rejectType(mut context, got, message, diagnostics.Detail{ Kind: "type.nil", Expected: wanted})
+	rejectType(mut context, got, message, diagnostics.Detail{ Kind: "type.nil", Expected: wanted, Actual: "nil"})
 	return false
 }
 

@@ -1,0 +1,66 @@
+module languageSpec
+use std.test
+use std.fs
+use std.json
+use fixture_support
+
+fn chapter(source text) {
+	test.Assert(fs.MakeDirectories("spec") == fs.Status.Ok)
+	fixture_support.WriteText("spec/03-types.md", source)
+}
+fn index(status i32) -> text {
+	return fixture_support.Run([] text { "verify", "spec", "--index", "--chapter", "3"}, status).Stdout
+}
+fn pending() -> text {
+	return "### types.future\n\nUndecided: Should this work? Today it fails.\n"
+}
+fn TestM88Case8801BadChapter() {
+	chapter(pending() + pending())
+	index(2)
+	chapter("### types.value\n\nA sentence.\n```ev run 0\nmodule main\n")
+	index(2)
+	chapter("```ev run 0\nmodule main\n```\n")
+	index(2)
+	chapter(pending())
+	fixture_support.WriteText("spec/03-other.md", pending())
+	index(2)
+}
+fn TestM88Case8802Pending() {
+	chapter(pending())
+	let result = index(0)
+	fixture_support.RequireText(result, "\"pending\":1")
+	fixture_support.RequireText(result, "\"passed\":0")
+	chapter(pending() + "Nothing to reject: later\n")
+	index(2)
+}
+fn TestM88Case8803MissingEvidence() {
+	chapter("### types.value\n\nAn integer is accepted.\n```ev run 1\nmodule main\nfn main() -> i32 { return 1 }\n```\n")
+	fixture_support.RequireText(index(1), "\"id\":\"types.value\"")
+}
+fn TestM88Case8806ReadableIndex() {
+	let body = "\n\nUse a number.\n\nWhy: Wrong type.\nFix: Supply an integer.\n```ev reject EV102 line=2\nmodule main\nfn main() -> i32 { return false }\n```\n```ev run 7\nmodule main\nfn main() -> i32 { return 7 }\n```\n"
+	chapter("### types.one" + body + "### types.two" + body)
+	let selected = fixture_support.Run([] text { "verify", "spec", "--index", "--rule", "types.two"}, 0)
+	fixture_support.RequireText(selected.Stdout, "types.two")
+	fixture_support.Run([] text { "verify", "spec", "--index", "--code", "EV101"}, 2)
+	let result = fixture_support.Run([] text { "verify", "spec", "--index", "--code", "EV102"}, 0).Stdout
+	let value, status = json.Parse(result, json.DefaultLimits())
+	test.Assert(status == json.Status.Ok)
+	let rules, found = json.Field(value, "rules")
+	test.Assert(found == json.Status.Ok && len(rules.Values) == 2)
+	fixture_support.RequireText(result, "\"expected\":\"EV102\"")
+	fixture_support.RequireText(result, "\"fix\":\"Supply an integer.\"")
+	fixture_support.RequireText(result, "\"status\":\"unchecked\"")
+}
+fn TestM88Case8810NilJSON() {
+	fixture_support.WriteText("bad.ev", "module main\nfn main() -> i32 {\nlet n i32 = nil\nreturn n\n}\n")
+	let commands = [] text { "check", "build"}
+	for var i = 0; i < len(commands); i ++ {
+		let result = test.RunEvWith(test.Command{ Args: [] text { commands[i], "bad.ev"}, Environment: [] text { "EV_DIAGNOSTIC_FORMAT=json-v1"}})
+		test.Assert(result.ExitStatus == 1)
+		let value, status = json.Parse(result.Stderr, json.DefaultLimits())
+		fixture_support.Require(status == json.Status.Ok, result.Stderr)
+		fixture_support.RequireText(result.Stderr, "\"actualType\":\"nil\"")
+		fixture_support.RequireText(result.Stderr, "\"code\":\"EV102\"")
+	}
+}

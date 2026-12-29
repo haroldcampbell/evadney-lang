@@ -1,0 +1,428 @@
+module tooling.spec
+use stdlib.text
+use stdlib.cli
+use stdlib.fs
+use tooling.common
+use tooling.json
+use tooling.process
+use tooling.qualification
+use tooling.syntaxcoverage
+
+type Options struct {
+	Root text
+	Chapter i64
+	JSON bool
+	Index bool
+	RuleID text
+	Code text
+	Results[] text
+}
+
+type Example struct {
+	Mode text
+	Line i64
+	Expected text
+	At i64
+	Source text
+}
+
+type Rule struct {
+	ID text
+	Path text
+	Line i64
+	Statement text
+	Why text
+	Fix text
+	Pending text
+	Exemption text
+	Cases[] Example
+}
+
+type Book struct {
+	Rules[] Rule
+	IDs map[text] bool
+	Links map[text] bool
+}
+
+fn slug(name text) -> bool {
+	if name == "" || name[0] == '-' || name[len(name) - 1] == '-' || text.Contains(name, "--") { return false}
+	for var i = 0; i < len(name); i ++ {
+		if name[i] != '-' && ! text.IsASCIILower(name[i]) { return false}
+	}
+	return true
+}
+
+fn validID(id text) -> bool {
+	let dot = text.Index(id, ".")
+	return dot > 0 && slug(id[: dot]) && slug(id[dot + 1:])
+}
+
+fn location(rule Rule, line i64) -> text {
+	return rule.Path + ":" + raw.Decimal(line) + ": " + rule.ID + " "
+}
+
+fn header(info text, line i64) -> (Example, bool) {
+	if text.HasPrefix(info, "ev run ") && len(info) > 7 {
+		return Example{ Mode: "run", Line: line, Expected: info[7:] + "\n"}, true
+	}
+	let parts, status = text.Split(info, " ", 4)
+	if status != text.EditStatus.Ok || len(parts) != 4 || parts[0] != "ev" || parts[1] != "reject" || ! text.HasPrefix(parts[3], "line=") { return Example{}, false}
+	let code = parts[2]
+	let at, valid = text.ParseI64(parts[3][5:])
+	if valid != text.ParseI64Status.Ok || at < 1 || len(code) != 5 || ! text.HasPrefix(code, "EV") { return Example{}, false}
+	for var i = 2; i < 5; i ++ { if ! text.IsASCIIDigit(code[i]) { return Example{}, false}}
+	return Example{ Mode: "reject", Line: line, Expected: code, At: at}, true
+}
+
+fn finish(book mut Book, rule Rule) -> text {
+	if rule.ID == "" { return ""}
+	let where = location(rule, rule.Line)
+	if book.IDs[rule.ID]{ return where + "duplicate rule"}
+	book.IDs[rule.ID] = true
+	if rule.Pending != "" {
+		if len(rule.Cases) > 0 || rule.Exemption != "" || rule.Fix != "" || rule.Why != "" || ! text.Contains(rule.Pending, "?") || text.Trim(rule.Pending[text.Index(rule.Pending, "?") + 1:]) == "" { return where + "expected a question and observation without evidence"}
+	} else if rule.Statement == "" { return where + "missing rule statement"}
+	var negative = false
+
+	for var i = 0; i < len(rule.Cases); i ++ {
+		let ex = rule.Cases[i]
+
+		if ex.Mode == "reject" {
+
+			if rule.Why == "" || rule.Fix == "" { return where + "missing Why: or Fix:"}
+			negative = true
+		}
+		if ex.Mode == "test-reject" { negative = true}
+		if text.HasPrefix(ex.Mode, "test-") {
+			if book.Links[ex.Expected]{ return where + "reused test " + ex.Expected}
+			book.Links[ex.Expected] = true
+		}
+	}
+
+	if negative && rule.Exemption != "" { return where + "contradictory rejection evidence"}
+	book.Rules = append(book.Rules, rule)
+	return ""
+}
+
+fn parseChapter(book mut Book, path text, source text) -> text {
+	let lines, split = text.Split(source, "\n", 65536)
+	if split != text.EditStatus.Ok{ return path + ": chapter too large"}
+	let before = len(book.Rules)
+	var rule = Rule{ Path: path}
+	for var i = 0; i < len(lines); i ++ {
+		var line = lines[i]
+		if text.HasSuffix(line, "\r") { line = line[: len(line) - 1]}
+		let where = location(rule, i + 1)
+		if text.HasPrefix(line, "### ") {
+			let problem = finish(mut book, rule)
+			if problem != "" { return problem}
+			if ! validID(line[4:]) { return where + "invalid rule ID"}
+			rule = Rule{ Cases: [] Example{}, ID: line[4:], Path: path, Line: i + 1}
+		} else if text.HasPrefix(line, "~~~") || text.HasPrefix(line, "```") {
+			let first = i
+			let fence = line[: 3]
+			let info = line[3:]
+			i ++
+			for i < len(lines) && text.Trim(lines[i]) != fence { i ++}
+			if i >= len(lines) { return where + "unclosed fence"}
+			if fence == "~~~" && text.HasPrefix(text.Trim(info), "ev") { return where + "use backticks for examples"}
+			if ! text.HasPrefix(text.Trim(info), "ev") { continue}
+			var ex, ok = header(info, first + 1)
+			if ! ok || rule.ID == "" || ex.At >= i - first { return where + "invalid or orphan example"}
+			ex.Source = common.Join(lines[first + 1: i], "\n") + "\n"
+			if text.Trim(ex.Source) == "" { return where + "empty example"}
+			rule.Cases = append(rule.Cases, ex)
+		} else if text.HasPrefix(line, "Tests:") {
+			let parts, status = text.Split(line, " ", 3)
+			if rule.ID == "" || status != text.EditStatus.Ok || len(parts) != 3 || (parts[1] != "accept" && parts[1] != "reject") || text.Index(parts[2], "/") < 1 || text.Index(parts[2], ":Test") < 1 { return where + "invalid test link"}
+			rule.Cases = append(rule.Cases, Example{ Mode: "test-" + parts[1], Line: i + 1, Expected: parts[2]})
+		} else if text.HasPrefix(line, "Why:") || text.HasPrefix(line, "Fix:") || text.HasPrefix(line, "Nothing to reject:") || text.HasPrefix(line, "Undecided:") {
+			let value = text.Trim(line[text.Index(line, ":") + 1:])
+			if value == "" || rule.ID == "" { return where + "empty or orphan directive"}
+			if text.HasPrefix(line, "Why:") && rule.Why == "" { rule.Why = value}
+			else if text.HasPrefix(line, "Fix:") && rule.Fix == "" { rule.Fix = value}
+			else if text.HasPrefix(line, "Nothing to reject:") && rule.Exemption == "" { rule.Exemption = value}
+			else if text.HasPrefix(line, "Undecided:") && rule.Pending == "" { rule.Pending = value}
+			else { return where + "duplicate directive"}
+		} else if rule.ID != "" && text.Trim(line) != "" && ! text.HasPrefix(line, "#") {
+			rule.Statement = text.Trim(rule.Statement + " " + line)
+		}
+	}
+	let problem = finish(mut book, rule)
+	if problem != "" { return problem}
+	if len(book.Rules) == before { return path + ": no rules"}
+	return ""
+}
+
+fn readBook(options Options, book mut Book) -> text {
+	let root = raw.PathJoin(options.Root, "spec")
+	let files, ok = raw.ListDirectory(root)
+	if ! ok { return "cannot read " + root}
+	let names = raw.SortText(files)
+	let used = make(map[text] bool)
+	for var i = 0; i < len(names); i ++ {
+		let name = names[i]
+		if name == "README.md" || ! text.HasSuffix(name, ".md") { continue}
+		if len(name) < 7 || name[2] != '-' || ! text.IsASCIIDigit(name[0]) || ! text.IsASCIIDigit(name[1]) || ! slug(name[3: len(name) - 3]) { return "bad chapter name " + name}
+		let number = i64(name[0] - '0') * 10 + i64(name[1] - '0')
+		if number == 0 || used[name[: 2]]{ return "invalid or duplicate chapter " + name}
+		used[name[: 2]] = true
+		if options.Chapter != 0 && options.Chapter != number { continue}
+		let path = raw.PathJoin(root, name)
+		let source, read = raw.ReadText(path, 1048576)
+		if ! read { return "cannot read " + path}
+		let issue = parseChapter(mut book, "spec/" + name, source)
+		if issue != "" { return issue}
+	}
+	if len(book.Rules) == 0 { return "no matching chapters"}
+	return ""
+}
+
+type Runner struct {
+	Ev text
+	Token text
+	Tests syntaxcoverage.Results
+}
+
+type Observation struct {
+	Status text
+	Actual text
+	Diagnostic text
+}
+
+fn invoke(r Runner, dir text, args[] text, timeout i64) -> process.AsyncPrimitive{
+	var environment = [] text { "LC_ALL=C"}
+	if args[0] == "check" { environment = append(environment, "EV_DIAGNOSTIC_FORMAT=json-v1")}
+	let started = process.Start(r.Token, process.Request{
+		Executable: r.Ev, Directory: dir, Args: [] text { args...}, TimeoutMS: timeout,
+		Environment: environment,
+		Stdout: process.StreamMode.Capture, Stderr: process.StreamMode.Capture,
+		StdoutBytes: 1048576, StderrBytes: 1048576})
+	if started.State != 0 { return started}
+	return process.Wait(started)
+}
+
+// Test bodies check ordinary compiler output, so only inline checks request json-v1.
+fn gather(options Options, book Book, runner mut Runner) -> text {
+	for var i = 0; i < len(options.Results); i ++ {
+		let problem = syntaxcoverage.ResultStream(options.Results[i], mut runner.Tests, true)
+		if problem != "" { return problem}
+	}
+	if len(options.Results) > 0 || len(book.Links) == 0 { return ""}
+	let root, resolved = fs.ResolvePath(options.Root)
+	if resolved != fs.Status.Ok{ return "cannot resolve checkout"}
+	for var i = 0; i < len(book.Rules); i ++ {
+		let cases = book.Rules[i].Cases
+		for var j = 0; j < len(cases); j ++ {
+			let ex = cases[j]
+			if ! text.HasPrefix(ex.Mode, "test-") || runner.Tests.Outcomes[ex.Expected] != "" { continue}
+			let prefix = ex.Expected[text.Index(ex.Expected, ":") + 1:]
+			let result = invoke(runner, root, [] text { "test", "--fixtures", "testdata", "--json", "--run", prefix, "test/toolchain"}, 120000)
+			if result.Outcome != 3 || result.Status > 1 { return "cannot run " + ex.Expected + " " + text(result.Stderr)}
+			let dir, ok = raw.TempDir("ev-spec-test-")
+			if ! ok { return "cannot create scratch directory"}
+			let path = raw.PathJoin(dir, "results.jsonl")
+			var problem = "cannot write test results"
+			if raw.WriteExclusive(path, result.Stdout, 384) { problem = syntaxcoverage.ResultStream(path, mut runner.Tests, true)}
+			if ! raw.RemoveAll(dir) { return "test cleanup failed"}
+			if problem != "" { return problem}
+		}
+	}
+	return ""
+}
+
+fn field(object[] text, key text) -> text {
+	let value, found = json.Field(object, key)
+	return value
+}
+
+fn stringField(object[] text, key text) -> text {
+	let value, ok = json.String(field(object, key))
+	return value
+}
+
+fn failure(message text) -> Observation{ return Observation{ Status: "failed", Actual: message}}
+
+// Accept only a primary error in the extracted source, never a matching hint.
+fn rejection(ex Example, errors text) -> Observation{
+	let records, split = text.Split(errors, "\n", 4096)
+	for var i = 0; i < len(records); i ++ {
+		let record, ok = json.Object(records[i])
+		if ! ok { return failure(errors)}
+		if stringField(record, "severity") == "advice" { continue}
+		let primary, valid = json.Object(field(record, "primary"))
+		let start, found = json.Int(field(primary, "start"))
+		let code = stringField(record, "code")
+		if ! valid || ! found || start < 0 || start > len(ex.Source) || stringField(record, "severity") != "error" || stringField(primary, "path") != "main.ev" { return failure(errors)}
+		var line i64 = 1
+		for var j = 0; j < start; j ++ { if ex.Source[j] == '\n' { line ++}}
+		var result = Observation{ Status: "failed", Actual: code + " line=" + raw.Decimal(line), Diagnostic: records[i]}
+		if line == ex.At && code == ex.Expected{ result.Status = "passed"}
+		return result
+	}
+	return failure(errors)
+}
+
+fn execute(runner Runner, dir text, ex Example) -> Observation{
+	if ! raw.WriteExclusive(raw.PathJoin(dir, "main.ev"), [] byte(ex.Source), 384) { return Observation{ Status: "error", Actual: "source write failed"}}
+	let phases = [][] text { [] text { "check", "main.ev"}, [] text { "build", "-o", "main.evb", "main.ev"}, [] text { "run", "main.evb"}}
+	for var i = 0; i < len(phases); i ++ {
+		let result = invoke(runner, dir, phases[i], 5000)
+		let phase = phases[i][0]
+		if result.Outcome == 5 { return failure(phase + " timed out")}
+		if result.Outcome != 3 { return Observation{ Status: "error", Actual: phase + " process outcome " + raw.Decimal(result.Outcome)}}
+		if ex.Mode == "reject" && result.Status == 1 { return rejection(ex, text(result.Stderr))}
+		if ex.Mode == "reject" || result.Status != 0 || (i == 2 && len(result.Stderr) > 0) {
+			return failure(phase + " exit " + raw.Decimal(result.Status) + " " + text(result.Stderr))
+		}
+		if i == 2 {
+			let output = text(result.Stdout)
+			if output != ex.Expected{ return failure(output)}
+			return Observation{ Status: "passed", Actual: output}
+		}
+	}
+	return failure("no result")
+}
+
+fn observe(runner Runner, ex Example) -> Observation{
+	if text.HasPrefix(ex.Mode, "test-") {
+		let outcome = runner.Tests.Outcomes[ex.Expected]
+		if outcome == "passed" { return Observation{ Status: "passed", Actual: outcome}}
+		if outcome == "" { return failure("missing test")}
+		return failure(outcome)
+	}
+	let dir, ok = raw.TempDir("ev-spec-")
+	if ! ok { return Observation{ Status: "error", Actual: "cannot create scratch directory"}}
+	let result = execute(runner, dir, ex)
+	if ! raw.RemoveAll(dir) { return Observation{ Status: "error", Actual: "cleanup failed"}}
+	return result
+}
+
+fn caseJSON(ex Example, result Observation) -> text {
+	var code = ""
+	if ex.Mode == "reject" { code = ex.Expected}
+	var diagnostic = result.Diagnostic
+	if diagnostic == "" { diagnostic = "null"}
+	return "{\"mode\":" + json.Quote(ex.Mode) + ",\"code\":" + json.Quote(code) + ",\"line\":" + raw.Decimal(ex.Line) + ",\"source\":" + json.Quote(ex.Source) +
+	",\"expected\":" + json.Quote(ex.Expected) + ",\"sourceLine\":" + raw.Decimal(ex.At) + ",\"status\":" + json.Quote(result.Status) +
+	",\"actual\":" + json.Quote(result.Actual) + ",\"diagnostic\":" + diagnostic + "}"
+}
+
+fn ruleJSON(rule Rule, status text, cases[] text) -> text {
+	return "{\"id\":" + json.Quote(rule.ID) + ",\"path\":" + json.Quote(rule.Path) + ",\"line\":" + raw.Decimal(rule.Line) +
+	",\"statement\":" + json.Quote(rule.Statement) + ",\"why\":" + json.Quote(rule.Why) + ",\"fix\":" + json.Quote(rule.Fix) +
+	",\"undecided\":" + json.Quote(rule.Pending) + ",\"nothingToReject\":" + json.Quote(rule.Exemption) +
+	",\"status\":" + json.Quote(status) + ",\"cases\":[" + common.Join(cases, ",") + "]}"
+}
+
+// Index mode validates the same input without claiming that examples passed.
+fn report(options Options, book Book, runner Runner) -> i64 {
+	var rows[] text = [] text {}
+	var pending = 0
+	var passed = 0
+	var failed = 0
+	var status i64 = 0
+	if runner.Tests.Failures > 0 { status = 1}
+	for var i = 0; i < len(book.Rules); i ++ {
+		let rule = book.Rules[i]
+		var state = "passed"
+		var cases[] text = [] text {}
+		var accept = false
+		var inline = false
+		var corrected = false
+		var reject = rule.Exemption != ""
+		for var j = 0; j < len(rule.Cases); j ++ {
+			let ex = rule.Cases[j]
+			if ex.Mode == "run" { corrected = true}
+			if ex.Mode == "reject" { inline = true}
+			if ex.Mode == "run" || ex.Mode == "test-accept" { accept = true} else { reject = true}
+			var result = Observation{ Status: "unchecked"}
+			if ! options.Index{
+				result = observe(runner, ex)
+				if result.Status != "passed" {
+					state = "failed"
+					if result.Status == "error" { status = 2}
+					if ! options.JSON{
+						var target = json.Quote(ex.Expected)
+						if ex.At > 0 { target += " at source line " + raw.Decimal(ex.At)}
+						cli.Err(location(rule, ex.Line) + ex.Mode + " expected " + target + ", got " + json.Quote(result.Actual) + "\n")
+					}
+				}
+			}
+			if options.JSON{ cases = append(cases, caseJSON(ex, result))}
+		}
+		if rule.Pending != "" {
+			state = "pending"
+			pending ++
+			if ! options.JSON{ cli.Out(location(rule, rule.Line) + rule.Pending + "\n")}
+		} else if ! accept || ! reject || (inline && ! corrected) {
+			state = "failed"
+			if ! options.JSON{ cli.Err(location(rule, rule.Line) + "missing accepting, rejecting or corrected example evidence\n")}
+		} else if options.Index{ state = "unchecked"}
+		if state == "failed" { failed ++; if status == 0 { status = 1}}
+		if state == "passed" { passed ++}
+		if options.JSON{ rows = append(rows, ruleJSON(rule, state, cases))}
+	}
+	if options.JSON{
+		cli.Out("{\"schemaVersion\":1,\"toolchain\":" + json.Quote(raw.ArtifactFingerprint()) + ",\"exitStatus\":" + raw.Decimal(status) +
+		",\"passed\":" + raw.Decimal(passed) + ",\"failed\":" + raw.Decimal(failed) + ",\"pending\":" + raw.Decimal(pending) +
+		",\"testFailures\":" + raw.Decimal(runner.Tests.Failures) + ",\"rules\":[" + common.Join(rows, ",") + "]}\n")
+	} else {
+		cli.Out(raw.Decimal(passed) + " passed, " + raw.Decimal(failed) + " failed, " + raw.Decimal(pending) + " pending, " + raw.Decimal(runner.Tests.Failures) + " test failures\n")
+	}
+	return status
+}
+
+// A diagnostic code is a category. Retain every candidate in source order.
+fn selectRules(book mut Book, options Options) -> bool {
+	var selected[] Rule = [] Rule{}
+	for var i = 0; i < len(book.Rules); i ++ {
+		let rule = book.Rules[i]
+		if options.RuleID != "" && rule.ID != options.RuleID{ continue}
+		var matchCode = options.Code == ""
+		for var j = 0; j < len(rule.Cases); j ++ {
+			let ex = rule.Cases[j]
+			if ex.Mode == "reject" && ex.Expected == options.Code{ matchCode = true}
+		}
+		if matchCode { selected = append(selected, rule)}
+	}
+	book.Rules = selected
+	return len(selected) > 0
+}
+
+fn Command(args[] text) -> i64 {
+	var options = Options{ Results: [] text {}, Root: "."}
+	for var i = 0; i < len(args); i ++ {
+		let key = args[i]
+		if key == "--json" { options.JSON = true; continue}
+		if key == "--index" { options.Index = true; options.JSON = true; continue}
+		i ++
+		if i >= len(args) || args[i] == "" { return common.Operational("verify spec", "missing value for " + key)}
+		if key == "--rule" { options.RuleID = args[i]}
+		else if key == "--code" { options.Code = args[i]}
+		else if key == "--root" { options.Root = args[i]}
+		else if key == "--chapter" {
+			let n, valid = text.ParseI64(args[i])
+			if valid != text.ParseI64Status.Ok || n < 1 || n > 99 { return common.Operational("verify spec", "invalid chapter")}
+			options.Chapter = n
+		} else if key == "--results" { options.Results = append(options.Results, args[i])}
+		else { return common.Operational("verify spec", "unknown option " + key)}
+	}
+	if options.Index && len(options.Results) > 0 { return common.Operational("verify spec", "--index excludes --results")}
+	var book = Book{ Rules: [] Rule{}, IDs: make(map[text] bool), Links: make(map[text] bool)}
+	let issue = readBook(options, mut book)
+	if issue != "" { return common.Operational("verify spec", issue)}
+	if options.Code != "" || options.RuleID != "" {
+		if ! options.Index{ return common.Operational("verify spec", "use --index for rule and code lookups")}
+		if ! selectRules(mut book, options) { return common.Operational("verify spec", "no matching rules")}
+	}
+	var runner = Runner{ Tests: syntaxcoverage.Results{ Outcomes: make(map[text] text)}}
+	if ! options.Index{
+		runner.Ev = qualification.MatchingPathRunner()
+		runner.Token = raw.CapabilityToken("process.exec")
+		if runner.Ev == "" || runner.Token == "" { return common.Operational("verify spec", "put the matching ev on PATH and set EV_CAPABILITIES=process.exec")}
+		let problem = gather(options, book, mut runner)
+		if problem != "" { return common.Operational("verify spec", problem)}
+	}
+	return report(options, book, runner)
+}

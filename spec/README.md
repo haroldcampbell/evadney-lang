@@ -1,0 +1,77 @@
+# Executable language rules
+
+Start with [Types and assignment](03-types-and-assignment.md). Each rule has
+a stable ID, a short explanation, a program expected to fail, and a correction.
+Use the working program to understand the intended change. Confirm it also
+preserves the intent of your own program. A proposed rule can disagree with
+the compiler while a chapter is under review.
+
+## Look up a diagnostic
+
+From this checkout with the pilot toolchain, use one of these commands.
+
+```sh
+ev verify spec --index --rule types.widen
+ev verify spec --index --code EV102
+EV_DIAGNOSTIC_FORMAT=json-v1 ev check main.ev
+```
+
+The index reads Markdown without running code. The code lookup returns all
+candidate rules. Compare the compiler's primary span, kind, types and context
+to the rejecting cases. A common code or the generic kind `source.error`
+leaves the choice open. Check your edit and run the relevant tests. Never
+assume a conversion is safe just because the new program compiles.
+
+## Verify trusted examples
+
+Put the matching installation's bin directory first on PATH. Execution
+requires permission to start compiler, test and runtime processes.
+
+```sh
+EV_CAPABILITIES=process.exec ev verify spec --chapter 3
+EV_CAPABILITIES=process.exec ev verify spec --json
+```
+
+Use `--root DIR` to select a checkout. Supply repeated `--results FILE` for
+complete `ev test --json` streams from the same candidate when available.
+Without them, the verifier runs linked tests locally. Return codes are 0
+for success, 1 for failed or missing evidence and 2 for invalid input or
+runner errors. An undecided question remains visible without counting as
+a pass. Even on failure, inspect the report for the other rules.
+
+## JSON for tools
+
+Schema 1 has `toolchain` (artifact fingerprint), `exitStatus`, counts
+`passed`, `failed`, `pending`, `testFailures` and an ordered `rules` array.
+On invalid input, check stderr and exit status before parsing stdout.
+
+- A rule has `id`, `path`, heading `line`, `statement`, `why`, `fix`,
+  `undecided`, `nothingToReject`, `status` and `cases`. Use the ID across edits.
+- Each case has `mode`, fence or directive `line`, `source`, `expected`,
+  `code`, `sourceLine`, `status`, `actual` and `diagnostic`. A rejection's
+  `code` is the expected error. The observed JSON diagnostic includes the
+  compiler's kind, code, hints and primary half-open byte range in that
+  example. It is null when unavailable. Lines start at 1. Add `sourceLine`
+  to the fence line to find the highlighted line in the chapter.
+- `run` carries corrected source and exact expected stdout including LF.
+  For `test-accept` and `test-reject`, `expected` is the exact suite test ID.
+  An index-only case is `unchecked`. Use a verification report to establish
+  that a correction passed.
+
+## Add a rule
+
+Use a numbered file such as `03-types-and-assignment.md` and a level-three
+heading such as `### types.widen`. Write a precise sentence. Keep directives
+on their own lines at column one. Follow the chapter's paired examples.
+
+1. Write a complete program in a triple-backtick fence headed
+   `ev reject EV102 line=5`. Count from the first source line, including blank
+   lines. Vary only the relevant expression. Use the actual diagnostic code.
+2. Write `Why:` and `Fix:` with the cause, preconditions and any risk of the
+   fix. Follow with a complete program in an `ev run 7` fence. The verifier
+   checks, builds and runs it in fresh storage, with five seconds per command.
+3. For a multi-file test, add `Tests: accept NAME` or `Tests: reject NAME`.
+   Each linked ID belongs to one rule. State `Nothing to reject:` and a
+   reason only when no negative assertion applies.
+4. For an open decision use only `Undecided:` with a question and an
+   observation. Preserve failing assertions for agreed behavior.

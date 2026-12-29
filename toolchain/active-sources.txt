@@ -46,6 +46,7 @@ bootstrap/tooling/qualification/module.ev -> toolchain.evb
 bootstrap/tooling/qualificationrecipe/module.ev -> toolchain.evb
 bootstrap/tooling/process/module.ev -> toolchain.evb
 bootstrap/tooling/semantic/module.ev -> toolchain.evb
+bootstrap/tooling/spec/module.ev -> toolchain.evb
 bootstrap/tooling/syntaxcoverage/module.ev -> toolchain.evb
 bootstrap/tooling/testing/module.ev -> toolchain.evb
 bootstrap/tooling/verify/module.ev -> toolchain.evb

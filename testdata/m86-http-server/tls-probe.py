@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """M86 S05 loopback-only TLS transport probes."""
 
+import ctypes
 import hashlib
 import os
 import select
@@ -304,8 +305,13 @@ def case_8684():
 def server_kilobytes():
     owner = subprocess.run(["/usr/sbin/lsof", "-nP", "-t", f"-iTCP:{PORT}", "-sTCP:LISTEN"],
                            stdout=subprocess.PIPE, check=True).stdout.split()
-    return int(subprocess.run(["/bin/ps", "-o", "rss=", "-p", owner[0].decode()],
-                              stdout=subprocess.PIPE, check=True).stdout)
+    # Not ps: an agent's sandbox refuses to start it. rusage_info_v0 is a
+    # 16-byte identifier and then 64-bit counters; the seventh is the resident size.
+    usage = (ctypes.c_uint64 * 32)()
+    libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+    if libproc.proc_pid_rusage(int(owner[0]), 0, usage) != 0:
+        raise OSError(ctypes.get_errno(), "proc_pid_rusage")
+    return usage[8] // 1024
 
 
 def plain_page():

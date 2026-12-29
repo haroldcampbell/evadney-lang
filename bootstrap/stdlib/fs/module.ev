@@ -182,3 +182,27 @@ fn Copy(source text, destination text, limit i64) -> Status{
 	if status != ReadStatus.Ok{ return Status.IOFailure}
 	return Publish(destination, value, false)
 }
+
+type Lock struct {
+	handle i64
+}
+
+fn TryLock(path text) -> (Lock, Status) {
+	if ! validPath(path) { return Lock{}, Status.Invalid}
+	let handle i64 = raw.AcquireFileLock(path)
+	if handle <= 0 { return Lock{}, filesystemStatus(0 - handle)}
+	return Lock{ handle: handle}, Status.Ok
+}
+
+fn Unlock(lock Lock) -> bool { return raw.ReleaseFileLock(lock.handle)}
+
+fn ReadRange(path text, offset i64, limit i64) -> ([] byte, ReadStatus) {
+	let data, outcome = raw.ReadFileRange(path, offset, limit)
+	if outcome == 0 { return data, ReadStatus.Ok}
+	if outcome == 1 { return[] byte {}, ReadStatus.InvalidLimit}
+	if outcome == 2 { return[] byte {}, ReadStatus.Missing}
+	if outcome == 3 { return[] byte {}, ReadStatus.NotRegular}
+	if outcome == 4 { return[] byte {}, ReadStatus.Denied}
+	if outcome == 7 { return[] byte {}, ReadStatus.SizeLimit}
+	return[] byte {}, ReadStatus.IOFailure
+}

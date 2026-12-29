@@ -30,7 +30,7 @@ fn function(slot i64, name text) -> i64 {
 
 // Start prepares the module. Call it once, before anything else here.
 fn Start() -> bool {
-	let table i64 = native.Call2(native.Symbol("calloc"), native.Untag(128), native.Untag(8))
+	let table i64 = native.Call2(native.Symbol("calloc"), native.Untag(256), native.Untag(8))
 	if table == native.Null() { return false}
 	native.GlobalStore(60, table)
 	return true
@@ -171,6 +171,19 @@ fn Uptime() -> i64 { return clock(8)}
 fn Monotonic() -> i64 { return clock(6)}
 fn Precise() -> i64 { return clock(4)}
 fn clock(id i64) -> i64 { return native.Tag(native.Call1(function(27, "clock_gettime_nsec_np"), native.Untag(id)))}
+// Recheck the nanosecond deadline after every wake, including EINTR.
+fn SleepMillis(ms i64) -> bool {
+	if ms < 0 || ms > 86400000 { return false}
+	let deadline i64 = Monotonic() + ms * 1000000
+	var left i64 = deadline - Monotonic()
+	for left > 0 {
+		var micros i64 = (left + 999) / 1000
+		if micros > 999999 { micros = 999999}
+		SleepMicros(micros)
+		left = deadline - Monotonic()
+	}
+	return true
+}
 fn SleepMicros(count i64) { native.Call1(function(28, "usleep"), native.Untag(count))}
 
 // Files. A descriptor is a small integer.
@@ -282,7 +295,42 @@ fn RealPath(path i64, buffer i64) -> i64 {
 }
 // CopyFile copies a file with its mode and attributes to a new path.
 fn CopyFile(from i64, to i64) -> i64 { return checked(native.Call4(function(48, "copyfile"), from, to, native.Null(), native.Untag(16777216)))}
+// offset is a raw signed 64-bit file offset. Return zero or a negated errno.
+fn SeekTo(file i64, offset i64) -> i64 {
+	let result i64 = native.Call3(function(49, "lseek"), native.Untag(file), offset, native.Null())
+	if native.RawLess(result, native.Null()) { return 0 - errorNumber()}
+	return 0
+}
 fn Rewind(file i64) -> i64 { return checkedLong(native.Call3(function(49, "lseek"), native.Untag(file), native.Null(), native.Null()))}
+// LockRegularFile returns an owned descriptor or a negated filesystem status.
+fn LockRegularFile(path i64) -> i64 {
+	// Call the fixed-argument syscall wrapper so mode reaches the kernel on arm64.
+	// O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CREAT | O_CLOEXEC.
+	let fd i64 = checked(native.Call4(function(118, "__openat"), native.Untag(-2), path, native.Untag(16777988), native.Untag(384)))
+	let facts i64 = Allocate(144)
+	let named i64 = word(facts, 9)
+	var status i64 = 0
+	if fd < 0 {
+		status = ErrorKind(fd)
+		if StatPath(path, false, named) == 0 && native.LoadU64(named) & 61440 != 32768 { status = 3}
+	} else if Stat(fd, facts) != 0 { status = 5
+	} else if native.LoadU64(facts) & 61440 != 32768 { status = 3
+	} else {
+		let locked i64 = TryLock(fd)
+		let inspected i64 = StatPath(path, false, named)
+		if inspected != 0 { status = ErrorKind(inspected)
+		} else if native.LoadU64(named) & 61440 != 32768 { status = 3
+		} else if native.LoadU64(word(facts, 3)) != native.LoadU64(word(named, 3)) ||
+		native.LoadU64(word(facts, 4)) != native.LoadU64(word(named, 4)) { status = 5
+		} else if WouldBlock(locked) { status = 8
+		} else if locked != 0 { status = ErrorKind(locked)}
+	}
+	Free(facts)
+	if status == 0 { return fd}
+	if fd >= 0 { Close(fd)}
+	return 0 - status
+}
+
 // TryLock takes the exclusive lock of an open file without waiting.
 fn TryLock(file i64) -> i64 { return checked(native.Call2(function(50, "flock"), native.Untag(file), native.Untag(6)))}
 // GetAttribute reads a named attribute of a file, returning its size.
@@ -371,21 +419,26 @@ fn PreparePipeWriter(file i64) -> bool {
 // whatever this process inherited. It returns the process number, or a
 // negative number.
 fn Spawn(arguments i64, environment i64, directory i64, input i64, output i64, diagnostic i64, blocked i64) -> i64 {
-	return spawnMode(arguments, environment, directory, input, output, diagnostic, blocked, false)
+	return spawnMode(arguments, environment, directory, input, output, diagnostic, blocked, false, native.Null())
 }
 
-fn SpawnSupervisor(arguments i64, environment i64, input i64, output i64) -> i64 {
-	return spawnMode(arguments, environment, native.Null(), input, output,-1, 0, true)
+fn SpawnSupervisor(arguments i64, environment i64, input i64, output i64, locks i64) -> i64 {
+	return spawnMode(arguments, environment, native.Null(), input, output,-1, 0, true, locks)
 }
 
-fn spawnMode(arguments i64, environment i64, directory i64, input i64, output i64, diagnostic i64, blocked i64, session bool) -> i64 {
+fn spawnMode(arguments i64, environment i64, directory i64, input i64, output i64, diagnostic i64, blocked i64, session bool, locks i64) -> i64 {
 	let block i64 = Allocate(48)
 	let actions i64 = block
 	let attributes i64 = word(block, 1)
 	native.Call1(function(63, "posix_spawn_file_actions_init"), actions)
 	native.Call1(function(64, "posix_spawnattr_init"), attributes)
 	var status i64 = 0
-	if directory != native.Null() { status = number(native.Call2(function(65, "posix_spawn_file_actions_addchdir_np"), actions, directory))}
+	var lock i64 = locks
+	for status == 0 && lock != native.Null() {
+		status = number(native.Call2(function(119, "posix_spawn_file_actions_addclose"), actions, native.LoadWord(word(lock, 2))))
+		lock = native.LoadWord(lock)
+	}
+	if status == 0 && directory != native.Null() { status = number(native.Call2(function(65, "posix_spawn_file_actions_addchdir_np"), actions, directory))}
 	if status == 0 { status = spawnStream(actions, 0, input)}
 	if status == 0 { status = spawnStream(actions, 1, output)}
 	if status == 0 { status = spawnStream(actions, 2, diagnostic)}

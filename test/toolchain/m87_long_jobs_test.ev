@@ -47,3 +47,40 @@ fn TestM87Case8732FolderRemoval() { runJobCase("8732")}
 fn TestM87Case8733BoundedProcesses() { runJobCase("8733")}
 
 fn TestM87Case8734HostDispatch() { runJobCase("8734")}
+
+fn runM92Case(mode text) {
+	fixture_support.Stage("m92-time-environment-and-locks/probe.ev", "probe.ev")
+	fixture_support.Stage("m92-time-environment-and-locks/probe.py", "probe.py")
+	fixture_support.Stage("m87-long-jobs/driver.ev", "driver.ev")
+	fixture_support.Run([] text { "build", "-o", "probe.evb", "probe.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "driver.evb", "driver.ev"}, 0)
+	let result = test.RunEvWith(test.Command{ Args: [] text { "run", "driver.evb", "--", raw.TestFixtureRoot("."), mode},
+		Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	fixture_support.Require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 0, mode + ": " + result.Stderr)
+}
+
+fn TestM92Case9201() { runM92Case("9201")}
+
+fn TestM92Case9202() { runM92Case("9202")}
+
+fn TestM92Case9203() { runM92Case("9203")}
+
+fn TestM92Case9204() { runM92Case("9204")}
+
+fn TestM92Case9210() { runM92Case("9210")}
+
+fn TestM92Case9211() { runM92Case("9211")}
+
+fn TestM92Case9220() { runM92Case("9220")}
+
+fn TestM92Case9221() { runM92Case("9221")}
+
+fn TestM92Case9222() { runM92Case("9222")}
+
+fn TestM92Case9223() { runM92Case("9223")}
+
+fn TestM92Case9224() { runM92Case("9224")}
+
+fn TestM92Case9230() { runM92Case("9230")}
+
+fn TestM92Case9231() { runM92Case("9231")}

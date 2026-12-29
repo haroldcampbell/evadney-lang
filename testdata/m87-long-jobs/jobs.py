@@ -136,6 +136,21 @@ def full_volume():
         subprocess.run(["/usr/bin/hdiutil", "detach", str(mount)], check=True, timeout=5)
 
 
+def check_sys_slots(source):
+    table = re.search(r'let table i64 = native.Call2\(native.Symbol\("calloc"\), native.Untag\((\d+)\)', source)
+    assert table, "missing C function table allocation"
+    size = int(table[1])
+    slots = {}
+    for call in re.findall(r'\bfunction\(([^)]*)\)', source):
+        if call == "slot i64, name text":
+            continue
+        entry = re.fullmatch(r'(\d+),\s*"([^"]+)"', call)
+        assert entry, call
+        slot, name = int(entry[1]), entry[2]
+        assert slot < size, f"slot {slot} exceeds table of {size}"
+        assert slots.setdefault(slot, name) == name, f"slot {slot} names both {slots[slot]} and {name}"
+
+
 def run(case):
     if case == 8720:
         import pty
@@ -355,6 +370,7 @@ def run(case):
 
     elif case == 8734:
         source = Path(ev).resolve().parents[1] / "share/ev"
+        check_sys_slots((source / "bootstrap/native/sys/module.ev").read_text())
         names = (source / "toolchain/runner-dispatch.txt").read_text().splitlines()
         runner = (source / "bootstrap/native.runner.ev").read_text()
         table = runner.split("fn hostNumber(", 1)[1].split("\n}", 1)[0]

@@ -52,6 +52,7 @@ native.Symbol
 native.Tag
 native.Untag
 new
+raw.AcquireFileLock
 raw.AppendBytes
 raw.AppendText
 raw.ArtifactCall
@@ -107,6 +108,7 @@ raw.ListDirectory
 raw.ListFiles
 raw.ListTree
 raw.ListTreeBounded
+raw.LookupEnv
 raw.Mkdir
 raw.MkdirAll
 raw.Mode
@@ -131,7 +133,9 @@ raw.PublishFile
 raw.RandomBytes
 raw.ReadBoundedFile
 raw.ReadBytes
+raw.ReadFileRange
 raw.ReadText
+raw.ReleaseFileLock
 raw.Remove
 raw.RemoveAll
 raw.RemoveEntry
@@ -147,6 +151,7 @@ raw.SQLiteStatementExec
 raw.SQLiteStatementQueryText
 raw.SaturatingAdd
 raw.SaturatingSub
+raw.SleepMillis
 raw.SortText
 raw.TempDir
 raw.TempFile
@@ -167,6 +172,7 @@ raw.TraceBegin
 raw.TraceEnd
 raw.TransportCancelled
 raw.TransportWait
+raw.UnixMillis
 raw.VerifyRun
 raw.WatchBegin
 raw.WatchEnd
@@ -213,10 +219,15 @@ fn ResultTypes(name text) -> text {
 		"raw.SaturatingAdd": "T", "raw.SaturatingSub": "T", "raw.WrappingAdd": "T", "raw.WrappingMul": "T", "raw.WrappingSub": "T",
 		"raw.CheckedAdd": "T,bool", "raw.CheckedMul": "T,bool", "raw.CheckedSub": "T,bool",
 		"raw.SHA256": "[]byte",
+		"raw.AcquireFileLock": "i64",
+		"raw.LookupEnv": "text,bool",
+		"raw.ReleaseFileLock": "bool",
+		"raw.SleepMillis": "bool",
+		"raw.UnixMillis": "i64",
 		"raw.JobLaunch": "i64", "raw.JobObserve": "[]i64",
 		"raw.ProcessExec": "[]byte,[]byte,i64,i64", "raw.ProcessExecControlled": "[]byte,[]byte,i64,i64",
 		"raw.CLIIn": "[]byte,bool", "raw.IORead": "[]byte,bool", "raw.ReadBytes": "[]byte,bool",
-		"raw.FileSHA256": "[]byte,i64", "raw.RandomBytes": "[]byte,i64", "raw.ReadBoundedFile": "[]byte,i64",
+		"raw.FileSHA256": "[]byte,i64", "raw.RandomBytes": "[]byte,i64", "raw.ReadFileRange": "[]byte,i64", "raw.ReadBoundedFile": "[]byte,i64",
 		"raw.CLIArgs": "[]text", "raw.ListFiles": "[]text", "raw.SortText": "[]text",
 		"raw.JSONArray": "[]text,bool", "raw.JSONObject": "[]text,bool", "raw.ListDirectory": "[]text,bool", "raw.ListTree": "[]text,bool",
 		"raw.ListTreeBounded": "[]text,i64",

@@ -1062,7 +1062,8 @@ fn freeMemo(memo i64) {
 // 21 the last test artifact (loadProgram's memo), 22 a callback's failure,
 // 23 set when that was an exception, 24 the command arguments (a list),
 // when they are not this process's, 25 C resources (a list), 26 the active HTTP server.
-fn newHostState() -> i64 { return sys.Allocate(27 * 8)}
+// Slot 27 heads the live lock list. Slot 28 is the last issued lock handle.
+fn newHostState() -> i64 { return sys.Allocate(29 * 8)}
 
 fn hostState(vm i64) -> i64 {
 	if vmGet(vm, 14) == 0 { vmSetPointer(vm, 14, newHostState())}
@@ -1264,8 +1265,8 @@ fn hostFail(vm i64, message i64) -> bool {
 // hostNumber numbers the host functions; vmLoadHosts resolves a name once
 // and hostInvoke dispatches on the number: 1-17 values, 20-56 files and
 // paths, 60-79 the process and its launch, 80-97 child processes, the
-// network, libraries and std.trace, 100-115 artifacts and tests, 116-117 detached jobs. 0 is
-// unknown.
+// network, libraries and std.trace, 100-115 artifacts and tests, 116-117
+// detached jobs and 118-122 file locks, environment and time. 0 is unknown.
 fn hostNumber(name i64) -> i64 {
 	if ! textStarts(name, "raw.") { return 0}
 	let short i64 = textPart(name, 4, vmLength(name))
@@ -1378,6 +1379,12 @@ fn hostNumber(name i64) -> i64 {
 	if vmTextIs(short, "TestFixtureRoot") { return 111}
 	if vmTextIs(short, "TestStageFixture") { return 112}
 	if vmTextIs(short, "TestWorkspaceExists") { return 113}
+	if vmTextIs(short, "AcquireFileLock") { return 118}
+	if vmTextIs(short, "LookupEnv") { return 119}
+	if vmTextIs(short, "ReleaseFileLock") { return 120}
+	if vmTextIs(short, "SleepMillis") { return 121}
+	if vmTextIs(short, "ReadFileRange") { return 123}
+	if vmTextIs(short, "UnixMillis") { return 122}
 	if vmTextIs(short, "JobLaunch") { return 116}
 	if vmTextIs(short, "JobObserve") { return 117}
 	if vmTextIs(short, "TestFail") { return 114}
@@ -1402,6 +1409,21 @@ fn hostInvoke(vm i64, entry i64, frame i64) -> bool {
 		if mayStart(vm, vmPointer(frame, 1)) { observeDetached(vmPointer(frame, 0), vmGet(frame, 2), vmPointer(report, 3))}
 		return returnPointer(frame, report)
 	}
+	if host == 118 { return returnStatus(frame, acquireFileLock(vm, vmPointer(frame, 0)))}
+	if host == 119 {
+		let key i64 = vmPointer(frame, 0)
+		let name i64 = cString(key)
+		var value i64 = native.Null()
+		if vmLength(key) > 0 && name != native.Null() && sys.Find(name, 61, vmLength(key)) == native.Null() {
+			let found i64 = sys.Getenv(name)
+			if found != native.Null() && textValid(found, sys.Length(found)) { value = textOf(found)}
+		}
+		return returnFound(frame, value, textOf(""))
+	}
+	if host == 120 { return returnTruth(frame, releaseFileLock(hostState(vm), vmGet(frame, 0)))}
+	if host == 121 { return returnTruth(frame, sys.SleepMillis(vmGet(frame, 0)))}
+	if host == 122 { return returnStatus(frame, sys.UnixMS())}
+	if host == 123 { return readRange(frame, vmPointer(frame, 0), vmWord(frame, 1), vmWord(frame, 2))}
 	return hostTest(vm, host, entry, frame)
 }
 
@@ -1547,6 +1569,39 @@ fn hostFile(vm i64, host i64, entry i64, frame i64) -> bool {
 	return returnTruth(frame, fileKind(path, true) != 0)
 }
 
+// Each live lock stores the next node, its handle, and its descriptor.
+fn acquireFileLock(vm i64, path i64) -> i64 {
+	let name i64 = cString(path)
+	if name == native.Null() || vmLength(path) == 0 { return-1}
+	let state i64 = hostState(vm)
+	let token i64 = vmGet(state, 28) + 1
+	if token <= 0 { return-5}
+	let fd i64 = sys.LockRegularFile(name)
+	if fd < 0 { return fd}
+	let node i64 = sys.Allocate(24)
+	vmSetPointer(node, 0, vmPointer(state, 27))
+	vmSet(node, 1, token)
+	vmSet(node, 2, fd)
+	vmSetPointer(state, 27, node)
+	vmSet(state, 28, token)
+	return token
+}
+
+fn releaseFileLock(state i64, token i64) -> bool {
+	var link i64 = native.PointerAdd(state, 27 * 8)
+	for native.LoadWord(link) != native.Null() {
+		let node i64 = native.LoadWord(link)
+		if vmGet(node, 1) == token {
+			native.StoreWord(link, vmPointer(node, 0))
+			let result i64 = sys.Close(vmGet(node, 2))
+			sys.Free(node)
+			return result == 0
+		}
+		link = node
+	}
+	return false
+}
+
 // openFile runs FSClose, IORead and IOWrite on a file handle.
 fn openFile(vm i64, host i64, entry i64, frame i64) -> bool {
 	let files i64 = hostList(vm, 3)
@@ -1633,6 +1688,46 @@ fn setFileMode(path i64, mode i64) -> i64 {
 	return status
 }
 
+fn openReadableRegular(path i64, name i64) -> i64 {
+	let file i64 = sys.Open(name, 2, 0)
+	if file < 0 {
+		// A socket or a link fails to open: the kind says why.
+		let kind i64 = fileKind(path, false)
+		if kind > 1 { return-3}
+		return 0 - sys.ErrorKind(file)
+	}
+	let mode i64 = openMode(file)
+	var status i64 = 0
+	if mode < 0 { status = 0 - mode
+	} else if modeKind(mode) != 1 { status = 3
+	} else if mode & 292 == 0 { status = 4}
+	if status != 0 { sys.Close(file); return 0 - status}
+	return file
+}
+
+fn readRange(frame i64, path i64, offset i64, limitWord i64) -> bool {
+	let name i64 = cString(path)
+	if native.RawLess(offset, native.Null()) || native.RawLess(limitWord, native.Null()) ||
+	native.RawLess(native.Untag(1048576), limitWord) || name == native.Null() { return returnRead(frame, name, 1)}
+	let limit i64 = native.Tag(limitWord)
+	let file i64 = openReadableRegular(path, name)
+	if file < 0 { return returnRead(frame, name, 0 - file)}
+	let data i64 = vmNewArray(limit, 1)
+	var count i64 = 0
+	var status i64 = 0
+	let position i64 = sys.SeekTo(file, offset)
+	if position < 0 { status = sys.ErrorKind(position)}
+	for status == 0 && count < limit {
+		let n i64 = sys.Read(file, native.PointerAdd(vmPointer(data, 3), count), limit - count)
+		if n == 0 { break}
+		if n > 0 { count = count + n
+		} else if ! sys.Interrupted(n) { status = sys.ErrorKind(n)}
+	}
+	if sys.Close(file) != 0 && status == 0 { status = 5}
+	vmSet(data, 0, count)
+	return returnRead(frame, data, status)
+}
+
 // readBounded reads (or digests) a regular file, never a symbolic link,
 // of at most limit bytes.
 fn readBounded(frame i64, path i64, limit i64, hash bool) -> bool {
@@ -1640,18 +1735,9 @@ fn readBounded(frame i64, path i64, limit i64, hash bool) -> bool {
 	if hash { most = 16777216}
 	let name i64 = cString(path)
 	if limit < 0 || limit > most || name == native.Null() { return returnRead(frame, name, 1)}
-	let file i64 = sys.Open(name, 2, 0)
-	if file < 0 {
-		// A socket or a link fails to open: the kind says why.
-		let kind i64 = fileKind(path, false)
-		if kind > 1 { return returnRead(frame, name, 3)}
-		return returnRead(frame, name, sys.ErrorKind(file))
-	}
-	let mode i64 = openMode(file)
+	let file i64 = openReadableRegular(path, name)
+	if file < 0 { return returnRead(frame, name, 0 - file)}
 	var status i64 = 0
-	if mode < 0 { status = 0 - mode
-	} else if modeKind(mode) != 1 { status = 3
-	} else if mode & 292 == 0 { status = 4}
 	let result i64 = newBuffer()
 	let chunk i64 = sys.Allocate(65536)
 	let state i64 = sys.Allocate(128)
@@ -2513,7 +2599,7 @@ fn launchDetached(vm i64, entry i64, frame i64) -> i64 {
 			native.StoreWord(native.PointerAdd(args, 8), "--job-supervisor")
 			let env i64 = sys.Allocate(16)
 			native.StoreWord(env, "EV_CAPABILITIES=process.exec")
-			let pid i64 = sys.SpawnSupervisor(args, env, vmGet(ends, 0), vmGet(ends, 3))
+			let pid i64 = sys.SpawnSupervisor(args, env, vmGet(ends, 0), vmGet(ends, 3), vmPointer(hostState(vm), 27))
 			sys.Free(args)
 			sys.Free(env)
 			sys.Close(vmGet(ends, 0))
@@ -3007,6 +3093,7 @@ fn endJob(state i64, handle i64, outcome i64) -> i64 {
 
 // stopJobs stops the jobs a run leaves behind.
 fn stopJobs(state i64) {
+	for vmPointer(state, 27) != native.Null() { releaseFileLock(state, vmGet(vmPointer(state, 27), 1))}
 	let jobs i64 = vmPointer(state, 4)
 	for var handle = 1; handle <= listCount(jobs); handle ++ {
 		let child i64 = listAt(jobs, handle - 1)

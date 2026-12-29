@@ -1,0 +1,94 @@
+module main
+use std.authority
+use std.cli
+use std.fs
+use std.process
+use std.text
+use std.time
+use std.trace
+
+fn probe(args[] text) -> i32 {
+	let mode = args[0]
+	if mode == "range" {
+		let offset, _ = text.ParseI64(args[2])
+		let limit, _ = text.ParseI64(args[3])
+		let bytes, status = fs.ReadRange(args[1], offset, limit)
+		if status == fs.ReadStatus.Ok{ cli.Out("ok:" + text(bytes)); return 0}
+		if len(bytes) != 0 { return 1}
+		if status == fs.ReadStatus.Missing{ cli.Out("missing")
+		} else if status == fs.ReadStatus.InvalidLimit{ cli.Out("invalid")
+		} else if status == fs.ReadStatus.NotRegular{ cli.Out("kind")
+		} else if status == fs.ReadStatus.Denied{ cli.Out("denied")
+		} else { return 2}
+		return 0
+	}
+	if mode == "now" { cli.Out(text(time.NowMS())); return 0}
+	if mode == "clock" {
+		let first = time.MonotonicMS()
+		var last i64 = first
+		for var i = 0; i < 1000; i ++ {
+			let next = time.MonotonicMS()
+			if next < last { return 1}
+			last = next
+		}
+		if ! time.SleepMS(40) { return 2}
+		cli.Out(text(time.MonotonicMS() - first))
+		return 0
+	}
+	if mode == "sleep" {
+		let ms, _ = text.ParseI64(args[1])
+		cli.Out("ready\n")
+		if time.SleepMS(ms) { cli.Out("yes")} else { cli.Out("no")}
+		return 0
+	}
+	if mode == "env" {
+		var name = args[1]
+		if name == "nul" { name = "SET\x00x"}
+		let value, ok = cli.Env(name)
+		if ok { cli.Out("set:")} else { cli.Out("unset:")}
+		cli.Out(value)
+		return 0
+	}
+	if mode == "race" { cli.Out("ready\n"); cli.In(1)}
+	let lock, status = fs.TryLock(args[1])
+	if status != fs.Status.Ok{
+		if fs.Unlock(lock) { return 2}
+		if status == fs.Status.Occupied{ cli.Out("occupied\n")
+		} else if status == fs.Status.WrongKind{ cli.Out("kind\n")
+		} else if status == fs.Status.Missing{ cli.Out("missing\n")
+		} else if status == fs.Status.Invalid{ cli.Out("invalid\n")
+		} else { return 3}
+		return 0
+	}
+	if mode == "stale" {
+		let copyOfLock = lock
+		let other, busy = fs.TryLock(args[1])
+		if busy != fs.Status.Occupied || fs.Unlock(other) || ! fs.Unlock(lock) { return 4}
+		let fresh, acquired = fs.TryLock(args[1])
+		if acquired != fs.Status.Ok || fs.Unlock(copyOfLock) { return 5}
+		let again, stillBusy = fs.TryLock(args[1])
+		if stillBusy != fs.Status.Occupied || fs.Unlock(again) || ! fs.Unlock(fresh) { return 6}
+	}
+	if mode == "launch" {
+		let grant, ok = authority.Request(trace.SystemScope.ProcessExec)
+		if ! ok { return 7}
+		let started = process.Launch(grant, process.Job{ Folder: args[2], Directory: "/", Executable: "/bin/sleep",
+			Args: [] text { "3"}, LimitMS: 5000, OutputBytes: 4096})
+		if started != process.JobStart.Started{ return 8}
+	}
+	cli.Out("locked\n")
+	if mode == "hold" { cli.In(1)}
+	if mode == "trap" { cli.Out(args[len(args)])}
+	if mode == "exit" { cli.Exit(23)}
+	if mode == "race" {
+		let limit = time.MonotonicMS() + 5000
+		for ! raw.Exists("release") && time.MonotonicMS() < limit { time.SleepMS(2)}
+		if ! raw.Exists("release") { return 9}
+	}
+	return 0
+}
+
+fn main() -> i32 {
+	cli.Exit(probe(cli.Args()))
+	return 0
+}

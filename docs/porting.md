@@ -81,12 +81,13 @@ Path buffers hold 4,096 bytes.
 
 ### Time
 
-All times are in nanoseconds.
+Clock readings below are in nanoseconds. The wait functions name their units.
 
 | Function | Result |
 | --- | --- |
 | `Uptime()` | A clock that stops while the system sleeps, for timeouts |
 | `Monotonic()` | A clock that includes sleep |
+| `SleepMillis(ms)` | Wait against the sleep-inclusive monotonic clock. Recheck the deadline after interrupted or short waits. Accept 0 through 86,400,000 milliseconds. |
 | `Precise()` | The cheapest fine clock, for measurements |
 | `SleepMicros(count)` | Waits |
 
@@ -96,6 +97,8 @@ All times are in nanoseconds.
 | --- | --- |
 | `Read(file, at, count)`, `Write(file, at, count)`, `Close(file)`, `Rewind(file)` | Stream operations |
 | `Open(path, way, mode)`, `OpenAt(directory, path, way, mode)` | Opens a file one of ten ways; see `openFlags` |
+| `SeekTo(file, offset)` | Seek an open file to an absolute 64-bit byte offset. Range reads stop at EOF or the requested byte count. |
+| `LockRegularFile(path)` | Open without truncating, blocking on special files or following a final link. Create with mode 0600. Take an exclusive nonblocking lock and verify the device, inode and kind against the path. Return a close-on-exec descriptor or a negated filesystem status. Closing the descriptor releases the lock. |
 | `SetMode(file, mode)` | Permission bits |
 | `Stat(file, block)`, `StatPath(path, follow, block)` | Ten words: mode, size, links, device, file number, and modification and creation times |
 | `Allowed(path, way)` | Whether this process may read, write or execute |
@@ -123,7 +126,7 @@ every output that way.
 | `Pipe(block)` | A pipe's two ends |
 | `PreparePipeWriter(file)` | Enable nonblocking writes and suppress SIGPIPE on this descriptor |
 | `Spawn(arguments, environment, directory, input, output, diagnostic, blocked)` | Starts a program in a process group of its own |
-| `SpawnSupervisor(arguments, environment, input, output)`, `DetachOwner()` | Start a fresh session with default signals and a closed descriptor table, then orphan its owner and reap the intermediate child |
+| `SpawnSupervisor(arguments, environment, input, output, locks)`, `DetachOwner()` | Close the listed lock descriptors and start a fresh session with default signals and a closed descriptor table, then orphan its owner and reap the intermediate child |
 | `ForkJob(args, env, directory, output, diagnostic, gate)`, `ReleaseJob(gate, run)` | Start a group leader, then authorize exec after its identity is durable. Owner death before release closes the gate |
 | `StatIn(directory, name, block)` | Inspect a directory entry without following its final symlink or opening a descriptor |
 | `JobLock(fd, set)` | Set an exclusive POSIX record lock or query its owner without acquiring it |

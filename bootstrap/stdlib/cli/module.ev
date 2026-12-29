@@ -22,3 +22,7 @@ fn Err(value text) {
 fn Exit(status i32) {
 	raw.CLIExit(status)
 }
+
+fn Env(name text) -> (text, bool) {
+	return raw.LookupEnv(name)
+}

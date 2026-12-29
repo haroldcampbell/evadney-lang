@@ -78,6 +78,7 @@ bootstrap/stdlib/task/module.ev -> user-artifacts
 bootstrap/stdlib/syntax/module.ev -> compiler.evb,toolchain.evb,user-artifacts
 bootstrap/stdlib/test/module.ev -> compiler.evb,toolchain.evb,user-artifacts
 bootstrap/stdlib/text/module.ev -> compiler.evb,toolchain.evb,user-artifacts
+bootstrap/stdlib/time/module.ev -> user-artifacts
 bootstrap/stdlib/trace/module.ev -> toolchain.evb,user-artifacts
 bootstrap/stdlib/wire/module.ev -> compiler.evb,toolchain.evb,user-artifacts
 bootstrap/stdlib/yaml/module.ev -> toolchain.evb,user-artifacts

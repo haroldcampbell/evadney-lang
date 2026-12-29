@@ -1,3 +1,4 @@
+raw.AcquireFileLock
 raw.AppendBytes
 raw.AppendText
 raw.ArtifactCall
@@ -50,6 +51,7 @@ raw.ListDirectory
 raw.ListFiles
 raw.ListTree
 raw.ListTreeBounded
+raw.LookupEnv
 raw.Mkdir
 raw.MkdirAll
 raw.Mode
@@ -72,7 +74,9 @@ raw.PublishFile
 raw.RandomBytes
 raw.ReadBoundedFile
 raw.ReadBytes
+raw.ReadFileRange
 raw.ReadText
+raw.ReleaseFileLock
 raw.Remove
 raw.RemoveAll
 raw.RemoveEntry
@@ -86,6 +90,7 @@ raw.SQLiteConnectionOpen
 raw.SQLiteResourceCounts
 raw.SQLiteStatementExec
 raw.SQLiteStatementQueryText
+raw.SleepMillis
 raw.SortText
 raw.TempDir
 raw.TempFile
@@ -106,6 +111,7 @@ raw.TraceBegin
 raw.TraceEnd
 raw.TransportCancelled
 raw.TransportWait
+raw.UnixMillis
 raw.VerifyRun
 raw.WatchBegin
 raw.WatchEnd

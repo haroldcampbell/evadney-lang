@@ -1,0 +1,47 @@
+module main
+use std.authority
+use std.cli
+use std.trace
+use std.process
+
+fn main() -> i32 {
+	let grant, ok = authority.Request(trace.SystemScope.ProcessExec)
+	if ! ok { return 1}
+	var input[] byte = make([] byte, 1048576)
+	input[0] = 42
+	input[len(input) - 1] = 255
+	var request process.Request = process.Request{ Executable: "/usr/bin/perl", Directory: "/",
+		Args: [] text { "-e", "die unless -p STDIN; while(sysread STDIN,$b,8192){print $b}"},
+		TimeoutMS: 4000, Stdout: process.StreamMode.Capture, StdoutBytes: 1048576}
+	let sleeper process.Request = process.Request{ Executable: "/bin/sleep", Directory: "/", Args: [] text { "30"}, TimeoutMS: 40000}
+	let handles[] process.Handle = [] process.Handle{ process.Handle{}}
+	let calls[] i64 = [] i64 { 0}
+	let echo process.Result = process.RunControlled(grant, request, input, fn() -> bool {
+		calls[0] ++
+		if calls[0] == 1 {
+			let handle, obs = process.Start(grant, sleeper)
+			handles[0] = handle
+			return obs.State != process.AsyncState.Pending
+		}
+		return false
+	})
+	let second process.Observation = process.Cancel(handles[0])
+	if second.Result.Outcome != process.Outcome.Cancelled || echo.Outcome != process.Outcome.Exited ||
+	echo.ExitCode != 0 || text(echo.Stdout) != text(input) { cli.Err("echo or EOF\n"); return 2}
+	request.Args = [] text { "-e", "$|=1; print 'x' x 262144; local $/; exit(length(<STDIN>) == 1048576 ? 0 : 1)"}
+	let burst process.Result = process.RunControlled(grant, request, input, fn() -> bool { return false})
+	if burst.Outcome != process.Outcome.Exited || burst.ExitCode != 0 || len(burst.Stdout) != 262144 { return 3}
+	request.Args = [] text { "-e", "close STDIN; exit 7"}
+	let early process.Result = process.RunControlled(grant, request, input, fn() -> bool { return false})
+	if early.Outcome != process.Outcome.Exited || early.ExitCode != 7 { return 4}
+	var blocked process.Request = sleeper
+	blocked.TimeoutMS = 200
+	let timeout process.Result = process.RunControlled(grant, blocked, input, fn() -> bool { return false})
+	if timeout.Outcome != process.Outcome.TimedOut{ return 5}
+	calls[0] = 0
+	let stopped process.Result = process.RunControlled(grant, blocked, input, fn() -> bool { calls[0] ++; return calls[0] >= 2})
+	if stopped.Outcome != process.Outcome.Cancelled{ return 6}
+	cli.Out("ok")
+	cli.Exit(0)
+	return 0
+}

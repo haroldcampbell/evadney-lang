@@ -2321,7 +2321,7 @@ fn startRequest(vm i64, entry i64, frame i64, input i64, blocked i64) -> i64 {
 	let arguments i64 = cStrings(cString(fieldWord(vm, entry, frame, 0, "Executable")), fieldWord(vm, entry, frame, 0, "Args"))
 	let environment i64 = cStrings(native.Null(), fieldWord(vm, entry, frame, 0, "Environment"))
 	let directory i64 = cString(fieldWord(vm, entry, frame, 0, "Directory"))
-	let poll i64 = sys.Allocate(16)
+	let poll i64 = sys.Allocate(24)
 	let child i64 = startChild(arguments, environment, directory, input, fieldNumber(vm, entry, frame, 0, "Stdout"),
 	fieldNumber(vm, entry, frame, 0, "Stderr"), blocked, poll, 0)
 	if child == native.Null() { sys.Free(poll)
@@ -2355,12 +2355,25 @@ fn runRequest(vm i64, entry i64, frame i64, controlled bool) -> bool {
 	if ! mayStart(vm, vmPointer(frame, 1)) { return returnProcess(frame, native.Null(), 0, 1)}
 	if ! requestValid(vm, entry, frame) { return returnProcess(frame, native.Null(), 0, 0)}
 	var input i64 =-1
-	if controlled {
-		if dataLength(frame, 2) > 1048576 { return returnProcess(frame, native.Null(), 0, 0)}
-		if dataLength(frame, 2) > 0 {
-			input = inputFile(dataAt(entry, frame, 2), dataLength(frame, 2))
-			if input < 0 { return returnProcess(frame, native.Null(), 0, 2)}
+	var writer i64 =-1
+	var count i64 = 0
+	var sent i64 = 0
+	var bytes i64 = native.Null()
+	if controlled { count = dataLength(frame, 2)}
+	if count > 1048576 { return returnProcess(frame, native.Null(), 0, 0)}
+	if count > 0 {
+		let ends i64 = sys.Allocate(16)
+		if sys.Pipe(ends) != 0 { sys.Free(ends); return returnProcess(frame, native.Null(), 0, 2)}
+		input = vmGet(ends, 0)
+		writer = vmGet(ends, 1)
+		sys.Free(ends)
+		if ! sys.PreparePipeWriter(writer) {
+			sys.Close(input)
+			sys.Close(writer)
+			return returnProcess(frame, native.Null(), 0, 2)
 		}
+		bytes = sys.Allocate(count)
+		sys.Copy(bytes, dataAt(entry, frame, 2), count)
 	}
 	let before i64 = sys.BlockSignals(stopSignals())
 	let child i64 = startRequest(vm, entry, frame, input, before)
@@ -2383,9 +2396,24 @@ fn runRequest(vm i64, entry i64, frame i64, controlled bool) -> bool {
 		if outcome == 0 {
 			var delay i64 = left
 			if delay > 20 { delay = 20}
-			outcome = pollOutcome(pollChild(child, delay))
+			if writer < 0 { outcome = pollOutcome(pollChild(child, delay))
+			} else {
+				let poll i64 = vmPointer(child, 3)
+				sys.SetPollOutput(poll, 2, writer)
+				let ready i64 = sys.Poll(poll, 3, delay)
+				if ready < 0 && ! sys.Interrupted(ready) { outcome = 7}
+				if ready > 0 { outcome = pollOutcome(readChild(child))}
+				if ready > 0 && outcome == 0 && sys.PollReady(poll, 2) {
+					let written i64 = sys.Write(writer, native.PointerAdd(bytes, sent), count - sent)
+					if written > 0 { sent += written}
+					if written == - 32 || sent == count { sys.Close(writer); writer =-1
+					} else if written <= 0 && ! sys.WouldBlock(written) && ! sys.Interrupted(written) { outcome = 7}
+				}
+			}
 		}
 	}
+	if writer >= 0 { sys.Close(writer)}
+	sys.Free(bytes)
 	var status i64 = 0
 	if outcome == 3 { status = vmGet(child, 9)}
 	if outcome == 4 { status = vmGet(child, 10)}

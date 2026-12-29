@@ -1,0 +1,36 @@
+module m87Authorization
+use std.test
+use fixture_support
+
+fn authorization(mode text) {
+	fixture_support.Stage("m87-long-jobs", "fixture")
+	fixture_support.Run([] text { "build", "-o", "fixture/client.evb", "fixture/client.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "driver.evb", "fixture/driver.ev"}, 0)
+	let result test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "run", "driver.evb", "--", raw.TestFixtureRoot(".") + "/fixture", mode},
+		Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	fixture_support.Require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 0, mode + ": " + result.Stderr)
+	if result.Stdout != "" { raw.CLIOut(result.Stdout)}
+}
+
+fn TestM87Case8701Header() { authorization("8701")}
+
+fn TestM87Case8702Privacy() { authorization("8702")}
+
+fn TestM87Case8703Host() { authorization("8703")}
+
+fn TestM87Case8704Redirect() { authorization("8704")}
+
+fn TestM87Case8705Validation() { authorization("8705")}
+
+fn TestM87Case8706Body() { authorization("8706")}
+
+fn TestM87Case8707Compatibility() { authorization("8707")}
+
+fn TestM87Case8708ControlledInput() {
+	fixture_support.Stage("m87-long-jobs/pipe.ev", "pipe.ev")
+	fixture_support.Run([] text { "build", "-o", "pipe.evb", "pipe.ev"}, 0)
+	let result test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "run", "pipe.evb"},
+		Environment: [] text { "EV_CAPABILITIES=process.exec", "EV_VM_GC=stress", "TMPDIR=/dev/null"}})
+	fixture_support.Require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 0 && result.Stdout == "ok",
+	"pipe probe " + text(result.ExitStatus) + ": " + result.Stderr)
+}

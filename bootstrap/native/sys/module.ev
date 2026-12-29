@@ -345,6 +345,11 @@ fn Pipe(block i64) -> i64 {
 	return status
 }
 
+// PreparePipeWriter keeps writes bounded and makes a closed reader return EPIPE.
+fn PreparePipeWriter(file i64) -> bool {
+	return setNonblocking(file) && number(native.Call3(function(90, "__fcntl"), native.Untag(file), native.Untag(73), native.Untag(1))) == 0
+}
+
 // Spawn starts arguments[0] with arguments and environment (each an array
 // of C strings ending with a zero word) in directory (Null: this one).
 // input, output and diagnostic are the child's standard streams: a

@@ -121,6 +121,7 @@ every output that way.
 | `DefaultSignal(signal)`, `Raise(signal)` | Restores default handling; signals this process |
 | `Kill(process, signal)`, `StopSignal()` | Signals a process, or its group when negative; the signal that suspends |
 | `Pipe(block)` | A pipe's two ends |
+| `PreparePipeWriter(file)` | Enable nonblocking writes and suppress SIGPIPE on this descriptor |
 | `Spawn(arguments, environment, directory, input, output, diagnostic, blocked)` | Starts a program in a process group of its own |
 | `Wait(process, block, result)` | A child's end: exit status, signal and peak memory |
 | `Children(process, block, capacity)` | A process's children |

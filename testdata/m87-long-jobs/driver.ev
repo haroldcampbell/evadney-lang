@@ -1,0 +1,19 @@
+module main
+use std.authority
+use std.cli
+use std.process
+use std.trace
+
+fn main() -> i32 {
+	let args[] text = cli.Args()
+	let grant, ok = authority.Request(trace.SystemScope.ProcessExec)
+	if ! ok { return 1}
+	let result process.Result = process.Run(grant, process.Request{ Executable: "/usr/bin/python3", Directory: args[0],
+		Args: [] text { "-I", "probe.py", args[1]}, TimeoutMS: 60000,
+		Stdout: process.StreamMode.Capture, Stderr: process.StreamMode.Capture, StdoutBytes: 4096, StderrBytes: 8192})
+	cli.Out(text(result.Stdout))
+	cli.Err(text(result.Stderr))
+	if result.Outcome != process.Outcome.Exited{ return 2}
+	cli.Exit(result.ExitCode)
+	return result.ExitCode
+}

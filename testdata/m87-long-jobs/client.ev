@@ -1,0 +1,38 @@
+module main
+use std.authority
+use std.cli
+use std.http
+use std.trace
+
+@trace_root
+fn main() -> i32 {
+	let args[] text = cli.Args()
+	let grant, ok = authority.Request(trace.SystemScope.Network)
+	if ! ok { return 1}
+	let token, read = cli.In(8192)
+	if ! read { return 2}
+	var request http.ClientRequest = http.ClientRequest{ URL: args[1], Method: args[2], ConnectMS: 1500, TimeoutMS: 5000, MaxResponseBytes: 65536}
+	request.Authorization = text(token)
+	let mode text = args[0]
+	if mode == "header" { request.Headers = [] http.Header{ http.Header{ Name: "aUtHoRiZaTiOn", Value: "x"}}}
+	if mode == "body" || mode == "large" {
+		var size i64 = 32768
+		if mode == "large" { size ++}
+		var body[] byte = make([] byte, size)
+		for var i = 0; i < size; i ++ { body[i] = byte(1 + i % 255)}
+		body[0] = '@'
+		request.Body = body
+	}
+	if mode == "zero" { request.Body = [] byte { 65, 0}}
+	if mode == "redirects" { request.MaxRedirects = 1}
+	if mode == "limit" { request.MaxResponseBytes = 1}
+	if mode == "private" { request.Body = [] byte("private request body")}
+	let answer http.ClientResult = http.Fetch(grant, request)
+	if answer.Outcome == http.ClientOutcome.Invalid{ cli.Out("invalid"); return 0}
+	if answer.Outcome == http.ClientOutcome.RedirectLimit{ cli.Out("redirect-limit"); return 0}
+	if answer.Outcome == http.ClientOutcome.ResponseLimit{ cli.Out("response-limit"); return 0}
+	if answer.Outcome == http.ClientOutcome.TransportFailure{ cli.Out("transport"); return 0}
+	if answer.Outcome != http.ClientOutcome.Completed{ return 3}
+	cli.Out(text(answer.Status) + " " + text(answer.Body))
+	return 0
+}

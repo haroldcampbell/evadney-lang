@@ -541,9 +541,14 @@ type ClientOutcome enum {
 	TransportFailure
 }
 
+// ClientRequest is one request. Authorization, when set, is the value of that
+// header: it is sent only over HTTPS or to this machine, never after a
+// redirect, and other programs cannot see it. Other headers are visible in
+// the process list, so they must not hold secrets.
 type ClientRequest struct {
 	URL text
 	Method text
+	Authorization text
 	Headers[] Header
 	Body[] byte
 	ConnectMS i64
@@ -572,6 +577,23 @@ fn clientText(value text) -> bool {
 	text.Index(value, "\n") < 0 && text.Index(value, "\r") < 0
 }
 
+fn loopbackHost(address text) -> bool {
+	var end i64 = 0
+	if text.HasPrefix(address, "[") {
+		end = text.Index(address, "]") + 1
+	} else {
+		for end < len(address) && address[end] != ':' { end ++}
+	}
+	if end < len(address) {
+		if address[end] != ':' { return false}
+		for var i = end + 1; i < len(address); i ++ {
+			if address[i] < '0' || address[i] > '9' { return false}
+		}
+	}
+	let host, ok = text.LowerASCII(address[: end])
+	return ok && (host == "127.0.0.1" || host == "localhost" || host == "[::1]")
+}
+
 fn validClientRequest(request ClientRequest) -> bool {
 	if ! clientText(request.URL) || len(request.URL) > 4096 || ! supportedMethod(request.Method) { return false}
 	if ! text.HasPrefix(request.URL, "https://") && ! text.HasPrefix(request.URL, "http://") { return false}
@@ -581,6 +603,17 @@ fn validClientRequest(request ClientRequest) -> bool {
 	for end < len(address) && address[end] != '/' && address[end] != '?' && address[end] != '#' { end ++}
 	let host text = address[: end]
 	if host == "" || text.Index(host, "@") >= 0 { return false}
+	if request.Authorization != "" {
+		if request.MaxRedirects != 0 || len(request.Authorization) > 4096 ||
+		! text.ValidUTF8(request.Authorization) || len(request.Body) > 32768 { return false}
+		if text.HasPrefix(request.URL, "http://") && ! loopbackHost(host) { return false}
+		// curl drops a blank header, which would send the request unsigned.
+		if request.Authorization[0] == ' ' || request.Authorization[len(request.Authorization) - 1] == ' ' { return false}
+		for var i = 0; i < len(request.Authorization); i ++ {
+			if request.Authorization[i] < 32 || request.Authorization[i] == 127 { return false}
+		}
+		for var i = 0; i < len(request.Body); i ++ { if request.Body[i] == 0 { return false}}
+	}
 	if request.TimeoutMS <= 0 || request.TimeoutMS > 300000 ||
 	request.ConnectMS <= 0 || request.ConnectMS > request.TimeoutMS{ return false}
 	if request.MaxRedirects < 0 || request.MaxRedirects > 8 { return false}
@@ -610,19 +643,57 @@ fn clientArguments(request ClientRequest) -> [] text {
 	var items[] text = [] text { "--disable", "--silent", "--show-error", "--globoff",
 		"--noproxy", "*", "--proto", "=http,https", "--proto-redir", redirectProtocols,
 		"--request", request.Method, "--connect-timeout", seconds(request.ConnectMS),
-		"--max-time", seconds(request.TimeoutMS), "--location", "--max-redirs", text.FormatInt(request.MaxRedirects),
+		"--max-time", seconds(request.TimeoutMS)}
+	if request.Authorization == "" {
+		items = append(items, "--location")
+		items = append(items, "--max-redirs")
+		items = append(items, text.FormatInt(request.MaxRedirects))
+	} else {
+		items = append(items, "--config")
+		items = append(items, "-")
+	}
+	let limits[] text = [] text {
 		"--max-filesize", text.FormatInt(request.MaxResponseBytes), "--write-out", "%{http_code}"}
+	for var i = 0; i < len(limits); i ++ { items = append(items, limits[i])}
 	for var i = 0; i < len(request.Headers); i ++ {
 		let header Header = request.Headers[i]
 		items = append(items, "--header")
 		items = append(items, header.Name + ": " + header.Value)
 	}
-	if len(request.Body) > 0 {
+	if request.Authorization == "" && len(request.Body) > 0 {
 		items = append(items, "--data-binary")
 		items = append(items, "@-")
 	}
 	items = append(items, "--url")
 	return append(items, request.URL)
+}
+
+fn configValue(prefix mut []byte, value[] byte) -> [] byte {
+	var output[] byte = prefix
+	for var i = 0; i < len(value); i ++ {
+		let item byte = value[i]
+		var escaped byte = item
+		if item == 9 { escaped = 't'
+		} else if item == 10 { escaped = 'n'
+		} else if item == 13 { escaped = 'r'
+		} else if item == 11 { escaped = 'v'}
+		if escaped != item || item == '\\' || item == '"' { output = append(output, '\\')}
+		output = append(output, escaped)
+	}
+	output = append(output, '"')
+	return append(output, '\n')
+}
+
+fn clientInput(request ClientRequest) -> [] byte {
+	if request.Authorization == "" { return request.Body}
+	var output[] byte = [] byte("header = \"Authorization: ")
+	output = configValue(mut output, [] byte(request.Authorization))
+	if len(request.Body) > 0 {
+		let prefix text = "data-raw = \""
+		for var i = 0; i < len(prefix); i ++ { output = append(output, prefix[i])}
+		output = configValue(mut output, request.Body)
+	}
+	return output
 }
 
 fn Fetch(capability authority.Capability, request ClientRequest) -> ClientResult{
@@ -634,7 +705,7 @@ fn Fetch(capability authority.Capability, request ClientRequest) -> ClientResult
 		Args: clientArguments(request), Environment: [] text {}, TimeoutMS: request.TimeoutMS,
 		Stdout: process.StreamMode.Capture, Stderr: process.StreamMode.Capture,
 		StdoutBytes: request.MaxResponseBytes + 3, StderrBytes: 4096}
-	let result process.Result = process.RunControlled(grant, settings, request.Body, fn() -> bool { return false})
+	let result process.Result = process.RunControlled(grant, settings, clientInput(request), fn() -> bool { return false})
 	if result.Outcome == process.Outcome.TimedOut{ return clientFailure(ClientOutcome.Deadline)}
 	if result.Outcome == process.Outcome.OutputLimit{ return clientFailure(ClientOutcome.ResponseLimit)}
 	if result.Outcome != process.Outcome.Exited{ return clientFailure(ClientOutcome.TransportFailure)}

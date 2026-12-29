@@ -155,7 +155,7 @@ fn TestM63IncrementalCache() {
 fn TestM63SharedBodiesAndDeterministicABF() {
 	test.Assert(test.StageFixture("m63/634-shared-bodies", "bodies"))
 	command([] text { "build", "-o", "braces.evb", "bodies/main.ev"}, [] text { "EV_COMPILER_CACHE"}, 0)
-	require(digest("braces.evb") == "34253976de6de0675aff94cd5bf61e1cf154e6e0c4bd84261a17d278d13e9ed8", "ABF v3 digest " + digest("braces.evb"))
+	require(digest("braces.evb") == "24f2a458e981570a95d88b89f2d4b67ae82dea274c4d5ac5ec1e24cc53d3ddca", "ABF v3 digest " + digest("braces.evb"))
 	test.Assert(command([] text { "run", "braces.evb"}, [] text {}, 0).Stdout == "42\n")
 	command([] text { "build", "-o", "closure.evb", "bodies/closure.ev"}, [] text { "EV_COMPILER_TRACE=closure.jsonl"}, 0)
 	trace("closure", "\"body_parses\":2,")
@@ -208,6 +208,12 @@ fn TestM90Case9003ExecutableEntryParity() {
 			test.Assert(!test.WorkspaceExists("entry.evb"))
 		}
 	}
+	require(raw.AtomicWrite("lib.ev", [] byte("module library\nfn Helper() -> i32 { return 1 }")), "write library")
+	let libraryCheck = command([] text { "check", "lib.ev"}, [] text {}, 1)
+	let libraryBuild = command([] text { "build", "-o", "lib.evb", "lib.ev"}, [] text {}, 1)
+	require(libraryCheck.Stderr == libraryBuild.Stderr, libraryCheck.Stderr)
+	command([] text { "check", "--library", "lib.ev"}, [] text {}, 0)
+	test.Assert(!test.WorkspaceExists("lib.evb"))
 	test.Assert(test.StageFixture("m38/3814/dependency", "dep"))
 	let env = [] text { "EV_COMPILER_CACHE=dep-cache"}
 	for var attempt = 0; attempt < 2; attempt ++ {
@@ -216,6 +222,16 @@ fn TestM90Case9003ExecutableEntryParity() {
 		require(checked.Stderr == built.Stderr, built.Stderr)
 		test.Assert(raw.Remove("dep.evb"))
 	}
+	test.Assert(test.StageFixture("m27/deny-store.json", "deny.json"))
+	for var attempt = 0; attempt < 2; attempt ++ {
+		let checked = command([] text { "check", "--scope-policy", "deny.json", "dep/app/src/main.ev"}, env, 1)
+		let built = command([] text { "build", "--scope-policy", "deny.json", "-o", "dep.evb", "dep/app/src/main.ev"}, env, 1)
+		require(checked.Stderr == built.Stderr && raw.TextContains(checked.Stderr, "EV106"), checked.Stderr)
+		test.Assert(!test.WorkspaceExists("dep.evb"))
+	}
+	let lockedCheck = command([] text { "check", "--locked", "dep/app"}, env, 1)
+	let lockedBuild = command([] text { "build", "--locked", "-o", "dep.evb", "dep/app"}, env, 1)
+	require(lockedCheck.Stderr == lockedBuild.Stderr, lockedCheck.Stderr)
 	require(raw.MkdirAll("dep/app/src/extra", 493), "create sibling module")
 	require(raw.AtomicWrite("dep/app/src/extra/module.ev", [] byte("module extra\nfn Broken() -> i32 { return \"invalid\" }")), "write sibling module")
 	let siblingCheck = command([] text { "check", "dep/app"}, env, 1)
@@ -269,6 +285,9 @@ fn TestM90Case9002AbsentVariants() {
 	command([] text { "check", "variants.ev"}, [] text {}, 0)
 	command([] text { "build", "-o", "variants.evb", "variants.ev"}, [] text {}, 0)
 	test.Assert(command([] text { "run", "variants.evb"}, [] text {}, 0).Stdout == "0\n")
+	test.Assert(test.StageFixture("m90/9002-backed-comparison.ev", "backing.ev"))
+	command([] text { "build", "-o", "backing.evb", "backing.ev"}, [] text {}, 0)
+	test.Assert(command([] text { "run", "backing.evb"}, [] text {}, 0).Stdout == "0\n")
 }
 
 fn TestM90Case9004FrozenTargets() {

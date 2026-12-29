@@ -567,6 +567,7 @@ fn TestBug028HandlerLimitDuringShutdown() { timeoutServer("handler-first")}
 fn timeoutServer(mode text) { timeoutFixture("m86-http-server", mode)}
 
 fn TestM90Case9021NonPollingHandler() { timeoutFixture("m90", "cpu")}
+fn TestM90Case9021PartialPipeRead() { timeoutFixture("m90", "input")}
 fn TestM90Case9021BlockingProcess() { timeoutFixture("m90", "native")}
 fn TestM90Case9022SignalTerm() { timeoutFixture("m90", "term")}
 fn TestM90Case9022SignalInt() { timeoutFixture("m90", "int")}

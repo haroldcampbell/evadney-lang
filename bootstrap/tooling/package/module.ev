@@ -691,18 +691,23 @@ fn buildLockedPackageWithOptions(requestedRoot text, file text, replaced text, o
 	}
 	let sourceRoot text = packageSourceRoot(rootPackage)
 	options.SourceRoot = sourceRoot
-	if file == "*" { return compileModules(rootPackage, sourceRoot, mut policies, mut options, compileSource)}
+	let mainFile text = common.SourceFile(raw.PathJoin(sourceRoot, "main"))
+	if file == "*" && rootPackage.RootModule != "main" && ! raw.IsRegular(mainFile) {
+		return compileModules(rootPackage, sourceRoot, mut policies, scopePolicy, mut options, compileSource)
+	}
+	let directoryEntry bool = file == "" || file == "*"
 	var entry text = file
-	if entry == "" { entry = common.SourceFile(raw.PathJoin(sourceRoot, "main"))}
+	if directoryEntry { entry = mainFile}
 	if ! raw.IsRegular(entry) {
 		cli.Err(root + ":1:1: EV104: expected src/main.ev with an executable main declaration\n")
 		return 1
 	}
-	let validateModules bool = file == "" && output != "" && len(rootPackage.Files) > 1
+	let validateModules bool = directoryEntry && len(rootPackage.Files) > 1
 	if validateModules {
-		let checked i64 = compileModules(rootPackage, sourceRoot, mut policies, mut options, compileSource)
+		let checked i64 = compileModules(rootPackage, sourceRoot, mut policies, scopePolicy, mut options, compileSource)
 		if checked != 0 { return checked}
 	}
+	if directoryEntry { options.ExecutableFile = true}
 	let status, updated = compileSource(entry, output, mut policies, scopePolicy, options)
 	if ! validateModules { options.Advice = updated.Advice}
 	return status
@@ -711,7 +716,7 @@ fn buildLockedPackageWithOptions(requestedRoot text, file text, replaced text, o
 // compileModules compiles one file of each module, so a library without
 // main.ev and modules that nothing imports are checked too. A file brings
 // the rest of its module with it. The first failure ends the check.
-fn compileModules(data PackageData, sourceRoot text, policies mut []frontend.PackagePolicy, options mut frontend.BuildOptions, compileSource CompileSource) -> i64 {
+fn compileModules(data PackageData, sourceRoot text, policies mut []frontend.PackagePolicy, policy text, options mut frontend.BuildOptions, compileSource CompileSource) -> i64 {
 	let seen map[text] bool = make(map[text] bool)
 	// Each compile reports the advice for the modules it loads; keep one copy.
 	var advice[] diagnostics.Advisory = [] diagnostics.Advisory{}
@@ -722,7 +727,7 @@ fn compileModules(data PackageData, sourceRoot text, policies mut []frontend.Pac
 		if seen[module]{ continue}
 		seen[module] = true
 		options.Advice = [] diagnostics.Advisory{}
-		let status, updated = compileSource(raw.PathJoin(sourceRoot, data.Files[index]), "", mut policies, "", options)
+		let status, updated = compileSource(raw.PathJoin(sourceRoot, data.Files[index]), "", mut policies, policy, options)
 		if status != 0 { return status}
 		for var item = 0; item < len(updated.Advice); item ++ {
 			let key text = updated.Advice[item].Path + "\x00" + raw.Decimal(updated.Advice[item].Start) + "\x00" + updated.Advice[item].Kind
@@ -863,15 +868,33 @@ fn ShellWord(value text) -> text {
 	return result + "'"
 }
 
-// CheckCommand checks a package folder, or with --hints a file. The compiler
-// checks a file without --hints itself.
-fn CheckCommand(args[] text, compileSource CompileSource, checkHintsOn fn(text) -> i64, checkHintsOff fn(text) -> i64) -> i64 {
+fn CheckCommand(args[] text, compileSource CompileSource) -> i64 {
 	var hints bool = true
 	var input text = ""
+	var policy text = ""
+	var cache text = ""
+	var locked bool = false
+	var offline bool = false
+	var library bool = false
 	var index i64 = 0
 	for index < len(args) {
 		if args[index] == "--hints" && index + 1 < len(args) && (args[index + 1] == "on" || args[index + 1] == "off") {
 			hints = args[index + 1] == "on"
+			index += 2
+		} else if args[index] == "--scope-policy" && index + 1 < len(args) && policy == "" {
+			policy = args[index + 1]
+			index += 2
+		} else if args[index] == "--library" {
+			library = true
+			index ++
+		} else if args[index] == "--locked" {
+			locked = true
+			index ++
+		} else if args[index] == "--offline" {
+			offline = true
+			index ++
+		} else if args[index] == "--cache" && index + 1 < len(args) && cache == "" {
+			cache = args[index + 1]
 			index += 2
 		} else if input == "" && args[index] != "" && args[index][0] != '-' {
 			input = args[index]
@@ -881,12 +904,20 @@ fn CheckCommand(args[] text, compileSource CompileSource, checkHintsOn fn(text) 
 		}
 	}
 	if input == "" { return common.Operational("usage", "ev check [--hints on|off] INPUT")}
-	if ! raw.IsDir(input) {
-		if hints { return checkHintsOn(input)}
-		return checkHintsOff(input)
+	var options frontend.BuildOptions = frontend.BuildOptions{ Hints: hints, Library: library}
+	var status i64 = 0
+	if raw.IsDir(input) {
+		if library { return common.Operational("usage", "ev check --library requires a source file")}
+		status = buildLockedPackageWithOptions(input, "*", "", "", cache, locked || offline, locked, policy, mut options, compileSource)
+	} else {
+		options.ExecutableFile = !library
+		let folder text = fileDependencyRoot(input)
+		if folder == "" {
+			status, options = compileSource(input, "", mut []frontend.PackagePolicy{}, policy, options)
+		} else {
+			status = buildLockedPackageWithOptions(folder, canonicalRoot(input), "", "", cache, locked || offline, locked, policy, mut options, compileSource)
+		}
 	}
-	var options frontend.BuildOptions = frontend.BuildOptions{ Hints: hints}
-	let status i64 = buildLockedPackageWithOptions(input, "*", "", "", "", false, false, "", mut options, compileSource)
 	if status == 0 { emitBuildAdvice(options)}
 	return status
 }

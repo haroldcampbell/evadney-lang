@@ -29,6 +29,7 @@ def read(sock):
 
 
 pid = None
+fifo = None
 try:
     end = time.monotonic() + 4
     while True:
@@ -39,7 +40,11 @@ try:
         except (ConnectionRefusedError, FileNotFoundError):
             assert time.monotonic() < end
             time.sleep(.005)
-    path = mode if mode in ("stream", "native", "local") else "cpu"
+    path = mode if mode in ("stream", "native", "local", "input") else "cpu"
+    if mode == "input":
+        os.mkfifo(root / "input")
+        fifo = os.open(root / "input", os.O_RDWR | os.O_NONBLOCK)
+        os.write(fifo, b"x")
     if mode == "nested":
         with socket.socket() as spare:
             spare.bind(("127.0.0.1", 0))
@@ -82,3 +87,6 @@ except Exception:
         except ProcessLookupError:
             pass
     raise
+finally:
+    if fifo is not None:
+        os.close(fifo)

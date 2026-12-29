@@ -3,7 +3,9 @@ use std.test
 use fixture_support
 
 fn stageBuildRun(source text, artifact text) {
-	fixture_support.Stage("m41-switch/" + source, source)
+	var fixture text = "m41-switch/" + source
+	if source == "enum.ev" { fixture = "m90/4101-enum-switch.ev"}
+	fixture_support.Stage(fixture, source)
 	fixture_support.Run([] text { "check", source}, 0)
 	fixture_support.Run([] text { "build", "-o", artifact, source}, 0)
 	let ran test.CommandResult = fixture_support.Run([] text { "run", artifact}, 0)
@@ -21,6 +23,9 @@ fn TestM41SwitchDiagnosticsAndFormatting() {
 	let duplicate test.CommandResult = fixture_support.Run([] text { "build", "-o", "duplicate.evb", "duplicate.ev"}, 1)
 	fixture_support.RequireText(duplicate.Stderr, "duplicate switch case")
 	fixture_support.Require(!test.WorkspaceExists("duplicate.evb"), "duplicate switch published an artifact")
+	fixture_support.Stage("m41-switch/enum.ev", "absent.ev")
+	let absent = fixture_support.Run([] text { "check", "absent.ev"}, 1)
+	fixture_support.RequireText(absent.Stderr, "absent enum")
 	fixture_support.Stage("m41-switch/missing.ev", "missing.ev")
 	let missing test.CommandResult = fixture_support.Run([] text { "check", "missing.ev"}, 1)
 	fixture_support.RequireText(missing.Stderr, "State.Done")

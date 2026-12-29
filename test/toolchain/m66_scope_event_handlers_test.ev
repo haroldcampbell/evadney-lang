@@ -39,7 +39,8 @@ fn wrongHandler(path text, signature text) {
 // with the wrong signature is EV102 at the Observe call.
 fn TestM66Case6601Types() {
 	stage()
-	runOutput("adapted/6601-types.ev", "m66/6601-types.expected")
+	fixture_support.Stage("m90/6601-types.ev", "types.ev")
+	runOutput("types.ev", "m66/6601-types.expected")
 	let signatures[] text = [] text {
 		"(event trace.Event) -> bool { return true }",
 		"(event text) {}",

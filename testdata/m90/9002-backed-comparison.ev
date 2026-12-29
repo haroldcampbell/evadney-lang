@@ -1,0 +1,10 @@
+module main
+type Size enum<i32> { Small: 1 Big: 2}
+fn main() -> i32 {
+	var size Size
+	if size == 1 || 1 == size { return 1}
+	if size != 0 || 0 != size { return 2}
+	let small = Size.Small
+	if small != 1 || 1 != small { return 3}
+	return 0
+}

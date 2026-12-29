@@ -79,7 +79,7 @@ fn TestM64AdapterMetadataInventory() {
 	stage()
 	build("m64/inventory.ev", "inventory.evb")
 	let inspected test.CommandResult = fixture_support.Run([] text { "inspect", "inventory.evb"}, 0)
-	fixture_support.RequireText(inspected.Stdout, "ABF v3 generation 9")
+	fixture_support.RequireText(inspected.Stdout, "ABF v3 generation 10")
 	fixture_support.RequireText(inspected.Stdout, "adapters 45")
 	let expected[] text = expectedInventory()
 	fixture_support.Require(len(expected) == 45, "inventory case must name 45 function/scope pairs")

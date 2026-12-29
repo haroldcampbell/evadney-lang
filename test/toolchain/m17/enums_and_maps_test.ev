@@ -65,8 +65,10 @@ fn buildTwice(source text, name text) {
 
 fn TestM65EnumDeclarationsAndDiagnostics() {
 	test.Assert(test.StageFixture("m65", "m65"))
+	test.Assert(raw.Remove("m65/642-enums/main.ev"))
+	test.Assert(test.StageFixture("m90/6501-enum-default.ev.in", "m65/642-enums/main.ev"))
 	buildTwice("m65/642-enums/main.ev", "enums")
-	test.Assert(test.StageFixture("m70-records-are-values/adapted/m65/646-backed/main.ev", "backed.ev"))
+	test.Assert(test.StageFixture("m90/6502-backed-default.ev", "backed.ev"))
 	buildTwice("backed.ev", "backed")
 	let plain text = "m65/643-invalid/"
 	diagnostic(plain + "duplicate.ev", "duplicate enum variant", true)

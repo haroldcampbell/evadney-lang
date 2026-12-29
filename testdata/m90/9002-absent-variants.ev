@@ -1,5 +1,8 @@
 module main
 
+type Palette struct { Tone Color}
+type Color enum { Red Green}
+type Size enum<i32> { Small: 1 Big: 2}
 type Status enum { Number(value i64) DidFail(reason i64)}
 type Expr enum { Nested(child Expr) Number(value i64)}
 type Box struct { Value Status}
@@ -15,6 +18,21 @@ fn resultCode(s Result<i32, i32>) -> i32 {
 	match s { Ok(n) { return 1} Err(n) { return 2} default { return 0}}
 }
 fn main() -> i32 {
+	var color Color
+	var size Size
+	var other Color
+	if color == Color.Red || Color.Red == color || size == Size.Small || color != other { return 8}
+	let painted = Palette{ Tone: Color.Red}
+	let blank = Palette{ Tone: color}
+	if painted == blank || [1] Color{ color} == [1] Color{ Color.Red} { return 10}
+	let lookup = make(map[Color] i32)
+	lookup[color] = 1
+	lookup[Color.Red] = 2
+	if len(lookup) != 2 || lookup[color] != 1 || lookup[Color.Red] != 2 { return 11}
+	delete(lookup, color)
+	let remaining, ok = lookup[Color.Red]
+	if ! ok || remaining != 2 || len(lookup) != 1 { return 12}
+	switch color { case Color.Red: return 9 default:}
 	var s Status
 	let success = Status.Number(0)
 	let failed = Status.DidFail(0)

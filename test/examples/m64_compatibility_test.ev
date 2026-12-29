@@ -26,7 +26,7 @@ fn run(args[] text) -> text {
 // its stdout and argument columns still apply.
 fn abf3Digest(fixture text) -> text {
 	if ! test.WorkspaceExists("accepted-abf3.tsv") {
-		test.Assert(test.StageFixture("testdata/m55/a3/accepted-abf3.tsv", "accepted-abf3.tsv"))
+		test.Assert(test.StageFixture("testdata/m90/portable-abf3.tsv", "accepted-abf3.tsv"))
 	}
 	let table, read = raw.ReadText("accepted-abf3.tsv", 65536)
 	test.Assert(read)
@@ -84,16 +84,19 @@ fn TestM64PortableCompatibility() {
 			} else {
 				test.Assert(test.StageFixture(staged, destination))
 			}
+			if fixture == "testdata/m65/642-enums" || fixture == "testdata/m65/646-backed" {
+				var updated text = "testdata/m90/6501-enum-default.ev.in"
+				if fixture == "testdata/m65/646-backed" { updated = "testdata/m90/6502-backed-default.ev"}
+				test.Assert(raw.Remove(source) && test.StageFixture(updated, source))
+			}
 			let artifact text = destination + ".evb"
 			run([] text { "build", "-o", artifact, source})
 			let data, loaded = raw.ReadBytes(artifact, 1048576)
 			test.Assert(loaded)
 			var actual text = raw.Hex(raw.SHA256(data))
-			var expected text = abf3Digest(fixture)
+			let expected text = abf3Digest(fixture)
 			if fixture == "lang-examples/wire-interchange" {
 				actual = wirePayloadDigest(data)
-				// Same normalized generation-9 payload from two independent roots.
-				expected = "8ddfb7d3f9f6d634c984cabd22379b3a455f6791df234330d03d9272fa2d3af8"
 			}
 			if actual != expected {
 				raw.TestFail(fixture + " differs from the approved artifact: " + actual)

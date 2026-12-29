@@ -67,6 +67,7 @@ fn checkPosition(context mut SemanticContext, node BodyNode, position Expression
 // checkMapKey checks the key of a map read, write, two-result lookup or
 // delete.
 fn checkMapKey(context mut SemanticContext, wanted text, node mut BodyNode, key ExpressionInfo) -> bool {
+	if hasPrefix(key.Type, "enum:") && ! presentExpression(context, node) { context.Program.TracksPresence = true}
 	if ! indexTypeKnown(key) { return true}
 	if key.Literal > 0 {
 		fixLiteral(mut context, key.Literal, wanted, key.Start, 0)

@@ -39,13 +39,13 @@ fn TestCapabilityRequirementsAndEntryGate() {
 
 fn TestCapabilityDiagnosticsFormattingAndSignatures() {
 	test.Assert(test.StageFixture("m73-scope-tracing/adapted/m25", "m25"))
-	let empty test.CommandResult = run([] text { "check", "m25/empty-scope.ev"}, [] text {}, 1)
+	let empty test.CommandResult = run([] text { "check", "--library", "m25/empty-scope.ev"}, [] text {}, 1)
 	require(raw.TextContains(empty.Stderr, "takes an authority.Scope"), empty.Stderr)
-	let duplicate test.CommandResult = run([] text { "check", "m25/duplicate.ev"}, [] text {}, 1)
+	let duplicate test.CommandResult = run([] text { "check", "--library", "m25/duplicate.ev"}, [] text {}, 1)
 	require(raw.TextContains(duplicate.Stderr, "duplicate capability requirement"), duplicate.Stderr)
-	let unknown test.CommandResult = run([] text { "check", "m25/unknown.ev"}, [] text {}, 1)
+	let unknown test.CommandResult = run([] text { "check", "--library", "m25/unknown.ev"}, [] text {}, 1)
 	require(raw.TextContains(unknown.Stderr, "unknown required capability parameter missing"), unknown.Stderr)
-	let wrong test.CommandResult = run([] text { "check", "m25/wrong-type.ev"}, [] text {}, 1)
+	let wrong test.CommandResult = run([] text { "check", "--library", "m25/wrong-type.ev"}, [] text {}, 1)
 	require(raw.TextContains(wrong.Stderr, "must have type authority.Capability"), wrong.Stderr)
 	run([] text { "fmt", "m25/compact.ev"}, [] text {}, 0)
 	let formatted text = fixture_support.ReadFixtureText("m25/compact.ev")
@@ -76,7 +76,7 @@ fn TestPublishedRequirementsUseCompilerDeclarations() {
 	let annotation text = "@requires(Reports.Read, grant)"
 	let layout text = "@requires (\n    Reports.Read, grant\n)\n// Permission for the report"
 	fixture_support.WriteText(path, semantic_fixture.Replace(original, annotation, layout))
-	run([] text { "check", path}, [] text {}, 0)
+	run([] text { "check", "--library", path}, [] text {}, 0)
 	let exported test.CommandResult = run(args, [] text {}, 0)
 	require(raw.TextContains(exported.Stdout, "\"requires\":[{\"parameter\":\"grant\",\"scope\":\"reports.read\"}]"), exported.Stdout)
 	run(compare, [] text {}, 0)
@@ -100,7 +100,7 @@ fn TestPublishedFunctionAcceptsSignatureSpacing() {
 	let original text = fixture_support.ReadFixtureText(path)
 	let spaced text = semantic_fixture.Replace(original, "@requires(", "@requires   (")
 	fixture_support.WriteText(path, semantic_fixture.Replace(spaced, "Guarded(grant authority.Capability)", "Guarded   (   grant authority.Capability    )"))
-	run([] text { "check", path}, [] text {}, 0)
+	run([] text { "check", "--library", path}, [] text {}, 0)
 	let exported test.CommandResult = run([] text { "api", "emit", "--view", "1", "package"}, [] text {}, 0)
 	require(raw.TextContains(exported.Stdout, "\"requires\":[{\"parameter\":\"grant\",\"scope\":\"reports.read\"}]"), exported.Stdout)
 	let formatted test.CommandResult = run([] text { "fmt", "--stdout", path}, [] text {}, 0)

@@ -580,8 +580,8 @@ fn PadCenter(value text, width i64, fill text) -> text {
 }
 
 fn alignOr(align Align, fallback Align) -> Align{
-	if align == Align.Auto{ return fallback}
-	return align
+	if align == Align.Left || align == Align.Right || align == Align.Center{ return align}
+	return fallback
 }
 
 // scalarText encodes a Unicode scalar value as UTF-8, or U+FFFD for a

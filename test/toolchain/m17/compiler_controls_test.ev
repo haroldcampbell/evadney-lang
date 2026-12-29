@@ -125,7 +125,7 @@ fn TestM82DiagnosticStructureAndSpans() {
 }
 
 fn TestM82ExplicitRuntimeFailures() {
-	test.Assert(test.StageFixture("m82/823-parse", "parse"))
+	test.Assert(test.StageFixture("m90/823-parse", "parse"))
 	run([] text { "test", "parse"}, [] text {}, 0)
 	test.Assert(test.StageFixture("m82/824-cli/read-count.ev", "read-count.ev"))
 	run([] text { "build", "-o", "read-count.evb", "read-count.ev"}, [] text {}, 0)

@@ -27,9 +27,6 @@ use tooling.help
 fn build(path text, output text) -> i64 { return compiler.Build(path, output)}
 
 fn command(args[] text) -> i64 {
-	if len(args) == 3 && args[0] == "check" && args[1] == "--library" && len(args[2]) > 0 && args[2][0] != '-' {
-		return checkFile(args[2], "")
-	}
 	if len(args) == 0 {
 		topHelp(false)
 		return 2
@@ -66,19 +63,13 @@ fn command(args[] text) -> i64 {
 	if args[0] == "semantic" { return semantic.Command(args[1:])}
 	if args[0] == "cost" { return contracts.CostCommand(args[1:])}
 	if args[0] == "run" { return runCommand(args[1:])}
-	if args[0] == "check" { return package.CheckCommand(args[1:], checkPackage, checkHintsOn, checkHintsOff)}
+	if args[0] == "check" { return package.CheckCommand(args[1:], checkPackage)}
 	if args[0] == "build" { return package.BuildCommand(args[1:], compilePackageFile, checkPackage)}
 	cli.Err("ev: unknown command " + args[0] + "\nTry 'ev --help'.\n")
 	return 2
 }
 
 fn checkFile(path text, replaced text) -> i64 { return package.CheckFile(path, replaced, false, compiler.CheckLibrary, checkLibraryPackage)}
-
-// checkHintsOn and checkHintsOff check one file for ev check --hints.
-fn checkHintsOn(path text) -> i64 { return package.CheckFile(path, "", true, checkWithHints, checkPackage)}
-fn checkHintsOff(path text) -> i64 { return package.CheckFile(path, "", false, checkWithoutHints, checkPackage)}
-fn checkWithHints(path text) -> i64 { return compiler.CheckHinted(path, true)}
-fn checkWithoutHints(path text) -> i64 { return compiler.CheckHinted(path, false)}
 
 fn checkLibraryPackage(path text, output text, policies mut []frontend.PackagePolicy, policy text, request frontend.BuildOptions) -> (i64, frontend.BuildOptions) {
 	var options frontend.BuildOptions = request
@@ -95,7 +86,7 @@ fn compilePackageFile(path text, output text, policies mut []frontend.PackagePol
 // checkPackage has the shape of a build that writes no artifact.
 fn checkPackage(path text, output text, policies mut []frontend.PackagePolicy, policy text, request frontend.BuildOptions) -> (i64, frontend.BuildOptions) {
 	var options frontend.BuildOptions = request
-	let status i64 = compiler.CheckWithOptions(path, mut policies, mut options)
+	let status i64 = compiler.CheckWithOptions(path, mut policies, policy, mut options)
 	return status, options
 }
 

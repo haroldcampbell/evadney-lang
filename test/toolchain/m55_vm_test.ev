@@ -378,7 +378,9 @@ fn TestM55Inspect() {
 	var listings map[text] text = make(map[text] text)
 	for var index = 0; index < len(fixtures); index ++ {
 		let listing text = inspected(fixtures[index])
-		if fixtures[index] == "b7_pointers" { fixture_support.RequireText(listing, "ABF v3 generation 10")
+		if fixtures[index] == "b7_pointers" || fixtures[index] == "g3_maps" || fixtures[index] == "g6_generics" ||
+		fixtures[index] == "g6_i64" || fixtures[index] == "b_constructs" || fixtures[index] == "b2_callbacks" ||
+		fixtures[index] == "d1_requires" || fixtures[index] == "e3_hints" { fixture_support.RequireText(listing, "ABF v3 generation 10")
 		} else { fixture_support.RequireText(listing, "ABF v3 generation 9")}
 		fixture_support.RequireText(listing, "function ")
 		spansOnFailing(fixtures[index], listing)

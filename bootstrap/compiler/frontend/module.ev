@@ -353,6 +353,7 @@ type FrontProgram struct {
 }
 
 type BuildOptions struct {
+	ExecutableFile bool
 	Library bool
 	RecordsAudit bool
 	Managed bool
@@ -449,6 +450,7 @@ type TypeSyntax struct {
 }
 
 type BodyNode struct {
+	CompareEnumPresence bool
 	PresentSubject bool
 	Kind text
 	Token FrontToken
@@ -4693,6 +4695,8 @@ fn switchLiteralKey(context mut SemanticContext, selector text, node mut BodyNod
 fn checkSwitch(context mut SemanticContext, node mut BodyNode) -> bool {
 	let selector ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
 	let selectorType text = expandDeclaredType(mut context.Program, context.Unit, selector.Type, context.Function.TypeParameters, selector.Start, selector.End)
+	node.PresentSubject = presentExpression(context, node.Operands[0])
+	if hasPrefix(selectorType, "enum:") && ! node.PresentSubject{ context.Program.TracksPresence = true}
 	if dataEnum(context.Program, selectorType) {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, selector.Start, selector.End, "EV102", sourceName(context.Unit, selectorType) + " carries data; use match", "checker")
 		return false
@@ -4741,7 +4745,12 @@ fn checkSwitch(context mut SemanticContext, node mut BodyNode) -> bool {
 				missing += declared.Name + "." + declared.Variants[index].Name
 			}
 		}
-		if missing == "" { exhaustive = true}
+		if missing == "" {
+			if ! hasDefault && ! node.PresentSubject{
+				reject(mut context.Program, context.Function.Path, context.Function.Source, node.Token.Start, node.End, "EV102", "switch may receive an absent enum; add a default arm or check isNil first", "checker")
+			}
+			exhaustive = true
+		}
 		if ! hasDefault && missing != "" {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, node.Token.Start, node.End, "EV102", "nonexhaustive switch; missing " + missing, "checker")
 		}
@@ -5617,6 +5626,7 @@ fn checkEnumHelper(context mut SemanticContext, node mut BodyNode, helper text, 
 	if helper == "Value" && len(args) == 1 && hasPrefix(args[0].Type, "enum:") {
 		let declared EnumInfo = context.Program.Enums[args[0].Type]
 		if declared.Backing != "" {
+			if ! UsesEnumText(declared) && ! presentExpression(context, node.Operands[1]) { context.Program.TracksPresence = true}
 			node.EnumHelper = helper
 			node.HelperEnum = declared
 			result.Type = declared.Backing
@@ -6033,6 +6043,12 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 				if index == 0 { fitOperand(mut context, mut node.Operands[0], mut result, right)}
 			} else if result.Type == "wide-number" { checkIntegerLiteral(mut context, mut node.Operands[0], "i32")}
 			node.Operands[index + 1] = rightNode
+			if index == 0 && (operator.Value == "==" || operator.Value == "!=") &&
+			hasPrefix(result.Type, "enum:") && hasPrefix(right.Type, "enum:") &&
+			(!presentExpression(context, node.Operands[0]) || ! presentExpression(context, rightNode)) {
+				node.CompareEnumPresence = true
+				context.Program.TracksPresence = true
+			}
 			if(operator.Value == "==" || operator.Value == "!=") && result.Type != right.Type{
 				if index == 0 { checkNilComparison(mut context, node.Operands[0], rightNode, result, right)}
 				if widensEnum(context.Program, result.Type, right.Type) {
@@ -6042,12 +6058,14 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 				} else if index == 0 && hasPrefix(result.Type, "enum:") {
 					let declared EnumInfo = context.Program.Enums[result.Type]
 					if acceptsBacking(node.Operands[index + 1], right, declared.Backing) {
+						if ! UsesEnumText(declared) && ! presentExpression(context, node.Operands[0]) { context.Program.TracksPresence = true}
 						node.Operands[0].CompareBacking = declared
 						result = ExpressionInfo{ Type: declared.Backing, Start: result.Start, End: result.End}
 					}
 				} else if hasPrefix(right.Type, "enum:") {
 					let declared EnumInfo = context.Program.Enums[right.Type]
 					if acceptsBacking(node.Operands[0], result, declared.Backing) {
+						if ! UsesEnumText(declared) && ! presentExpression(context, node.Operands[index + 1]) { context.Program.TracksPresence = true}
 						node.Operands[index + 1].CompareBacking = declared
 						right = ExpressionInfo{ Type: declared.Backing, Start: right.Start, End: right.End}
 					}
@@ -6592,6 +6610,7 @@ fn sourceName(unit UnitInfo, name text) -> text {
 // function's code is shared, so it does not know how to compare keys of its
 // own type parameter; it can use a map that its caller made.
 fn refusedMapKey(context mut SemanticContext, key text) -> text {
+	if hasPrefix(key, "enum:") || NamesEnum(mut context.Program, context.Unit.Path, key) { context.Program.TracksPresence = true}
 	if ! comparable(key) { return "map key must be comparable"}
 	for var index = 0; index < len(context.Function.TypeParameters); index ++ {
 		if context.Function.TypeParameters[index].Name == key {

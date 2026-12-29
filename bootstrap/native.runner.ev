@@ -1621,15 +1621,16 @@ fn openFile(vm i64, host i64, entry i64, frame i64) -> bool {
 	}
 	let limit i64 = vmGet(frame, 1)
 	if file < 0 || limit < 0 || limit > 1048576 { return returnFound(frame, native.Null(), vmNewArray(0, 1))}
-	return returnFound(frame, readStream(file, limit), vmNewArray(0, 1))
+	return returnFound(frame, readStream(file, limit, vmPointer(vm, 67)), vmNewArray(0, 1))
 }
 
 // readStream reads to the end of an open file; Null when it fails or
 // holds more than limit bytes.
-fn readStream(file i64, limit i64) -> i64 {
+fn readStream(file i64, limit i64, server i64) -> i64 {
 	let data i64 = vmNewArray(limit + 1, 1)
 	var count i64 = 0
 	for count <= limit {
+		if server != native.Null() && ! httpReadable(server, file) { return native.Null()}
 		let observed i64 = sys.Read(file, native.PointerAdd(vmPointer(data, 3), count), limit + 1 - count)
 		if observed == 0 {
 			vmSet(data, 0, count)
@@ -1937,7 +1938,7 @@ fn hostProcess(vm i64, host i64, entry i64, frame i64) -> bool {
 	if host == 60 { return returnPointer(frame, commandArguments(vm))}
 	if host == 61 {
 		if number < 0 || number > 1048576 { return returnFound(frame, native.Null(), vmNewArray(0, 1))}
-		return returnFound(frame, readStream(0, number), vmNewArray(0, 1))
+		return returnFound(frame, readStream(0, number, vmPointer(vm, 67)), vmNewArray(0, 1))
 	}
 	if host == 62 || host == 63 {
 		writeOut(vm, host - 61, value)
@@ -2071,7 +2072,7 @@ fn ownedArtifact(directory i64, file i64, leaf i64) -> bool {
 	if sys.Stat(file, stat) != 0 { return false}
 	let size i64 = vmGet(stat, 1)
 	if size > 16777216 { return false}
-	let data i64 = readStream(file, size)
+	let data i64 = readStream(file, size, native.Null())
 	if data == native.Null() { return false}
 	let owner i64 = vmConcat(textWith(stamp, ":"), hexDigest(vmPointer(data, 3), vmLength(data)))
 	let found i64 = vmNewText(4096)
@@ -3854,6 +3855,21 @@ fn httpRecoveryExpired(server i64) -> bool {
 		active = vmPointer(active, 5)
 	}
 	return false
+}
+
+// A pipe may stay open without producing bytes. Poll again after every
+// partial read so waiting for the next byte remains interruptible.
+fn httpReadable(server i64, file i64) -> bool {
+	let poll i64 = sys.Allocate(8)
+	sys.SetPoll(poll, 0, file)
+	var ready bool = false
+	for ! httpRecoveryExpired(server) {
+		let observed i64 = sys.Poll(poll, 1, 10)
+		if observed > 0 { ready = true; break}
+		if observed < 0 && ! sys.Interrupted(observed) { break}
+	}
+	sys.Free(poll)
+	return ready
 }
 
 fn waitHTTP(server i64, duration i64) -> bool {
@@ -7352,7 +7368,10 @@ fn vmHost(vm i64, host i64, frame i64) -> bool {
 // callback that failed fails the call, whatever the host function
 // returned.
 fn vmHostNamed(vm i64, entry i64, frame i64) -> bool {
+	let server i64 = vmPointer(vm, 67)
+	if server != native.Null() && httpRecoveryExpired(server) { return true}
 	let done bool = hostInvoke(vm, entry, frame)
+	if server != native.Null() { httpRecoveryExpired(server)}
 	if vmGet(vm, 14) != 0 {
 		let state i64 = vmPointer(vm, 14)
 		if vmGet(state, 22) != 0 {
@@ -9477,9 +9496,12 @@ fn runCommandLine() -> i64 {
 	// The compiler inspects one file and runs the scope forms of check; the
 	// toolchain has every other command. It checks a folder, a file in the
 	// package it belongs to, and reads ev check --hints.
-	var compiler bool = command("check") || count == 3 && command("inspect")
-	if count == 3 && command("check") { compiler = false}
-	if command("check") { for var index = 2; index < count; index ++ { if sys.SameString(native.Arg(index), "--hints") || sys.SameString(native.Arg(index), "--library") { compiler = false}}}
+	var compiler bool = count == 3 && command("inspect")
+	if command("check") {
+		for var index = 2; index < count; index ++ {
+			if sys.SameString(native.Arg(index), "--scope-report") || sys.SameString(native.Arg(index), "--records-audit") { compiler = true}
+		}
+	}
 	var payload i64 = native.Null()
 	if compiler { payload = sidecarPath("compiler.evb")} else { payload = sidecarPath("toolchain.evb")}
 	if payload == native.Null() { return versionFail("payload: compiler/toolchain sidecar unavailable\n")}

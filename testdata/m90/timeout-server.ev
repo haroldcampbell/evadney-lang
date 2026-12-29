@@ -1,6 +1,8 @@
 module main
 use std.authority
 use std.cli
+use std.fs
+use std.io
 use std.http
 use std.process
 use std.trace
@@ -30,6 +32,7 @@ fn main() -> i32 {
 	var config = http.Config{ Address: args[0], MaxRequestBytes: 256, MaxResponseBytes: 256, MaxConcurrent: 1, HandlerTimeoutMS: 100, ShutdownTimeoutMS: 100}
 	if args[1] == "term" || args[1] == "int" { config.HandlerTimeoutMS = 60000}
 	let missing i32
+	let opened = [] i64 { 0}
 	let visits = [] i32 { 0}
 	let status = http.Serve(network, config, fn(request http.Request) -> http.Response{
 		if ! isNil(missing) { return http.Response{ Status: 500}}
@@ -57,6 +60,18 @@ fn main() -> i32 {
 			raw.AtomicWrite(root + "/entered", [] byte("entered"))
 			let ignored = localDeadline()
 			raw.AtomicWrite(root + "/late", [] byte("late"))
+		}
+		if request.Path == "/input" {
+			let file, ok = fs.Open(root + "/input", false)
+			if ! ok { return http.Response{ Status: 500}}
+			opened[0] = file
+			raw.AtomicWrite(root + "/entered", [] byte("entered"))
+			let data, read = io.Read(file, 32)
+			raw.AtomicWrite(root + "/late", data)
+		}
+		if request.Path == "/fast" && opened[0] > 0 {
+			if ! fs.Close(opened[0]) { return http.Response{ Status: 500}}
+			opened[0] = 0
 		}
 		if request.Path == "/native" {
 			raw.AtomicWrite(root + "/entered", [] byte("entered"))

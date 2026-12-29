@@ -1515,7 +1515,7 @@ fn writablePlace(e mut Emitter, node frontend.BodyNode) -> (i64, bool) {
 		patch(mut e, present, here(e))
 		return value, true
 	}
-	let position, indexed = operand(mut e, node.Operands[1])
+	let position, indexed = mapKeyOperand(mut e, node.Operands[1])
 	if ! indexed { return 0, false}
 	if typeKind(known(mut e, node.Operands[0])) == "map" {
 		let value i64 = reserve(mut e, 2)
@@ -1585,6 +1585,22 @@ fn intoGrant(e mut Emitter, argument frontend.BodyNode, target i64) -> bool {
 	return ok
 }
 
+// Closed enum members have nonnegative tags. Keep an absent key distinct
+// from tag zero without changing integer keys or allocating map entries.
+fn mapKeyOperand(e mut Emitter, node frontend.BodyNode) -> (i64, bool) {
+	let key, ok = operand(mut e, node)
+	if ! ok || ! e.Program.TracksPresence || ! hasPrefix(node.Checked.Type, "enum:") ||
+	node.Checked.EnumTag != "" || textEnum(mut e, node.Checked.Type) { return key, ok}
+	let result i64 = temp(mut e)
+	let missing i64 = temp(mut e)
+	emit(mut e, 3, result, key, 0)
+	emit(mut e, 122, missing, key, 0)
+	let present i64 = emitTarget(mut e, 17, missing, 0)
+	loadInteger(mut e, result,-1)
+	patch(mut e, present, here(e))
+	return result, true
+}
+
 fn mapComposite(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	let key i64 = mapKey(mut e, node.Checked.Type)
 	if key == 0 { return fail(mut e, node.Token.Start, "map key in " + node.Checked.Type)}
@@ -1595,7 +1611,7 @@ fn mapComposite(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	for var index = 0; index < len(elements); index ++ {
 		if elements[index].Kind != "keyed" { return fail(mut e, elements[index].Token.Start, "map element")}
 		let saved i64 = e.Next
-		let keyValue, ok = operand(mut e, elements[index].Operands[0])
+		let keyValue, ok = mapKeyOperand(mut e, elements[index].Operands[0])
 		if ! ok { return false}
 		let item, valued = intoElement(mut e, elements[index].Operands[1], element, node.Checked.Type)
 		if ! valued { return false}
@@ -2163,6 +2179,12 @@ fn switchStatement(e mut Emitter, node frontend.BodyNode) -> bool {
 	let kind text = typeKind(known(mut e, node.Operands[0]))
 	var exits[] i64 = [] i64 {}
 	var fallback i64 =-1
+	var absent i64 =-1
+	if hasPrefix(node.Operands[0].Checked.Type, "enum:") && ! node.PresentSubject{
+		let missing i64 = temp(mut e)
+		emit(mut e, 122, missing, subject, 0)
+		absent = emitTarget(mut e, 16, missing, 0)
+	}
 	for var index = 1; index < len(node.Operands); index ++ {
 		let arm frontend.BodyNode = node.Operands[index]
 		if arm.Kind == "switch-default" {
@@ -2186,6 +2208,7 @@ fn switchStatement(e mut Emitter, node frontend.BodyNode) -> bool {
 			patch(mut e, skip, here(e))
 		}
 	}
+	if absent >= 0 { patch(mut e, absent, here(e))}
 	if fallback >= 0 {
 		if ! block(mut e, node.Operands[fallback].Operands[0]) { return false}
 	}
@@ -2433,7 +2456,7 @@ fn store(e mut Emitter, target frontend.BodyNode, value i64) -> bool {
 	if target.Kind == "index" && typeKind(known(mut e, target.Operands[0])) == "map" {
 		let table, ok = operand(mut e, target.Operands[0])
 		if ! ok { return false}
-		let key, keyed = operand(mut e, target.Operands[1])
+		let key, keyed = mapKeyOperand(mut e, target.Operands[1])
 		if ! keyed { return false}
 		emit(mut e, 58, table, key, value)
 		span(mut e, target.Token.Start)
@@ -2985,6 +3008,26 @@ fn binary(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 			e.Next = saved
 			patch(mut e, skip, here(e))
 			leftType = "bool"
+		} else if index == 0 && node.CompareEnumPresence{
+			let saved i64 = e.Next
+			let copy i64 = temp(mut e)
+			emit(mut e, 3, copy, left, 0)
+			let other, ok = operand(mut e, right)
+			if ! ok { return false}
+			let missingLeft i64 = temp(mut e)
+			let missingRight i64 = temp(mut e)
+			emit(mut e, 122, missingLeft, copy, 0)
+			emit(mut e, 122, missingRight, other, 0)
+			let absentLeft i64 = emitTarget(mut e, 16, missingLeft, 0)
+			let absentRight i64 = emitTarget(mut e, 16, missingRight, 0)
+			if ! arithmetic(mut e, start, operator, leftType, destination, copy, other) { return false}
+			let done i64 = emitTarget(mut e, 15, 0, 0)
+			patch(mut e, absentLeft, here(e))
+			patch(mut e, absentRight, here(e))
+			if ! arithmetic(mut e, start, operator, "bool", destination, missingLeft, missingRight) { return false}
+			patch(mut e, done, here(e))
+			e.Next = saved
+			leftType = "bool"
 		} else if deepEquality(mut e, node, index) != "" {
 			if ! valueEquality(mut e, node, deepEquality(mut e, node, index), left, destination) { return false}
 			leftType = "bool"
@@ -3101,6 +3144,14 @@ fn equalParts(e mut Emitter, node frontend.BodyNode, type text, left i64, right 
 		patch(mut e, same, here(e))
 		e.Next = saved
 		return true
+	}
+	if e.Program.TracksPresence && isEnum(mut e, type) {
+		let first i64 = temp(mut e)
+		let second i64 = temp(mut e)
+		emit(mut e, 122, first, left, 0)
+		emit(mut e, 122, second, right, 0)
+		e.Different = append(e.Different, emit(mut e, 99, first, second, 0))
+		e.Next = saved
 	}
 	let width i64 = lookup(e, "$width:" + type)
 	var isText i64 =-1
@@ -3260,7 +3311,7 @@ fn chainPrefix(node frontend.BodyNode, count i64) -> frontend.BodyNode{
 		if index < len(node.GenericOperations) { generic = append(generic, node.GenericOperations[index])}
 	}
 	operands = append(operands, node.Operands[count])
-	return frontend.BodyNode{ Kind: "binary", Token: node.Token, Operands: operands, Operators: operators, FixedOperations: fixed,
+	return frontend.BodyNode{ Kind: "binary", Token: node.Token, Operands: operands, Operators: operators, CompareEnumPresence: node.CompareEnumPresence, FixedOperations: fixed,
 		GenericOperations: generic, Checked: frontend.ExpressionInfo{ Type: "bool", Start: node.Checked.Start, End: node.Checked.End}}
 }
 
@@ -3275,7 +3326,7 @@ fn compareBranch(e mut Emitter, node frontend.BodyNode, when bool) -> (i64, bool
 	for var index = 0; index < len(relations); index ++ {
 		if node.Operators[last].Value == relations[index]{ relation = index}
 	}
-	if relation < 0 || last == 0 && deepEquality(mut e, node, 0) != "" { return 0, false, true}
+	if relation < 0 || node.CompareEnumPresence || last == 0 && deepEquality(mut e, node, 0) != "" { return 0, false, true}
 	// The operators before the comparison form its left side: a + 1 < b.
 	var width i64 = 0
 	var leftKind text = typeKind(known(mut e, node.Operands[0]))
@@ -3527,7 +3578,7 @@ fn mapLookup(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	if node.Kind == "parentheses" { return mapLookup(mut e, node.Operands[0], target)}
 	let value, ok = operand(mut e, node.Operands[0])
 	if ! ok { return false}
-	let key, keyed = operand(mut e, node.Operands[1])
+	let key, keyed = mapKeyOperand(mut e, node.Operands[1])
 	if ! keyed { return false}
 	emit(mut e, 57, target, value, key)
 	span(mut e, node.Token.Start)
@@ -3605,7 +3656,7 @@ fn index(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	if kind == "map" {
 		let value, ok = operand(mut e, node.Operands[0])
 		if ! ok { return false}
-		let key, keyed = operand(mut e, node.Operands[1])
+		let key, keyed = mapKeyOperand(mut e, node.Operands[1])
 		if ! keyed { return false}
 		emit(mut e, 56, target, value, key)
 		span(mut e, node.Token.Start)
@@ -3764,7 +3815,7 @@ fn builtinCall(e mut Emitter, node frontend.BodyNode, target i64) -> (i64, bool,
 	if name == "delete" && len(arguments) == 2 && typeKind(arguments[0].Checked.Type) == "map" {
 		let table, ok = operand(mut e, arguments[0])
 		if ! ok { return 0, true, false}
-		let key, keyed = operand(mut e, arguments[1])
+		let key, keyed = mapKeyOperand(mut e, arguments[1])
 		if ! keyed { return 0, true, false}
 		emit(mut e, 59, table, key, 0)
 		return 0, true, true
@@ -3865,7 +3916,7 @@ fn enumHelper(e mut Emitter, node frontend.BodyNode) -> (i64, i64, bool) {
 
 // enumChain compares value with each variant: its tag for Value, its
 // backing otherwise. Results go to base (and base + 1 for TryParse); the
-// fallback is variant 0's backing, tag 0 and false, or false.
+// fallback is a zero backing, the first member and false, or false.
 fn enumChain(e mut Emitter, declared frontend.EnumInfo, helper text, value i64, base i64) -> i64 {
 	// An open enum and its extensions share the backing text across modules.
 	let open bool = frontend.UsesEnumText(declared)
@@ -3877,6 +3928,11 @@ fn enumChain(e mut Emitter, declared frontend.EnumInfo, helper text, value i64, 
 	let candidate i64 = temp(mut e)
 	let matched i64 = temp(mut e)
 	var ends[] i64 = [] i64 {}
+	var absent i64 =-1
+	if helper == "Value" && e.Program.TracksPresence{
+		emit(mut e, 122, matched, value, 0)
+		absent = emitTarget(mut e, 16, matched, 0)
+	}
 	for var index = 0; index < len(declared.Variants); index ++ {
 		if helper == "Value" {
 			loadInteger(mut e, candidate, index)
@@ -3894,7 +3950,9 @@ fn enumChain(e mut Emitter, declared frontend.EnumInfo, helper text, value i64, 
 		ends = append(ends, emitTarget(mut e, 15, 0, 0))
 		patch(mut e, skip, here(e))
 	}
-	if helper == "Value" { loadBacking(mut e, declared, 0, base)
+	if helper == "Value" {
+		if absent >= 0 { patch(mut e, absent, here(e))}
+		if declared.Backing == "text" { emitTarget(mut e, 20, base, textConstant(mut e, ""))} else { loadInteger(mut e, base, 0)}
 	} else if helper == "TryParse" {
 		if open { loadBacking(mut e, declared, 0, base)} else { emitTarget(mut e, 1, base, 0)}
 		emitTarget(mut e, 1, base + 1, 0)

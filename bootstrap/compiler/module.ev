@@ -48,6 +48,10 @@ fn buildPackageWithPoliciesAndScope(path text, output text, policies mut []front
 }
 
 fn buildWithOptions(path text, output text, policies mut []frontend.PackagePolicy, policy text, options mut frontend.BuildOptions) -> i64 {
+	return validateWithOptions(path, output, true, mut policies, policy, mut options)
+}
+
+fn validateWithOptions(path text, output text, executable bool, policies mut []frontend.PackagePolicy, policy text, options mut frontend.BuildOptions) -> i64 {
 	var allowed[] text = [] text {}
 	if policy != "" {
 		let scopes, ok, message = readScopePolicy(policy)
@@ -55,8 +59,8 @@ fn buildWithOptions(path text, output text, policies mut []frontend.PackagePolic
 		allowed = scopes
 	}
 	var effective[] frontend.PackagePolicy = policies
-	if len(effective) == 0 { effective = bootstrapPolicies(path)}
-	return compileConfigured(path, output, true, false, true, mut effective, nil,
+	if len(effective) == 0 { effective = checkPolicies(path)}
+	return compileConfigured(path, output, executable, false, true, mut effective, nil,
 	raw.Getenv("EV_COMPILER_TRACE"), mut allowed, policy != "", policy, mut options)
 }
 
@@ -164,8 +168,8 @@ fn CheckPackage(path text, policies mut []frontend.PackagePolicy) -> i64 {
 }
 // CheckWithOptions checks a package file without writing an artifact and
 // collects build advice when options ask for it.
-fn CheckWithOptions(path text, policies mut []frontend.PackagePolicy, options mut frontend.BuildOptions) -> i64 {
-	return compileConfigured(path, "", false, false, true, mut policies, nil, raw.Getenv("EV_COMPILER_TRACE"), mut []text {}, false, "", mut options)
+fn CheckWithOptions(path text, policies mut []frontend.PackagePolicy, policy text, options mut frontend.BuildOptions) -> i64 {
+	return validateWithOptions(path, "", false, mut policies, policy, mut options)
 }
 fn CheckWithScopePolicy(path text, policyPath text) -> i64 { return checkWithScopePolicy(path, policyPath)}
 // CheckHinted checks one file as ev check does, and writes the build
@@ -317,7 +321,7 @@ fn compileConfigured(path text, output text, requireEntry bool, testing bool, al
 	var status i64 = 0
 	// Checking a main module validates the same entry declaration as building it.
 	// Emission and publication still depend on the requested command.
-	let executable bool = requireEntry || ! testing && ! options.Library && frontend.PackageModuleHeader(source) == "main"
+	let executable bool = requireEntry || options.ExecutableFile || ! testing && ! options.Library && frontend.PackageModuleHeader(source) == "main"
 	if options.RecordsAudit && ! requireEntry && ! testing {
 		program, status = frontend.PrepareRecordAudit(input, source, mut policies)
 	} else if shared != nil && len(policies) == 0 {

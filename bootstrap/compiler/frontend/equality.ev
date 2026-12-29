@@ -62,6 +62,7 @@ fn comparisonProblem(context mut SemanticContext, type text, operator text) -> t
 // incomparablePart finds the first part of a type that has no comparison:
 // the path of the field it is in, and its type.
 fn incomparablePart(context mut SemanticContext, type text, path text, depth i64) -> (text, text) {
+	if depth > 0 && hasPrefix(type, "enum:") { context.Program.TracksPresence = true}
 	if type == "(unknown)" || type == "" || countable(context, type) || newType(type) || simpleType(type) || hasPrefix(type, "enum:") || pointerType(type) { return "", ""}
 	if fixedArrayLength(type) > 0 || hasPrefix(type, "[0]") { return incomparablePart(mut context, indexedType(type), path, depth + 1)}
 	if mentionedParameter(context.Function, type) == type {

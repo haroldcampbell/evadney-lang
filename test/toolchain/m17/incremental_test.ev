@@ -216,6 +216,12 @@ fn TestM90Case9003ExecutableEntryParity() {
 		require(checked.Stderr == built.Stderr, built.Stderr)
 		test.Assert(raw.Remove("dep.evb"))
 	}
+	require(raw.MkdirAll("dep/app/src/extra", 493), "create sibling module")
+	require(raw.AtomicWrite("dep/app/src/extra/module.ev", [] byte("module extra\nfn Broken() -> i32 { return \"invalid\" }")), "write sibling module")
+	let siblingCheck = command([] text { "check", "dep/app"}, env, 1)
+	let siblingBuild = command([] text { "build", "-o", "dep.evb", "dep/app"}, env, 1)
+	require(siblingCheck.Stderr == siblingBuild.Stderr && raw.TextContains(siblingCheck.Stderr, "EV102"), siblingCheck.Stderr)
+	test.Assert(!test.WorkspaceExists("dep.evb"))
 }
 
 fn TestM90Case9001GenericZero() {

@@ -12,6 +12,13 @@ fn spin(root text) -> i32 {
 	return n
 }
 
+@deadline(milliseconds: 60000)
+fn localDeadline() -> i32 {
+	var n i32 = 0
+	for true { n = n + 1}
+	return n
+}
+
 fn main() -> i32 {
 	let args = cli.Args()
 	let network, allowed = authority.Request(trace.SystemScope.Network)
@@ -27,12 +34,29 @@ fn main() -> i32 {
 	let status = http.Serve(network, config, fn(request http.Request) -> http.Response{
 		if ! isNil(missing) { return http.Response{ Status: 500}}
 		if request.Path != "/fast" { visits[0] ++}
+		if request.Path == "/nested" {
+			raw.AtomicWrite(root + "/entered", [] byte("entered"))
+			let child = http.Config{ Address: "127.0.0.1:" + request.Query, MaxRequestBytes: 256, MaxResponseBytes: 256, MaxConcurrent: 1, HandlerTimeoutMS: 60000, ShutdownTimeoutMS: 60000}
+			let ignored = http.Serve(network, child, fn(inner http.Request) -> http.Response{ return http.Response{ Status: 200}})
+			raw.AtomicWrite(root + "/late", [] byte("late"))
+		}
+		if request.Path == "/race" {
+			raw.AtomicWrite(root + "/entered", [] byte("entered"))
+			let end = raw.MonotonicMillis() + 600
+			for raw.MonotonicMillis() < end {}
+			return http.Response{ Status: 200, Body: [] byte("finished")}
+		}
 		if request.Path == "/stream" {
 			return http.Response{ Status: 200, Next: fn(state text) -> http.Part{
 					if state == "" { return http.Part{ Body: [] byte("first"), State: "sent"}}
 					let ignored = spin(root)
 					return http.Part{ Body: [] byte("late"), Done: true}
 				}}
+		}
+		if request.Path == "/local" {
+			raw.AtomicWrite(root + "/entered", [] byte("entered"))
+			let ignored = localDeadline()
+			raw.AtomicWrite(root + "/late", [] byte("late"))
 		}
 		if request.Path == "/native" {
 			raw.AtomicWrite(root + "/entered", [] byte("entered"))

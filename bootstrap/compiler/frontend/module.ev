@@ -449,6 +449,7 @@ type TypeSyntax struct {
 }
 
 type BodyNode struct {
+	PresentSubject bool
 	Kind text
 	Token FrontToken
 	End i64
@@ -4853,7 +4854,7 @@ fn presentExpression(context SemanticContext, value BodyNode) -> bool {
 }
 
 fn requireAbsentArm(context mut SemanticContext, node BodyNode, covered bool) {
-	if ! covered && ! presentExpression(context, node.Operands[0]) {
+	if ! covered && ! node.PresentSubject{
 		reject(mut context.Program, context.Function.Path, context.Function.Source, node.Token.Start, node.End, "EV102",
 		"match may receive an absent value; add a nil or default arm, or check isNil first", "checker")
 	}
@@ -4867,6 +4868,7 @@ fn checkResultMatch(context mut SemanticContext, node mut BodyNode) -> bool {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, input.Start, input.End, "EV102", "match requires an enum or a Result<T, E> value", "checker")
 		return false
 	}
+	node.PresentSubject = presentExpression(context, node.Operands[0])
 	let seen map[text] bool = make(map[text] bool)
 	var returned bool = true
 	let entry PointerFlow = context.Flow
@@ -5261,6 +5263,11 @@ fn fitUnknown(values mut []ExpressionInfo, count i64) -> [] ExpressionInfo{
 
 fn checkExpression(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo{
 	var resolved ExpressionInfo = checkOperand(mut context, mut node)
+	// Out used as a function value retains its original fn(text) signature.
+	// A direct call infers the output type, and Out<i32> is explicit.
+	if ! context.Callee && len(node.TypeArguments) == 0 && resolved.Binding == "stdlib.cli.Out" {
+		resolved = specializeGenericCallable(mut context, resolved, [] text { "text"}, [] ExpressionInfo{})
+	}
 	if context.IntegerTypes[resolved.Type]{ resolved.IntegerParameter = resolved.Type}
 	node.Checked = resolved
 	requireKnown(mut context, node, resolved)

@@ -698,8 +698,13 @@ fn buildLockedPackageWithOptions(requestedRoot text, file text, replaced text, o
 		cli.Err(root + ":1:1: EV104: expected src/main.ev with an executable main declaration\n")
 		return 1
 	}
+	let validateModules bool = file == "" && output != "" && len(rootPackage.Files) > 1
+	if validateModules {
+		let checked i64 = compileModules(rootPackage, sourceRoot, mut policies, mut options, compileSource)
+		if checked != 0 { return checked}
+	}
 	let status, updated = compileSource(entry, output, mut policies, scopePolicy, options)
-	options.Advice = updated.Advice
+	if ! validateModules { options.Advice = updated.Advice}
 	return status
 }
 

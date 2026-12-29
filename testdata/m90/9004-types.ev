@@ -54,5 +54,7 @@ fn main() -> i32 {
 	var value22 authority.Capability
 	if ! isNil(value22) || ! isNil(fresh<authority.Capability>()) { return 23}
 	if authority.Check(value22, trace.SystemScope.Network) { return 24}
+	let boxed interface = value15
+	if isNil(boxed) || typeName(boxed) != "Pair" { return 25}
 	return 0
 }

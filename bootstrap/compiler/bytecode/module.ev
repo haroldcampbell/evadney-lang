@@ -1129,9 +1129,9 @@ fn finishMatch(e mut Emitter, node frontend.BodyNode, absent i64, exits mut []i6
 		if node.Operands[index].Token.Value == "nil" { missing = index}
 		if node.Operands[index].Token.Value == "default" { fallback = index}
 	}
-	if missing < 0 { patch(mut e, absent, here(e))}
+	if missing < 0 && absent >= 0 { patch(mut e, absent, here(e))}
 	if fallback >= 0 && ! block(mut e, node.Operands[fallback].Operands[0]) { return false}
-	if missing >= 0 {
+	if missing >= 0 && absent >= 0 {
 		let skip i64 = emitTarget(mut e, 15, 0, 0)
 		patch(mut e, absent, here(e))
 		if ! block(mut e, node.Operands[missing].Operands[0]) { return false}
@@ -1215,7 +1215,7 @@ fn enumMatch(e mut Emitter, node frontend.BodyNode) -> bool {
 
 	} else {
 		textual = textEnum(mut e, type)
-		if e.Program.TracksPresence{
+		if ! node.PresentSubject && e.Program.TracksPresence{
 			let missing i64 = temp(mut e)
 			emit(mut e, 122, missing, subject, 0)
 			absent = emitTarget(mut e, 16, missing, 0)
@@ -1258,9 +1258,7 @@ fn enumMatch(e mut Emitter, node frontend.BodyNode) -> bool {
 		exits = append(exits, emitTarget(mut e, 15, 0, 0))
 		patch(mut e, skip, here(e))
 	}
-	if absent >= 0 { return finishMatch(mut e, node, absent, mut exits)}
-	for var index = 0; index < len(exits); index ++ { patch(mut e, exits[index], here(e))}
-	return true
+	return finishMatch(mut e, node, absent, mut exits)
 }
 
 fn declareNames(e mut Emitter, node frontend.BodyNode, names[] frontend.FrontToken, values mut []frontend.BodyNode, declared text) -> bool {
@@ -1767,12 +1765,8 @@ fn copyValue(e mut Emitter, type text, source i64, target i64) {
 				if absent < 0 { absent = emitTarget(mut e, 17, target, 0)}
 				let item i64 = temp(mut e)
 				emit(mut e, 51, item, target, slot)
-				// The slots of a data enum's other variants are empty.
-				var unused i64 =-1
-				if len(e.Records[position].Variants) > 0 { unused = emitTarget(mut e, 17, item, 0)}
 				copyValue(mut e, field, item, item)
 				emit(mut e, 52, target, slot, item)
-				if unused >= 0 { patch(mut e, unused, here(e))}
 				e.Next = saved
 			}
 		}
@@ -3685,7 +3679,20 @@ fn builtinCall(e mut Emitter, node frontend.BodyNode, target i64) -> (i64, bool,
 		let type text = known(mut e, arguments[0])
 		var pointer i64 = 0
 		if hasPrefix(type, "*") { pointer = 1} else if hasPrefix(type, "?*") { pointer = 2}
-		emit(mut e, 122, target, value, pointer)
+		let prototype i64 = lookup(e, "$zero:" + type)
+		if prototype >= 0 {
+			// A plain pointer retains its frozen target through optional
+			// narrowing. The generic prototype identifies this instantiation.
+			let frozen i64 = temp(mut e)
+			e.FrozenTarget = true
+			emit(mut e, 123, frozen, 0, 0)
+			let ordinary i64 = emit(mut e, 99, prototype, frozen, 0)
+			emit(mut e, 122, target, value, 1)
+			let done i64 = emitTarget(mut e, 15, 0, 0)
+			patch(mut e, ordinary, here(e))
+			emit(mut e, 122, target, value, 0)
+			patch(mut e, done, here(e))
+		} else { emit(mut e, 122, target, value, pointer)}
 		return 0, true, true
 	}
 	if name == "typeName" && len(arguments) == 1 {

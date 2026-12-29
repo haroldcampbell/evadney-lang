@@ -6,6 +6,8 @@ fn main() -> i32 {
 	let status = isNil(n)
 	if ! status { return 1}
 	cli.Out(n)
+	let out = cli.Out
+	out("")
 	if ! isNil(n) { return 2}
 	let explicit i32 = 0
 	if isNil(explicit) { return 3}

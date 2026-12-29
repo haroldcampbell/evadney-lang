@@ -1,5 +1,6 @@
 module main
 type R struct { P *i64}
+fn absent<T>(value T) -> bool { return isNil(value)}
 fn main() -> i32 {
 	var p *mut i64
 	var q ?*mut i64
@@ -7,7 +8,7 @@ fn main() -> i32 {
 	let wrapped ?*mut i64 = p
 	if isNil(wrapped) { return 2}
 	if wrapped != nil { let plain *mut i64 = wrapped
-		if ! isNil(plain) || ! isNil(*wrapped) { return 3}}
+		if ! absent<*mut i64>(plain) || absent<?*mut i64>(wrapped) || ! isNil(plain) || ! isNil(*wrapped) { return 3}}
 	var real i64
 	p =&mut real
 	if isNil(p) || ! isNil(*p) { return 4}

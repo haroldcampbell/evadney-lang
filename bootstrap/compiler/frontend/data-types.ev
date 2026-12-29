@@ -588,6 +588,7 @@ fn checkEnumMatch(context mut SemanticContext, node mut BodyNode, type text) -> 
 	var label text = type
 	if hasPrefix(label, "enum:") { label = label[5:]}
 	label = sourceName(context.Unit, label)
+	node.PresentSubject = presentExpression(context, node.Operands[0])
 	let seen map[text] bool = make(map[text] bool)
 	var returned bool = true
 	let entry PointerFlow = context.Flow
@@ -637,7 +638,7 @@ fn checkEnumMatch(context mut SemanticContext, node mut BodyNode, type text) -> 
 		}
 	}
 	requireAbsentArm(mut context, node, seen["default"] || seen["nil"])
-	if hasPrefix(type, "enum:") && (seen["default"] || seen["nil"]) { context.Program.TracksPresence = true}
+	if hasPrefix(type, "enum:") && ! node.PresentSubject && (seen["default"] || seen["nil"]) { context.Program.TracksPresence = true}
 	context.Flow = merged
 	node.Kind = "enum-match"
 	return returned

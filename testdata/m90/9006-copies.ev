@@ -22,8 +22,17 @@ fn main() -> i32 {
 	if ! isNil(stored) || ! found || ! isNil(table["missing"]) { return 7}
 	var xs[2] i64
 	xs[1] = 0
-	let copy = xs
-	if ! isNil(copy[0]) || isNil(copy[1]) { return 8}
+	let duplicateArray = xs
+	if ! isNil(duplicateArray[0]) || isNil(duplicateArray[1]) { return 8}
 	if isNil(n + 0) { return 9}
+	let packed = make([] i32, 19)
+	for var i = 0; i < 19; i += 2 { packed[i] = 0}
+	var copied = make([] i32, 16)
+	copy(copied, packed[3: 14])
+	for var i = 0; i < 16; i ++ {
+		if isNil(copied[i]) != (i >= 11 || (i & 1) == 0) { return 10}
+	}
+	copied = append(copied, 0)
+	if isNil(copied[16]) || ! isNil(copied[15]) { return 11}
 	return 0
 }

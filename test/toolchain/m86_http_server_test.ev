@@ -571,3 +571,8 @@ fn TestM90Case9021BlockingProcess() { timeoutFixture("m90", "native")}
 fn TestM90Case9022SignalTerm() { timeoutFixture("m90", "term")}
 fn TestM90Case9022SignalInt() { timeoutFixture("m90", "int")}
 fn TestM90Case9023CommittedStream() { timeoutFixture("m90", "stream")}
+
+fn TestM90Case9021NestedListener() { timeoutFixture("m90", "nested")}
+fn TestM90Case9023CompletionRace() { timeoutFixture("m90", "race")}
+
+fn TestM90Case9021LocalDeadlineCleanup() { timeoutFixture("m90", "local")}

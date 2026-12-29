@@ -39,7 +39,20 @@ try:
         except (ConnectionRefusedError, FileNotFoundError):
             assert time.monotonic() < end
             time.sleep(.005)
-    path = mode if mode in ("stream", "native") else "cpu"
+    path = mode if mode in ("stream", "native", "local") else "cpu"
+    if mode == "nested":
+        with socket.socket() as spare:
+            spare.bind(("127.0.0.1", 0))
+            path = f"nested?{spare.getsockname()[1]}"
+    if mode == "race":
+        for visit in range(1, 7):
+            answer = read(request("race"))
+            assert answer.count(b"HTTP/") == 1, answer
+            assert (b" 200 " in answer and answer.endswith(b"finished")) or (b" 504 " in answer and b"deadline" in answer), answer
+            assert read(request("fast")).endswith(f"ready {visit}".encode())
+        os.kill(pid, signal.SIGTERM)
+        print("ok")
+        sys.exit(0)
     start = time.monotonic()
     conn = request(path)
     while not (root / "entered").exists():
@@ -62,7 +75,7 @@ try:
         os.kill(pid, signal.SIGTERM)
     assert not (root / "late").exists()
     print("ok")
-except BaseException:
+except Exception:
     if pid is not None:
         try:
             os.kill(pid, signal.SIGKILL)

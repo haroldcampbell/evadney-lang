@@ -67,7 +67,7 @@ fn command(args[] text) -> i64 {
 	if args[0] == "cost" { return contracts.CostCommand(args[1:])}
 	if args[0] == "run" { return runCommand(args[1:])}
 	if args[0] == "check" { return package.CheckCommand(args[1:], checkPackage, checkHintsOn, checkHintsOff)}
-	if args[0] == "build" { return package.BuildCommand(args[1:], compiler.BuildWithOptions, checkPackage)}
+	if args[0] == "build" { return package.BuildCommand(args[1:], compilePackageFile, checkPackage)}
 	cli.Err("ev: unknown command " + args[0] + "\nTry 'ev --help'.\n")
 	return 2
 }
@@ -84,6 +84,12 @@ fn checkLibraryPackage(path text, output text, policies mut []frontend.PackagePo
 	var options frontend.BuildOptions = request
 	options.Library = true
 	return checkPackage(path, output, mut policies, policy, options)
+}
+
+// The package driver validates every module before publishing its entry.
+fn compilePackageFile(path text, output text, policies mut []frontend.PackagePolicy, policy text, request frontend.BuildOptions) -> (i64, frontend.BuildOptions) {
+	if output == "" { return checkPackage(path, output, mut policies, policy, request)}
+	return compiler.BuildWithOptions(path, output, mut policies, policy, request)
 }
 
 // checkPackage has the shape of a build that writes no artifact.

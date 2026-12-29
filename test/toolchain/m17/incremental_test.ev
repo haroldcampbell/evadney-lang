@@ -166,9 +166,11 @@ fn TestM63SharedBodiesAndDeterministicABF() {
 	trace("resolved", "\"body_parses\":1,")
 	test.Assert(digest("resolved.evb") == digest("resolved-repeat.evb"))
 	test.Assert(command([] text { "run", "resolved.evb"}, [] text {}, 0).Stdout == "42\n")
-	let names[] text = [] text { "type-before-syntax", "nested-type-before-syntax", "bare-return"}
+	command([] text { "check", "bodies/bare-return.ev"}, [] text {}, 0)
+	command([] text { "build", "-o", "bare.evb", "bodies/bare-return.ev"}, [] text {}, 0)
+	let names[] text = [] text { "type-before-syntax", "nested-type-before-syntax"}
 	let diagnostics[] text = [] text { "4:21: EV102: checker: cannot use bool as i32",
-		"5:25: EV102: checker: cannot use bool as i32", "5:1: EV101: parser: expected expression"}
+		"5:25: EV102: checker: cannot use bool as i32"}
 	for var i = 0; i < len(names); i ++ {
 		let source text = "bodies/" + names[i] + ".ev"
 		let checked test.CommandResult = command([] text { "check", source}, [] text { "EV_DIAGNOSTIC_STAGE=1"}, 1)
@@ -178,4 +180,18 @@ fn TestM63SharedBodiesAndDeterministicABF() {
 		require(checked.Stderr == built.Stderr && raw.TextContains(checked.Stderr, source + ":" + diagnostics[i]),
 		"unexpected diagnostic: " + checked.Stderr)
 	}
+}
+
+fn TestM90BareReturnAndResultArity() {
+	let source text = "module main\nuse std.cli\nfn report() { cli.Out(\"done\\n\") }\n" +
+	"fn guard() { defer report() if true { return; } cli.Out(\"late\") }\n" +
+	"fn main() -> i32 { guard() let f = fn() { return } f() return\n0 }\n"
+	require(raw.AtomicWrite("guard.ev", [] byte(source)), "could not write guard")
+	command([] text { "check", "guard.ev"}, [] text {}, 0)
+	command([] text { "build", "-o", "guard.evb", "guard.ev"}, [] text {}, 0)
+	test.Assert(command([] text { "run", "guard.evb"}, [] text {}, 0).Stdout == "done\n0\n")
+	require(raw.AtomicWrite("bad.ev", [] byte("module main\nfn main() -> i32 { return }\n")), "could not write rejection")
+	let checked = command([] text { "check", "bad.ev"}, [] text {}, 1)
+	let built = command([] text { "build", "-o", "bad.evb", "bad.ev"}, [] text {}, 1)
+	require(checked.Stderr == built.Stderr && raw.TextContains(checked.Stderr, "EV102: bare return"), checked.Stderr)
 }

@@ -3611,9 +3611,7 @@ fn readStatement(parser mut BodyParser) -> BodyNode{
 	if token.Value == "return" {
 		advance(mut parser.Cursor)
 		var expressions[] BodyNode = [] BodyNode{}
-		if parser.Cursor.Token.Value == "}" || parser.Cursor.Token.Value == ";" {
-			compatibilityError(mut parser, "expected expression")
-		} else {
+		if parser.Cursor.Token.Value != "}" && parser.Cursor.Token.Value != ";" {
 			expressions = readExpressions(mut parser)
 		}
 		return BodyNode{ Kind: "return", Token: token, End: parser.Cursor.Token.Start, Operands: expressions}
@@ -4878,6 +4876,10 @@ fn checkResultMatch(context mut SemanticContext, node mut BodyNode) -> bool {
 fn checkReturn(context mut SemanticContext, node mut BodyNode) -> bool {
 	let function FunctionInfo = context.Function
 	let expressions[] ExpressionInfo = fitUnknown(mut expandExpressions(mut checkExpressionsAs(mut context, mut node.Operands, function.Results)), len(function.Results))
+	if len(node.Operands) == 0 && len(function.Results) > 0 {
+		reject(mut context.Program, function.Path, function.Source, node.Token.Start, node.Token.End, "EV102", "bare return in a function with results; return the declared values", "checker")
+		return true
+	}
 	if len(expressions) != len(function.Results) {
 		reject(mut context.Program, function.Path, function.Source, node.Token.Start, node.End, "EV102", "wrong return value count", "checker")
 		return true

@@ -52,3 +52,17 @@ fn TestM46MaintainedSourceAuditRejectsFlatBootstrap() {
 	fixture_support.Require(text.Contains(rejected.Stderr, "declared compiler.frontend; expected main"),
 	"flat bootstrap audit did not identify filename-derived ownership")
 }
+
+fn TestM90SplitModuleAudit() {
+	fixture_support.Stage("m46-bootstrap/audit-canonical", "root")
+	let list text = "root/toolchain/active-sources.txt"
+	let original text = text(fixture_support.ReadBytes(list))
+	let file text = "bootstrap/compiler/frontend/extra.ev"
+	fixture_support.WriteText(list, original + "\n" + file + " -> compiler.evb\n")
+	let args = [] text { "verify", "modules", "--root", "root"}
+	fixture_support.RequireText(fixture_support.Run(args, 1).Stderr, "unavailable active Evadney source")
+	fixture_support.WriteText("root/" + file, "module compiler.frontend\n")
+	fixture_support.RequireText(fixture_support.Run(args, 0).Stdout, "4 active Evadney sources")
+	fixture_support.WriteText("root/" + file, "module compiler\n")
+	fixture_support.RequireText(fixture_support.Run(args, 1).Stderr, file + ": declared compiler; expected compiler.frontend")
+}

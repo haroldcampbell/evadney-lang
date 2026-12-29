@@ -58,6 +58,18 @@ fn TestM48Cases4803And4809ProofGate() {
 	let second text = proof("second", manual, revision, artifact, artifact)
 	fixture_support.WriteText("ledger.json", ledger(revision, artifact, first + "," + second))
 	fixture_support.RequireText(fixture_support.Run(args, 0).Stdout, "\"outcomes\":2")
+	fixture_support.Stage("m48", "code")
+	let codeAssertion text = "\"assertionRoot\":\"code\"," + assertion
+	let codeProof text = proof("first", codeAssertion, revision, artifact, artifact)
+	fixture_support.WriteText("ledger.json", ledger(revision, artifact, codeProof + "," + second))
+	fixture_support.RequireText(fixture_support.Run(args, 1).Stderr, "requires --code-root")
+	let codeArgs = [] text { args..., "--code-root", "code"}
+	fixture_support.Run(codeArgs, 0)
+	fixture_support.WriteText("code/assertions.ev", "// moved assertion")
+	fixture_support.RequireText(fixture_support.Run(codeArgs, 1).Stderr, "location or text differs")
+	fixture_support.WriteText("ledger.json", ledger(revision, artifact, first + "," + proof("second", codeAssertion, revision, artifact, artifact)))
+	fixture_support.RequireText(fixture_support.Run([] text { args..., "--code-root", "audit"}, 1).Stderr, "one assertion cannot stand for several")
+
 	fixture_support.WriteText("ledger.json", ledger(revision, artifact, first))
 	fixture_support.RequireText(fixture_support.Run(args, 1).Stderr, "lack exact proof")
 	fixture_support.WriteText("ledger.json", ledger(revision, artifact, first + "," + proof("second", assertion, revision, artifact, artifact)))

@@ -193,9 +193,6 @@ fn ModuleAudit(args[] text) -> i64 {
 			if shown == "" { shown = "<missing>"}
 			findings = append(findings, relative + ": declared " + shown + "; expected " + expected)
 		}
-		if slash >= 0 && member[slash + 1:] != "module.ev" {
-			findings = append(findings, relative + ": filename-based module encoding is not canonical; expected module.ev")
-		}
 	}
 	if len(findings) > 0 {
 		for var index = 0; index < len(findings); index ++ { cli.Err("module-audit: " + findings[index] + "\n")}

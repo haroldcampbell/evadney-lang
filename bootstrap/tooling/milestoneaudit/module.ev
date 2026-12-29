@@ -6,6 +6,7 @@ use tooling.common
 use tooling.json
 
 type Options struct {
+	CodeRoot text
 	Root text
 	Milestone text
 	Ledger text
@@ -40,6 +41,7 @@ fn Command(args[] text) -> i64 {
 		let value text = args[index + 1]
 		if value == "" { return usage()}
 		if key == "--root" && options.Root == "" { options.Root = value
+		} else if key == "--code-root" && options.CodeRoot == "" { options.CodeRoot = value
 		} else if key == "--milestone" && options.Milestone == "" { options.Milestone = value
 		} else if key == "--ledger" && options.Ledger == "" { options.Ledger = value
 		} else if key == "--expectations" && options.Expectations == "" { options.Expectations = value
@@ -54,14 +56,19 @@ fn Command(args[] text) -> i64 {
 	if options.Ledger != "" {
 		if ! relativeFile(options.Milestone) || ! hex(options.Revision, 40) || ! hex(options.Artifact, 64) ||
 		options.Expectations == "" || ! hex(options.ExpectationsSHA, 64) { return usage()}
+		if options.CodeRoot != "" {
+			let physical, resolved = fs.ResolvePath(options.CodeRoot)
+			if resolved != fs.Status.Ok || ! raw.IsDir(physical) { return common.Operational("milestones", "could not resolve code root")}
+			options.CodeRoot = physical
+		}
 		return checkLedger(root, options)
 	}
-	if options.Revision != "" || options.Artifact != "" || options.Expectations != "" || options.ExpectationsSHA != "" { return usage()}
+	if options.CodeRoot != "" || options.Revision != "" || options.Artifact != "" || options.Expectations != "" || options.ExpectationsSHA != "" { return usage()}
 	return inventory(root, options.Milestone)
 }
 
 fn usage() -> i64 {
-	return common.Operational("usage", "ev verify milestones --root ROOT [--milestone PATH [--ledger FILE --expectations FILE --expectations-sha256 HASH --revision REV --artifact SHA256]]")
+	return common.Operational("usage", "ev verify milestones --root ROOT [--milestone PATH [--ledger FILE [--code-root DIR] --expectations FILE --expectations-sha256 HASH --revision REV --artifact SHA256]]")
 }
 
 fn hasSuffix(value text, suffix text) -> bool {
@@ -456,7 +463,7 @@ fn proofProblem(root text, fields[] text, release text, options Options, coverag
 		}
 		if kind == "historical-exception" { return "historical exception leaves current acceptance open"}
 	} else if kind == "assertion" {
-		let problem text = assertionProblem(root, fields, coverage)
+		let problem text = assertionProblem(root, options.CodeRoot, fields, coverage)
 		if problem != "" { return problem}
 	} else { return "unrecognized proof kind"}
 	let evidence text = verifiedPath(root, stringValue(fields, "evidence"))
@@ -472,9 +479,19 @@ fn proofProblem(root text, fields[] text, release text, options Options, coverag
 	return ""
 }
 
-fn assertionProblem(root text, fields[] text, coverage Coverage) -> text {
+fn assertionProblem(root text, codeRoot text, fields[] text, coverage Coverage) -> text {
+	var selected text = root
+	let field, specified = json.Field(fields, "assertionRoot")
+	if specified {
+		let selector, valid = json.String(field)
+		if ! valid || selector != "planning" && selector != "code" { return "unknown assertion root"}
+		if selector == "code" {
+			if codeRoot == "" { return "a code assertion requires --code-root"}
+			selected = codeRoot
+		}
+	}
 	let relative text = stringValue(fields, "assertionPath")
-	let path text = verifiedPath(root, relative)
+	let path text = verifiedPath(selected, relative)
 	let line, lineOK = json.Int(value(fields, "assertionLine"))
 	let expected text = stringValue(fields, "assertionText")
 	if path == "" || ! lineOK || line < 1 || expected == "" { return "an exact assertion location and text are required"}

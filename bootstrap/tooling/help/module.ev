@@ -407,10 +407,11 @@ fn verifyHelp(route[] text) -> text {
 		})
 	}
 	if route[0] == "milestones" {
-		return help.Page("ev verify milestones --root ROOT [--milestone PATH [--ledger FILE --expectations FILE --expectations-sha256 HASH --revision REV --artifact SHA256]]",
+		return help.Page("ev verify milestones --root ROOT [--milestone PATH [--ledger FILE [--code-root DIR] --expectations FILE --expectations-sha256 HASH --revision REV --artifact SHA256]]",
 		"Inventory milestone evidence or check a completion ledger against an exact release.", [] help.Detail{
 			help.Row("--root ROOT", "Planning checkout containing milestone specs and evidence."),
 			help.Row("--milestone PATH", "Select one milestone directory relative to the planning checkout."),
+			help.Row("--code-root DIR", "Code checkout for ledger assertions whose assertionRoot is code."),
 			help.Row("--ledger FILE", "Verify the schema-1 completion ledger for the selected milestone."),
 			help.Row("--expectations FILE", "Reviewed schema-1 outcome map, separate from the replay ledger."),
 			help.Row("--expectations-sha256 HASH", "Trusted digest of the reviewed outcome map."),

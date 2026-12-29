@@ -61,6 +61,11 @@ fn TestM88Case8810NilJSON() {
 		let value, status = json.Parse(result.Stderr, json.DefaultLimits())
 		fixture_support.Require(status == json.Status.Ok, result.Stderr)
 		fixture_support.RequireText(result.Stderr, "\"actualType\":\"nil\"")
+		fixture_support.RequireText(result.Stderr, "\"hints\":[\"Use 0 for an i32 zero value.\"]")
 		fixture_support.RequireText(result.Stderr, "\"code\":\"EV102\"")
 	}
+	fixture_support.RequireText(fixture_support.Run([] text { "check", "bad.ev"}, 1).Stderr, "Use 0 for an i32 zero value.")
+	fixture_support.WriteText("fixed.ev", "module main\nfn main() -> i32 { let n i32 = 0 return n }\n")
+	fixture_support.Run([] text { "check", "fixed.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "fixed.evb", "fixed.ev"}, 0)
 }

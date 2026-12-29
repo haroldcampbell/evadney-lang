@@ -2042,6 +2042,14 @@ fn qualifyChange(requestedRoot text, runner text, evidence text, cache text, cha
 		return common.Operational("qualify", "change evidence directory must be empty and the cache writable")
 	}
 	let token text = raw.CapabilityToken("process.exec")
+	var auditModules bool = len(changed) == 0
+	for var index = 0; index < len(changed); index ++ {
+		if changed[index] == "toolchain/active-sources.txt" || text.HasPrefix(changed[index], "bootstrap/") && common.IsSource(changed[index]) { auditModules = true}
+	}
+	if auditModules {
+		let status i64 = verify.ModuleAudit([] text { "--root", root})
+		if status != 0 { return status}
+	}
 	let suiteSettings qualificationrecipe.InstalledJob = settings.InstalledJobs[0]
 	let scratch text = raw.PathJoin(evidence, "scratch")
 	let compilerCache text = "EV_COMPILER_CACHE=" + raw.PathJoin(cache, "compiler")

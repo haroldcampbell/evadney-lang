@@ -2733,7 +2733,11 @@ fn lex(source text) -> ([] FrontToken, bool, i64, i64, text) {
 			}
 			if ! closed { return tokens, false, start, length, "unterminated literal"}
 			var kind text = "string"
-			if quoteByte == '\'' { kind = "char"}
+			if quoteByte == '\'' {
+				kind = "char"
+				let problem text = characterSpellingProblem(source[start: pos])
+				if len(problem) > 0 { return tokens, false, start, pos, problem}
+			}
 			tokens = append(tokens, FrontToken{ Kind: kind, Class: kind, Value: source[start: pos], Start: start, End: pos})
 		} else {
 			if pos >= nextLimitProbe && length > 262144 {
@@ -3461,8 +3465,8 @@ fn functionType(params[] text, results[] text) -> text {
 	return result + ")"
 }
 
-// fixedArrayLength is the length of a fixed array type's "[N]" prefix,
-// or 0 when type is not a fixed array.
+// fixedArrayLength is how many bytes a fixed array type's "[N]" prefix takes,
+// or 0 when type is not a fixed array. staticArrayLength is N.
 fn fixedArrayLength(type text) -> i64 {
 	if len(type) < 3 || type[0] != '[' || ! digit(type[1]) { return 0}
 	var index i64 = 1
@@ -5457,6 +5461,10 @@ fn checkAssignment(context mut SemanticContext, wanted text, nodes mut []BodyNod
 	}
 	if assignable(wanted, got.Type) || widensEnum(context.Program, wanted, got.Type) { return true}
 	rejectInnerInterface(mut context, wanted, got)
+	if arrayLengthsDiffer(wanted, got.Type) {
+		rejectType(mut context, got, "cannot assign " + withoutBases(got.Type) + " to " + withoutBases(wanted) + " because the array lengths differ",
+		diagnostics.Detail{ Kind: "type.array-length", Expected: wanted, Actual: got.Type})
+	}
 	let silent text = silentConversion(context, wanted, got.Type)
 	if silent != "" { reject(mut context.Program, context.Function.Path, context.Function.Source, got.Start, got.End, "EV102", silent, "checker")}
 	if ! hasPrefix(wanted, "enum:") || index >= len(nodes) { return false}
@@ -7185,6 +7193,11 @@ fn callExpression(context mut SemanticContext, callable ExpressionInfo, nodes mu
 		} else if erasesWriteCallback(callable.Type[5:], arguments[0].Type) {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, arguments[0].Start, arguments[0].End,
 			"EV102", "cannot erase the write permission of a slice callback or record callback", "checker")
+		} else if fixedArrayLength(callable.Type[5:]) > 0 {
+			// No conversion makes a fixed array.
+			let wanted text = withoutBases(callable.Type[5:])
+			reject(mut context.Program, context.Function.Path, context.Function.Source, arguments[0].Start, arguments[0].End,
+			"EV102", "cannot convert " + withoutBases(arguments[0].Type) + " to " + wanted + "; write its elements in " + wanted + "{...}", "checker")
 		} else if ! sliceConvertible(callable.Type[5:], arguments[0].Type) {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, arguments[0].Start, arguments[0].End,
 			"EV102", "cannot convert " + arguments[0].Type + " to " + callable.Type[5:], "checker")
@@ -7873,10 +7886,8 @@ fn assignable(wanted text, got text) -> bool {
 	if wanted == "interface" { return referenceType(got)}
 	if got == "interface" { return false}
 	if hasPrefix(wanted, "[]") && hasPrefix(got, "[]") { return sameElement(wanted[2:], got[2:])}
-	// The lengths must match.
-	let wantedLength i64 = fixedArrayLength(wanted)
-	if wantedLength > 0 || fixedArrayLength(got) > 0 {
-		return wantedLength == fixedArrayLength(got) && sameElement(wanted[wantedLength:], got[wantedLength:])
+	if fixedArrayLength(wanted) > 0 || fixedArrayLength(got) > 0 {
+		return staticArrayLength(wanted) == staticArrayLength(got) && sameElement(wanted[fixedArrayLength(wanted):], got[fixedArrayLength(got):])
 	}
 	if pointerType(wanted) && pointerType(got) { return pointerAssignable(wanted, got)}
 	if hasPrefix(wanted, "map[") && hasPrefix(got, "map[") {
@@ -7900,6 +7911,17 @@ fn assignable(wanted text, got text) -> bool {
 	if Widens(wanted, got) { return true}
 	if wanted == "byte" && got == "char" { return true}
 	return false
+}
+
+// arrayLengthsDiffer reports types that would match if the lengths of their
+// fixed arrays were equal.
+fn arrayLengthsDiffer(wanted text, got text) -> bool {
+	if hasPrefix(wanted, "[]") && hasPrefix(got, "[]") { return arrayLengthsDiffer(wanted[2:], got[2:])}
+	let wantedAt i64 = fixedArrayLength(wanted)
+	let gotAt i64 = fixedArrayLength(got)
+	if wantedAt == 0 || gotAt == 0 { return false}
+	if arrayLengthsDiffer(wanted[wantedAt:], got[gotAt:]) { return true}
+	return staticArrayLength(wanted) != staticArrayLength(got) && sameElement(wanted[wantedAt:], got[gotAt:])
 }
 
 // sliceConvertible reports whether a conversion to wanted accepts a value
@@ -8120,6 +8142,40 @@ fn digitValue(value byte) -> i64 {
 	if value >= 'a' && value <= 'z' { return i64(value - 'a') + 10}
 	if value >= 'A' && value <= 'Z' { return i64(value - 'A') + 10}
 	return 99
+}
+
+// characterSpellingProblem checks a character token, quotes included, and
+// returns "" for one ASCII character or one supported escape.
+fn characterSpellingProblem(spelling text) -> text {
+	var count i64 = 0
+	var wide bool = false
+	var escape text = ""
+	for var at = 1; at < len(spelling) - 1; at ++ {
+		let current byte = spelling[at]
+		// The later bytes of a UTF-8 character don't count.
+		if current >= 128 && current < 192 { continue}
+		if current >= 192 { wide = true}
+		count ++
+		if current != '\\' { continue}
+		at ++
+		let escaped byte = spelling[at]
+		if escaped == 'x' && at + 2 < len(spelling) - 1 && hexValue(spelling[at + 1]) >= 0 && hexValue(spelling[at + 2]) >= 0 {
+			at += 2
+		} else if escaped != 'n' && escaped != 'r' && escaped != 't' && escaped != '\\' && escaped != '"' && escaped != '\'' && escape == "" {
+			var end i64 = at + 1
+			for end < len(spelling) - 1 && spelling[end] >= 128 && spelling[end] < 192 { end ++}
+			escape = spelling[at - 1: end]
+		}
+	}
+	if escape != "" { return "unsupported escape " + escape + " in a character literal; use \\n, \\r, \\t, \\\\, \\\", \\' or \\xNN"}
+	if count == 1 && ! wide { return ""}
+	if count == 1 { return "expected an ASCII character in a character literal, found " + spelling + "; write it as text in double quotes"}
+	var found text = raw.Decimal(count)
+	if count == 0 { found = "none"}
+	if count == 2 { found = "two"}
+	// A missing quote can pair with one far below.
+	if len(spelling) > 40 || contains(spelling, "\n") { return "expected one character in a character literal, found " + found + "; check that its closing quote is there"}
+	return "expected one character in a character literal, found " + found + " in " + spelling
 }
 
 // integerSpellingProblem checks a number token (M55-EQ-04, Idea 47 slice

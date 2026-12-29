@@ -6,6 +6,18 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## Bugs 031 and 032 · Array lengths and character literals
+
+- **Fixed:** a `[2]T` is refused where a `[3]T` is needed, with `EV102`. Lengths
+  with the same number of digits counted as equal, so the program built and
+  could stop when it read a missing element.
+- **Fixed:** `ev check` refuses a conversion to a fixed array type, such as
+  `[3]i32(x)`. Only `ev build` refused it, with exit 2.
+- **Fixed:** `ev check` refuses a character literal that isn't one ASCII
+  character or one supported escape, with `EV101`. Only `ev build` refused `'ab'`.
+- **Breaking:** `'\0'` and `'\q'` built as the characters `0` and `q`, and are
+  now errors. Write `'\x00'` for a zero byte.
+
 ## M87 · Long-running jobs and signed-in requests
 
 - **New:** `process.Launch` starts a job that keeps running after the program

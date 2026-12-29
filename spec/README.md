@@ -6,6 +6,31 @@ Use the working program to understand the intended change. Confirm it also
 preserves the intent of your own program. A proposed rule can disagree with
 the compiler while a chapter is under review.
 
+## Chapters
+
+One of 15 chapters is written. Chapter numbers are fixed.
+
+| # | Chapter | Covers | Status |
+| ---: | --- | --- | --- |
+| 1 | Source text | Tokens, comments, names, statement separators | Not written |
+| 2 | Modules | Imports, visibility, packages | Not written |
+| 3 | [Types and assignment](03-types-and-assignment.md) | Built-in types, literals, which value fits where, `nil` | Written |
+| 4 | Names and bindings | `let`, `var`, scope, shadowing, unused names | Not written |
+| 5 | Expressions | Operators, evaluation order, overflow, interpolation | Not written |
+| 6 | Statements | `if`, `switch`, loops, unreachable code | Not written |
+| 7 | Functions | Calls, results, `mut` parameters, variadics, closures | Not written |
+| 8 | Records and enums | Copying, equality, enums with data, `match` | Not written |
+| 9 | Collections and pointers | Arrays, slices, maps, indexing, `append`, `?*T` | Not written |
+| 10 | Generics | Type parameters, constraints, generic records | Not written |
+| 11 | Errors and cleanup | `Result`, `?`, exceptions, `defer` | Not written |
+| 12 | Capabilities and limits | Scopes, work bounds, deadlines, tracing | Not written |
+| 13 | Macros | Quotation and expansion | Not written |
+| 14 | Running a program | Startup, exit status, runtime errors, memory | Not written |
+| 15 | Interfaces with methods | Methods and receivers, named interfaces, interface values, method constraints, reading a value back | Design in progress |
+
+The spec doesn't cover the standard library (including tasks, channels and actors), the
+`ev` commands or the artifact format.
+
 ## Look up a diagnostic
 
 From this checkout with the pilot toolchain, use one of these commands.

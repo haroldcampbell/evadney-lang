@@ -1,0 +1,35 @@
+module main
+use std.authority
+use std.cli
+use std.http
+use std.trace
+
+fn main() -> i32 {
+	let args[] text = cli.Args()
+	let grant, ok = authority.Request(trace.SystemScope.Network)
+	if ! ok { return 1}
+	var request http.ClientRequest = http.ClientRequest{ URL: args[0], Method: args[1],
+		Headers: [] http.Header{}, ConnectMS: 1000, TimeoutMS: 2000, MaxResponseBytes: 32}
+	if args[2] == "follow" { request.MaxRedirects = 2}
+	if args[2] == "maximum" { request.MaxResponseBytes = 1048573}
+	if args[2] == "signed" { request.Authorization = "Bearer local-fixture"}
+	if args[2] == "body" { request.Body = [] byte("payload")}
+	for var i = 3; i + 1 < len(args); i += 2 {
+		request.Headers = append(request.Headers, http.Header{ Name: args[i], Value: args[i + 1]})
+	}
+	let result http.ClientResult = http.Fetch(grant, request)
+	if result.Outcome == http.ClientOutcome.Invalid{ cli.Out("invalid"); return 0}
+	if result.Outcome == http.ClientOutcome.ResponseLimit{ cli.Out("limit"); return 0}
+	if result.Outcome != http.ClientOutcome.Completed{ return 2}
+	cli.Out(text(result.Status) + " " + text(result.Body) + "\n")
+	for var i = 0; i < len(result.Headers); i ++ {
+		cli.Out(result.Headers[i].Name + "=" + result.Headers[i].Value + "\n")
+	}
+	let first, present = http.ResultHeader(result, "rEtRy-AfTeR")
+	let empty, hasEmpty = http.ResultHeader(result, "EMPTY")
+	let missing, hasMissing = http.ResultHeader(result, "absent")
+	if present { cli.Out("first=" + first + "\n")}
+	if hasEmpty && empty == "" { cli.Out("empty present\n")}
+	if hasMissing || missing != "" { return 3}
+	return 0
+}

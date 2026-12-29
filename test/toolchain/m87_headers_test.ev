@@ -1,0 +1,28 @@
+module m87Headers
+use std.test
+use fixture_support
+
+fn headers(mode text) {
+	fixture_support.Stage("m87-long-jobs/headers.ev", "headers.ev")
+	fixture_support.Stage("m87-long-jobs/headers.py", "probe.py")
+	fixture_support.Stage("m87-long-jobs/driver.ev", "driver.ev")
+	fixture_support.Run([] text { "build", "-o", "headers.evb", "headers.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "driver.evb", "driver.ev"}, 0)
+	let result test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "run", "driver.evb", "--", raw.TestFixtureRoot("."), mode},
+		Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	fixture_support.Require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 0, mode + ": " + result.Stderr)
+}
+
+fn TestM87Case8760FinalHeaders() { headers("8760")}
+
+fn TestM87Case8761FirstMatch() { headers("8761")}
+
+fn TestM87Case8762RequestHeaders() { headers("8762")}
+
+fn TestM87Case8763HeaderLimit() { headers("8763")}
+
+fn TestM87Case8764HeaderEncoding() { headers("8764")}
+
+fn TestM87Case8765Methods() { headers("8765")}
+
+fn TestM87Case8766RedirectHeaders() { headers("8766")}

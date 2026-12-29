@@ -2283,7 +2283,8 @@ fn requestPath(value i64) -> i64 {
 fn requestStream(mode i64, limit i64) -> bool {
 	if mode < 0 || mode > 2 { return false}
 	if mode != 2 { return limit == 0}
-	return limit >= 0 && limit <= 1048576
+	// 1 MiB, and room for std.http to receive a response's headers with it.
+	return limit >= 0 && limit <= 1114144
 }
 // variableName is the text before the first "=".
 fn variableName(value i64) -> i64 { return textPart(value, 0, vmScan(textAt(value), 0, vmLength(value), 61))}

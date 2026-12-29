@@ -149,7 +149,7 @@ fn HeaderValue(request Request, name text) -> (text, bool) {
 	return "", false
 }
 
-fn trimCookiePair(value text) -> text {
+fn trimHeaderWhitespace(value text) -> text {
 	var start i64 = 0
 	var end i64 = len(value)
 	for start < end && (value[start] == ' ' || value[start] == '\t') { start ++}
@@ -161,7 +161,7 @@ fn cookieHeaderValue(header text, name text) -> (text, bool) {
 	var start i64 = 0
 	for var i = 0; i <= len(header); i ++ {
 		if i != len(header) && header[i] != ';' { continue}
-		let pair text = trimCookiePair(header[start: i])
+		let pair text = trimHeaderWhitespace(header[start: i])
 		var equal i64 = 0
 		for equal < len(pair) && pair[equal] != '=' { equal ++}
 		if equal > 0 && equal < len(pair) && validHeaderName(pair[: equal]) && pair[: equal] == name {
@@ -541,10 +541,18 @@ type ClientOutcome enum {
 	TransportFailure
 }
 
-// ClientRequest is one request. Authorization, when set, is the value of that
-// header: it is sent only over HTTPS or to this machine, never after a
-// redirect, and other programs cannot see it. Other headers are visible in
-// the process list, so they must not hold secrets.
+// ClientRequest describes one Fetch. URL is an absolute HTTP or HTTPS URL.
+// Method is GET, HEAD, OPTIONS, POST, PUT, PATCH or DELETE.
+// Authorization is the complete credential value. It requires HTTPS or a
+// loopback host and zero redirects. Only Authorization is hidden from the
+// process list. Never put secrets such as an X-API-Key in Headers.
+// Headers holds up to 32 request fields. Header.Name is an HTTP token and
+// Header.Value is the field value (up to 1024 UTF-8 bytes, nonblank).
+// Body holds the outgoing bytes, empty for GET and HEAD.
+// ConnectMS and TimeoutMS bound connection setup and the entire transfer in
+// milliseconds. MaxRedirects permits 0 to 8 hops for GET or HEAD. Positive
+// values permit only Accept and Content-Type as caller-supplied headers.
+// MaxResponseBytes bounds the response body, independently of its headers.
 type ClientRequest struct {
 	URL text
 	Method text
@@ -557,10 +565,24 @@ type ClientRequest struct {
 	MaxResponseBytes i64
 }
 
+// Outcome reports completion or the reason Fetch failed. On completion,
+// Status is the final HTTP status, Body is the payload (empty for HEAD), and
+// Headers holds the final response fields in wire order, including repeats.
+// On failure Status is zero and Body and Headers are empty.
 type ClientResult struct {
 	Outcome ClientOutcome
 	Status i32
 	Body[] byte
+	Headers[] Header
+}
+
+// ResultHeader returns the first case-insensitive match for name in result,
+// and true if present. A missing field returns empty text and false.
+fn ResultHeader(result ClientResult, name text) -> (text, bool) {
+	for var i = 0; i < len(result.Headers); i ++ {
+		if equalHeaderName(result.Headers[i].Name, name) { return result.Headers[i].Value, true}
+	}
+	return "", false
 }
 
 fn clientFailure(outcome ClientOutcome) -> ClientResult{
@@ -569,7 +591,7 @@ fn clientFailure(outcome ClientOutcome) -> ClientResult{
 
 fn supportedMethod(method text) -> bool {
 	return method == "GET" || method == "POST" || method == "PUT" ||
-	method == "PATCH" || method == "DELETE"
+	method == "PATCH" || method == "DELETE" || method == "HEAD" || method == "OPTIONS"
 }
 
 fn clientText(value text) -> bool {
@@ -617,14 +639,20 @@ fn validClientRequest(request ClientRequest) -> bool {
 	if request.TimeoutMS <= 0 || request.TimeoutMS > 300000 ||
 	request.ConnectMS <= 0 || request.ConnectMS > request.TimeoutMS{ return false}
 	if request.MaxRedirects < 0 || request.MaxRedirects > 8 { return false}
-	if request.Method != "GET" && request.MaxRedirects != 0 { return false}
-	if request.Method == "GET" && len(request.Body) != 0 { return false}
+	let mayFollow bool = request.Method == "GET" || request.Method == "HEAD"
+	if ! mayFollow && request.MaxRedirects != 0 { return false}
+	if mayFollow && len(request.Body) != 0 { return false}
 	if len(request.Body) > 1048576 || request.MaxResponseBytes < 0 ||
 	request.MaxResponseBytes > 1048573 || len(request.Headers) > 32 { return false}
 	for var i = 0; i < len(request.Headers); i ++ {
 		let header Header = request.Headers[i]
-		if header.Name != "Accept" && header.Name != "Content-Type" { return false}
-		if len(header.Value) > 1024 || ! clientText(header.Value) { return false}
+		if ! validHeaderName(header.Name) || len(header.Value) > 1024 || ! clientText(header.Value) ||
+		trimHeaderWhitespace(header.Value) == "" { return false}
+		let name, ok = text.LowerASCII(header.Name)
+		if ! ok || name == "host" || name == "content-length" || name == "transfer-encoding" ||
+		name == "connection" || name == "expect" || name == "authorization" ||
+		name == "proxy-authorization" || name == "cookie" { return false}
+		if request.MaxRedirects > 0 && name != "accept" && name != "content-type" { return false}
 	}
 	return true
 }
@@ -640,7 +668,7 @@ fn seconds(ms i64) -> text {
 fn clientArguments(request ClientRequest) -> [] text {
 	var redirectProtocols text = "=http,https"
 	if text.HasPrefix(request.URL, "https://") { redirectProtocols = "=https"}
-	var items[] text = [] text { "--disable", "--silent", "--show-error", "--globoff",
+	var items[] text = [] text { "--disable", "--silent", "--stderr", "/dev/null", "--include", "--no-buffer", "--globoff",
 		"--noproxy", "*", "--proto", "=http,https", "--proto-redir", redirectProtocols,
 		"--request", request.Method, "--connect-timeout", seconds(request.ConnectMS),
 		"--max-time", seconds(request.TimeoutMS)}
@@ -652,9 +680,14 @@ fn clientArguments(request ClientRequest) -> [] text {
 		items = append(items, "--config")
 		items = append(items, "-")
 	}
-	let limits[] text = [] text {
-		"--max-filesize", text.FormatInt(request.MaxResponseBytes), "--write-out", "%{http_code}"}
-	for var i = 0; i < len(limits); i ++ { items = append(items, limits[i])}
+	if request.Method == "HEAD" {
+		items = append(items, "--head")
+	} else {
+		items = append(items, "--max-filesize")
+		items = append(items, text.FormatInt(request.MaxResponseBytes))
+	}
+	items = append(items, "--write-out")
+	items = append(items, "\n%{size_header} %{size_download} %{http_code}")
 	for var i = 0; i < len(request.Headers); i ++ {
 		let header Header = request.Headers[i]
 		items = append(items, "--header")
@@ -696,27 +729,86 @@ fn clientInput(request ClientRequest) -> [] byte {
 	return output
 }
 
+// A blank line ends a block. Only a status line at the start of a block
+// replaces the previous fields. Ignore trailers, obsolete continuation
+// lines, malformed fields and values that cannot be represented as UTF-8.
+fn clientResponseHeaders(dump text) -> [] Header{
+	var headers[] Header = [] Header{}
+	var inBlock bool = false
+	var start i64 = 0
+	for var i = 0; i < len(dump); i ++ {
+		if dump[i] != '\n' { continue}
+		var end i64 = i
+		if end > start && dump[end - 1] == '\r' { end --}
+		let line text = dump[start: end]
+		start = i + 1
+		if line == "" { inBlock = false; continue}
+		if ! inBlock {
+			if text.HasPrefix(line, "HTTP/") {
+				headers = [] Header{}
+				inBlock = true
+			}
+			continue
+		}
+		let colon i64 = text.Index(line, ":")
+		if colon <= 0 || ! validHeaderName(line[: colon]) { continue}
+		let value text = trimHeaderWhitespace(line[colon + 1:])
+		if text.ValidUTF8(value) { headers = append(headers, Header{ Name: line[: colon], Value: value})}
+	}
+	return headers
+}
+
+fn clientProcess(request ClientRequest) -> process.Request{
+	return process.Request{ Executable: "/usr/bin/curl", Directory: "/",
+		// curl enforces TimeoutMS. Give it time to flush transfer statistics
+		// so a limit reached before a network timeout can still be reported.
+		Args: clientArguments(request), Environment: [] text {}, TimeoutMS: request.TimeoutMS + 100,
+		Stdout: process.StreamMode.Capture, Stderr: process.StreamMode.Discard,
+		// The body, 64 KiB of headers, and the --write-out line.
+		StdoutBytes: request.MaxResponseBytes + 65536 + 32, StderrBytes: 0}
+}
+
+// --write-out appends this line even to a binary body. The sizes come from
+// curl, so neither a status line nor a delimiter in the body can change
+// the boundaries. A missing or invalid footer produces a transport failure.
+fn clientSizes(footer text) -> (i64, i64, i32) {
+	let fields, split = text.Split(footer, " ", 3)
+	if split != text.EditStatus.Ok || len(fields) != 3 { return-1,-1, 0}
+	let headers, hOK = text.ParseI64(fields[0])
+	let body, bOK = text.ParseI64(fields[1])
+	let status, sOK = text.ParseI32(fields[2])
+	if hOK != text.ParseI64Status.Ok || bOK != text.ParseI64Status.Ok || sOK != text.ParseI32Status.Ok{ return-1,-1, 0}
+	return headers, body, status
+}
+
 fn Fetch(capability authority.Capability, request ClientRequest) -> ClientResult{
 	if ! authority.Check(capability, trace.SystemScope.Network) { return clientFailure(ClientOutcome.Denied)}
 	let grant, allowed = authority.Request(trace.SystemScope.ProcessExec)
 	if ! allowed { return clientFailure(ClientOutcome.Denied)}
 	if ! validClientRequest(request) { return clientFailure(ClientOutcome.Invalid)}
-	let settings process.Request = process.Request{ Executable: "/usr/bin/curl", Directory: "/",
-		Args: clientArguments(request), Environment: [] text {}, TimeoutMS: request.TimeoutMS,
-		Stdout: process.StreamMode.Capture, Stderr: process.StreamMode.Capture,
-		StdoutBytes: request.MaxResponseBytes + 3, StderrBytes: 4096}
+	let settings process.Request = clientProcess(request)
 	let result process.Result = process.RunControlled(grant, settings, clientInput(request), fn() -> bool { return false})
-	if result.Outcome == process.Outcome.TimedOut{ return clientFailure(ClientOutcome.Deadline)}
 	if result.Outcome == process.Outcome.OutputLimit{ return clientFailure(ClientOutcome.ResponseLimit)}
+	if result.Outcome == process.Outcome.TimedOut{ return clientFailure(ClientOutcome.Deadline)}
 	if result.Outcome != process.Outcome.Exited{ return clientFailure(ClientOutcome.TransportFailure)}
+	if result.ExitCode == 63 { return clientFailure(ClientOutcome.ResponseLimit)}
+	let wire text = text(result.Stdout)
+	let end i64 = text.LastIndexByte(wire, '\n')
+	var footer text = ""
+	if end >= 0 && len(wire) - end <= 32 { footer = wire[end + 1:]}
+	let headerSize, bodySize, status = clientSizes(footer)
+	// curl 8.1 rejects a single header line over its own 100 KiB limit
+	// with CURLE_OUT_OF_MEMORY before it can emit that line.
+	if headerSize > 65536 || bodySize > request.MaxResponseBytes || result.ExitCode == 27 && status >= 100 {
+		return clientFailure(ClientOutcome.ResponseLimit)
+	}
 	if result.ExitCode == 28 { return clientFailure(ClientOutcome.Deadline)}
 	if result.ExitCode == 47 { return clientFailure(ClientOutcome.RedirectLimit)}
-	if result.ExitCode == 63 { return clientFailure(ClientOutcome.ResponseLimit)}
-	if result.ExitCode != 0 || len(result.Stdout) < 3 { return clientFailure(ClientOutcome.TransportFailure)}
-	let end i64 = len(result.Stdout) - 3
-	let status, parsed = text.ParseI32(text(result.Stdout[end:]))
-	if parsed != text.ParseI32Status.Ok || status < 100 || status > 599 {
-		return clientFailure(ClientOutcome.TransportFailure)
-	}
-	return ClientResult{ Outcome: ClientOutcome.Completed, Status: status, Body: result.Stdout[: end]}
+	if result.ExitCode != 0 || status < 100 || status > 599 || headerSize < 0 || bodySize < 0 ||
+	headerSize > end || bodySize > end - headerSize { return clientFailure(ClientOutcome.TransportFailure)}
+	// curl can emit HTTP trailers after the body. Count them against the
+	// header budget and keep them out of both the body and the initial fields.
+	if end - bodySize > 65536 { return clientFailure(ClientOutcome.ResponseLimit)}
+	return ClientResult{ Outcome: ClientOutcome.Completed, Status: status,
+		Body: [] byte(wire[headerSize: headerSize + bodySize]), Headers: clientResponseHeaders(wire[: headerSize])}
 }

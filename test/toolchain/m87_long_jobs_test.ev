@@ -84,3 +84,7 @@ fn TestM92Case9224() { runM92Case("9224")}
 fn TestM92Case9230() { runM92Case("9230")}
 
 fn TestM92Case9231() { runM92Case("9231")}
+
+fn TestM92Case9240() { runM92Case("9240")}
+
+fn TestM92Case9241() { runM92Case("9241")}

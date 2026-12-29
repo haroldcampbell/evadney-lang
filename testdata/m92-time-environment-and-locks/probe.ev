@@ -22,6 +22,20 @@ fn probe(args[] text) -> i32 {
 		} else { return 2}
 		return 0
 	}
+	if mode == "list" {
+		let limit, _ = text.ParseI64(args[2])
+		let names, status = fs.ListDirectory(args[1], limit)
+		if status != fs.Status.Ok && len(names) != 0 { return 1}
+		if status == fs.Status.Ok{ cli.Out("ok")
+		} else if status == fs.Status.Missing{ cli.Out("missing")
+		} else if status == fs.Status.WrongKind{ cli.Out("kind")
+		} else if status == fs.Status.Invalid{ cli.Out("invalid")
+		} else if status == fs.Status.Denied{ cli.Out("denied")
+		} else if status == fs.Status.LimitExceeded{ cli.Out("limit")
+		} else { return 2}
+		for var i = 0; i < len(names); i ++ { cli.Out("\n" + names[i])}
+		return 0
+	}
 	if mode == "now" { cli.Out(text(time.NowMS())); return 0}
 	if mode == "clock" {
 		let first = time.MonotonicMS()

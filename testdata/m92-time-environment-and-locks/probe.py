@@ -166,5 +166,28 @@ elif case == 9231:
     assert run("range", "regular", "0", "1048576") == b"ok:a"
     os.chmod("regular", 0)
     assert run("range", "regular", "0", "1") == b"denied"
+elif case == 9240:
+    Path("d/sub/deep").mkdir(parents=True)
+    for name in ["b", ".hidden", "é"]:
+        Path("d", name).write_bytes(b"")
+    Path("d/link").symlink_to("absent")
+    os.mkfifo("d/fifo")
+    assert run("list", "d", "6").decode().split("\n") == ["ok", ".hidden", "b", "fifo", "link", "sub", "é"]
+    assert run("list", "d/sub/deep", "0") == b"ok"
+elif case == 9241:
+    Path("d").mkdir()
+    Path("d/a").write_bytes(b"")
+    Path("d/b").write_bytes(b"")
+    Path("link").symlink_to("d")
+    assert run("list", "d", "1") == b"limit"
+    for limit in ["-1", "4097"]:
+        assert run("list", "d", limit) == b"invalid"
+    assert run("list", "link", "9") == run("list", "d/a", "9") == b"kind"
+    assert run("list", "absent", "9") == b"missing" and run("list", "", "9") == b"invalid"
+    os.chmod("d", 0)
+    try:
+        assert run("list", "d", "9") == b"denied"
+    finally:
+        os.chmod("d", 0o700)
 else:
     raise ValueError(case)

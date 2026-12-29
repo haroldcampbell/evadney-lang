@@ -95,7 +95,7 @@ All times are in nanoseconds.
 | Function | Result |
 | --- | --- |
 | `Read(file, at, count)`, `Write(file, at, count)`, `Close(file)`, `Rewind(file)` | Stream operations |
-| `Open(path, way, mode)`, `OpenAt(directory, path, way, mode)` | Opens a file one of seven ways; see `openFlags` |
+| `Open(path, way, mode)`, `OpenAt(directory, path, way, mode)` | Opens a file one of ten ways; see `openFlags` |
 | `SetMode(file, mode)` | Permission bits |
 | `Stat(file, block)`, `StatPath(path, follow, block)` | Ten words: mode, size, links, device, file number, and modification and creation times |
 | `Allowed(path, way)` | Whether this process may read, write or execute |
@@ -123,6 +123,18 @@ every output that way.
 | `Pipe(block)` | A pipe's two ends |
 | `PreparePipeWriter(file)` | Enable nonblocking writes and suppress SIGPIPE on this descriptor |
 | `Spawn(arguments, environment, directory, input, output, diagnostic, blocked)` | Starts a program in a process group of its own |
+| `SpawnSupervisor(arguments, environment, input, output)`, `DetachOwner()` | Start a fresh session with default signals and a closed descriptor table, then orphan its owner and reap the intermediate child |
+| `ForkJob(args, env, directory, output, diagnostic, gate)`, `ReleaseJob(gate, run)` | Start a group leader, then authorize exec after its identity is durable. Owner death before release closes the gate |
+| `StatIn(directory, name, block)` | Inspect a directory entry without following its final symlink or opening a descriptor |
+| `JobLock(fd, set)` | Set an exclusive POSIX record lock or query its owner without acquiring it |
+| `ChildEnded(pid)`, `WaitJobChild(pid, result)` | Observe an unreaped child using waitid with WNOWAIT; reap with a bounded nonblocking wait |
+| `GroupOf(pid)`, `ZombieStatus(pid, birth)`, `JobExitEvent(queue, pid)` | Current group and wait status from a matching zombie or a registered exit event |
+| `JobPipeIO(fd, data, size, writing)` | Bounded transfer on a private nonblocking handshake pipe |
+| `ProcessBirth(pid, zombie)`, `GroupHasChildren(pid)` | Read a process's Unix birth time in microseconds, optionally including zombies, and look for surviving group members |
+| `JobDiskRoom(fd)`, `Flush(fd)` | Query available blocks on the job volume and flush a file before publishing it |
+| `UnixMS()`, `SupervisorPID()` | Wall-clock milliseconds and the caller's process number |
+| `SuppressPipeSignal(fd)` | Report a closed reader through the write result while preserving blocking writes |
+| `EventQueue()`, `WatchJob(queue, id, filter, notes)`, `WaitJobEvent(queue, ms)` | Watch the job's directory, output, process exit and volume events; wait until an event or the next deadline |
 | `Wait(process, block, result)` | A child's end: exit status, signal and peak memory |
 | `Children(process, block, capacity)` | A process's children |
 | `SetPoll(list, slot, file)`, `SetPollOutput(list, slot, file)`, `PollFile(list, slot)`, `PollReady(list, slot)`, `Poll(list, count, milliseconds)` | Waits for several streams |

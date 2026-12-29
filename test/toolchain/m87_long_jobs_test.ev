@@ -1,0 +1,49 @@
+module m87LongJobs
+use std.test
+use fixture_support
+
+fn runJobCase(mode text) {
+	fixture_support.Stage("m87-long-jobs/job.ev", "job.ev")
+	fixture_support.Stage("m87-long-jobs/driver.ev", "driver.ev")
+	fixture_support.Stage("m87-long-jobs/jobs.py", "probe.py")
+	fixture_support.Run([] text { "build", "-o", "job.evb", "job.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "driver.evb", "driver.ev"}, 0)
+	if mode == "8733" {
+		fixture_support.Stage("m87-long-jobs/pipe.ev", "pipe.ev")
+		fixture_support.Run([] text { "build", "-o", "pipe.evb", "pipe.ev"}, 0)
+	}
+	let result test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "run", "driver.evb", "--", raw.TestFixtureRoot("."), mode},
+		Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	fixture_support.Require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 0, mode + ": " + result.Stderr)
+	if result.Stdout != "" { raw.CLIOut(result.Stdout)}
+}
+
+fn TestM87Case8720LauncherExit() { runJobCase("8720")}
+
+fn TestM87Case8721TimeRange() { runJobCase("8721")}
+
+fn TestM87Case8722ExitStatus() { runJobCase("8722")}
+
+fn TestM87Case8723StopGroup() { runJobCase("8723")}
+
+fn TestM87Case8724Deadline() { runJobCase("8724")}
+
+fn TestM87Case8725OutputLimit() { runJobCase("8725")}
+
+fn TestM87Case8726SupervisorDeath() { runJobCase("8726")}
+
+fn TestM87Case8727StaleIdentity() { runJobCase("8727")}
+
+fn TestM87Case8728ExclusiveFolder() { runJobCase("8728")}
+
+fn TestM87Case8729Isolation() { runJobCase("8729")}
+
+fn TestM87Case8730Grant() { runJobCase("8730")}
+
+fn TestM87Case8731IdleCost() { runJobCase("8731")}
+
+fn TestM87Case8732FolderRemoval() { runJobCase("8732")}
+
+fn TestM87Case8733BoundedProcesses() { runJobCase("8733")}
+
+fn TestM87Case8734HostDispatch() { runJobCase("8734")}

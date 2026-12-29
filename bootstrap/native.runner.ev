@@ -1264,7 +1264,7 @@ fn hostFail(vm i64, message i64) -> bool {
 // hostNumber numbers the host functions; vmLoadHosts resolves a name once
 // and hostInvoke dispatches on the number: 1-17 values, 20-56 files and
 // paths, 60-79 the process and its launch, 80-97 child processes, the
-// network, libraries and std.trace, 100-115 artifacts and tests. 0 is
+// network, libraries and std.trace, 100-115 artifacts and tests, 116-117 detached jobs. 0 is
 // unknown.
 fn hostNumber(name i64) -> i64 {
 	if ! textStarts(name, "raw.") { return 0}
@@ -1378,6 +1378,8 @@ fn hostNumber(name i64) -> i64 {
 	if vmTextIs(short, "TestFixtureRoot") { return 111}
 	if vmTextIs(short, "TestStageFixture") { return 112}
 	if vmTextIs(short, "TestWorkspaceExists") { return 113}
+	if vmTextIs(short, "JobLaunch") { return 116}
+	if vmTextIs(short, "JobObserve") { return 117}
 	if vmTextIs(short, "TestFail") { return 114}
 	if vmTextIs(short, "TestEqualFailure") { return 115}
 	return 0
@@ -1394,6 +1396,12 @@ fn hostInvoke(vm i64, entry i64, frame i64) -> bool {
 	if host < 60 { return hostEntry(vm, host, entry, frame)}
 	if host < 80 { return hostProcess(vm, host, entry, frame)}
 	if host < 100 { return hostOutside(vm, host, entry, frame)}
+	if host == 116 { return returnStatus(frame, launchDetached(vm, entry, frame))}
+	if host == 117 {
+		let report i64 = vmNewArray(6, 8)
+		if mayStart(vm, vmPointer(frame, 1)) { observeDetached(vmPointer(frame, 0), vmGet(frame, 2), vmPointer(report, 3))}
+		return returnPointer(frame, report)
+	}
 	return hostTest(vm, host, entry, frame)
 }
 
@@ -2444,6 +2452,427 @@ fn askCancelled(vm i64, entry i64, frame i64) -> i64 {
 	}
 	if cancelled { return 8}
 	return 0
+}
+
+// Detached job transport. Six words (limits, vector lengths, payload size,
+// protocol version), then NUL-terminated folder, cwd, executable and vectors.
+fn jobString(buffer i64, value i64) {
+	bufferAdd(buffer, textAt(value), vmLength(value))
+	bufferByte(buffer, 0)
+}
+
+fn receiveExactly(fd i64, at i64, length i64) -> bool {
+	var offset i64 = 0
+	for offset < length {
+		let n i64 = sys.Read(fd, native.PointerAdd(at, offset), length - offset)
+		if n > 0 { offset += n
+		} else if ! sys.Interrupted(n) { return false}
+	}
+	return true
+}
+
+// Remove trailing slashes so O_NOFOLLOW also covers the final component.
+fn jobFolder(path i64) -> i64 {
+	var end i64 = vmLength(path)
+	for end > 1 && textByte(path, end - 1) == 47 { end = end - 1}
+	return textPart(path, 0, end)
+}
+
+fn launchDetached(vm i64, entry i64, frame i64) -> i64 {
+	if ! mayStart(vm, vmPointer(frame, 1)) { return 2}
+	let folder i64 = jobFolder(vmPointer(frame, 2))
+	let limit i64 = vmGet(frame, 3)
+	let maximum i64 = vmGet(frame, 4)
+	if ! requestValid(vm, entry, frame) || requestPath(vmPointer(frame, 2)) < 0 || limit < 1 || limit > 86400000 || maximum < 0 { return 1}
+	let header i64 = sys.Allocate(48)
+	vmSet(header, 0, limit)
+	vmSet(header, 1, maximum)
+	let payload i64 = newBuffer()
+	jobString(payload, folder)
+	jobString(payload, fieldWord(vm, entry, frame, 0, "Directory"))
+	jobString(payload, fieldWord(vm, entry, frame, 0, "Executable"))
+	for var vector = 0; vector < 2; vector ++ {
+		var values i64 = fieldWord(vm, entry, frame, 0, "Args")
+		if vector == 1 { values = fieldWord(vm, entry, frame, 0, "Environment")}
+		vmSet(header, vector + 2, vmLength(values))
+		for var i = 0; i < vmLength(values); i ++ { jobString(payload, arrayAt(values, i))}
+	}
+	vmSet(header, 4, vmGet(payload, 0))
+	vmSet(header, 5, 1)
+	let ends i64 = sys.Allocate(32)
+	var answer i64 = 4
+	if sys.Pipe(ends) == 0 {
+		if sys.Pipe(native.PointerAdd(ends, 16)) == 0 {
+			let args i64 = sys.Allocate(24)
+			vmSetPointer(args, 0, cString(runningExecutable()))
+			native.StoreWord(native.PointerAdd(args, 8), "--job-supervisor")
+			let env i64 = sys.Allocate(16)
+			native.StoreWord(env, "EV_CAPABILITIES=process.exec")
+			let pid i64 = sys.SpawnSupervisor(args, env, vmGet(ends, 0), vmGet(ends, 3))
+			sys.Free(args)
+			sys.Free(env)
+			sys.Close(vmGet(ends, 0))
+			sys.Close(vmGet(ends, 3))
+			let writer i64 = vmGet(ends, 1)
+			if pid > 0 && sys.SuppressPipeSignal(writer) && sys.JobPipeIO(writer, header, 48, true) == 48 {
+				sys.JobPipeIO(writer, vmPointer(payload, 2), vmGet(payload, 0), true)
+			}
+			sys.Close(writer)
+			if pid > 0 {
+				sys.WaitJobChild(pid, header)
+				if sys.JobPipeIO(vmGet(ends, 2), header, 8, false) == 8 { answer = vmGet(header, 0)}
+			}
+			sys.Close(vmGet(ends, 2))
+		} else { sys.Close(vmGet(ends, 0)); sys.Close(vmGet(ends, 1))}
+	}
+	sys.Free(ends)
+	sys.Free(header)
+	freeBuffer(payload)
+	return answer
+}
+
+fn jobAck(status i64) -> i64 {
+	let message i64 = sys.Allocate(8)
+	vmSet(message, 0, status)
+	sys.JobPipeIO(1, message, 8, true)
+	sys.Close(1)
+	sys.Free(message)
+	return status
+}
+
+fn jobFileSize(fd i64, facts i64) -> i64 {
+	if fd < 0 || sys.Stat(fd, facts) < 0 { return 0}
+	return vmGet(facts, 1)
+}
+
+fn jobDirectorySize(dir i64, facts i64) -> i64 {
+	let out i64 = sys.OpenAt(dir, "stdout", 2, 0)
+	let err i64 = sys.OpenAt(dir, "stderr", 2, 0)
+	let total i64 = jobFileSize(out, facts) + jobFileSize(err, facts)
+	sys.Close(out)
+	sys.Close(err)
+	return total
+}
+
+// All persisted fields are integers. One bounded read from an open regular file.
+fn jobRead(fd i64) -> i64 {
+	let facts i64 = sys.Allocate(80)
+	let size i64 = jobFileSize(fd, facts)
+	let regular bool = modeKind(vmGet(facts, 0)) == 1
+	sys.Free(facts)
+	if ! regular || size <= 0 || size > 2048 { return native.Null()}
+	let content i64 = vmNewText(size)
+	if ! receiveExactly(fd, textAt(content), size) { return native.Null()}
+	return content
+}
+
+fn jobNumber(record i64, key text) -> i64 {
+	let part i64 = jsonMember(record, textOf(key))
+	let number i64 = sys.Allocate(8)
+	var value i64 =-1
+	if parseInteger(part, number) { value = vmGet(number, 0)}
+	sys.Free(number)
+	return value
+}
+
+fn jobJSON(record i64, key text, value i64) -> i64 {
+	return vmConcat(textWith(record, key), vmDecimal(value))
+}
+
+fn signalJob(pid i64, birth i64, zombie bool, signal i64) -> bool {
+	if birth <= 0 || sys.ProcessBirth(pid, zombie) != birth { return false}
+	let group bool = sys.Kill(0 - pid, signal) == 0
+	// Always target the live leader on forced termination, even if it
+	// changes group again between the group signal and getpgid.
+	if signal == 9 || ! group || sys.GroupOf(pid) != pid {
+		if sys.ProcessBirth(pid, false) == birth { return sys.Kill(pid, signal) == 0 || group}
+	}
+	return group
+}
+
+// The reserved file is already the final size. Overwrite its JSON plus
+// whitespace in place, flush, then publish with one directory-relative rename.
+fn jobResult(dir i64, reserved i64, state i64, code i64, signal i64, started i64, size i64) -> bool {
+	sys.RemoveIn(dir, cString(textOf(".reserve")))
+	var json i64 = jobJSON(textOf("{"), "\"state\":", state)
+	json = jobJSON(json, ",\"exitCode\":", code)
+	json = jobJSON(json, ",\"signal\":", signal)
+	json = jobJSON(json, ",\"startedAt\":", started)
+	json = jobJSON(json, ",\"endedAt\":", sys.UnixMS())
+	json = textWith(jobJSON(json, ",\"outputBytes\":", size), "}")
+	let page i64 = sys.Allocate(512)
+	for var i = 0; i < 512; i ++ { native.StoreU8(native.PointerAdd(page, i), 32)}
+	sys.Copy(page, textAt(json), vmLength(json))
+	let written bool = sys.Rewind(reserved) == 0 && writeAll(reserved, page, 512) == 512 && sys.Flush(reserved)
+	sys.Free(page)
+	let published bool = written && sys.RenameIn(dir, cString(textOf(".result")), cString(textOf("result.json")), false) == 0
+	if published { sys.RemoveIn(dir, cString(textOf(".stop"))); sys.Flush(dir)}
+	return published
+}
+
+fn superviseJob(folder i64, dir i64, meta i64, control i64, pid i64, birth i64, started i64, deadline i64, maximum i64, out i64, err i64, reserved i64) -> bool {
+	let queue i64 = sys.EventQueue()
+	let watching bool = queue >= 0 && sys.WatchJob(queue, dir,-4, 99) && sys.WatchJob(queue, out,-4, 7) &&
+	sys.WatchJob(queue, control,-4, 7) && sys.WatchJob(queue, err,-4, 7) && sys.WatchJob(queue, pid,-5, 2147483648)
+	if watching { sys.WatchJob(queue, 0,-9, 4)}
+	let facts i64 = sys.Allocate(80)
+	sys.Stat(dir, facts)
+	let device i64 = vmGet(facts, 3)
+	let inode i64 = vmGet(facts, 4)
+	sys.Stat(meta, facts)
+	let metaInode i64 = vmGet(facts, 4)
+	var state i64 = 0
+	var forceAt i64 = 0
+	var size i64 = 0
+	var done bool = false
+	for ! done {
+		let now i64 = sys.Monotonic() / 1000000
+		size = jobFileSize(out, facts) + jobFileSize(err, facts)
+		let alive bool = !sys.ChildEnded(pid)
+		let members bool = !alive && sys.GroupHasChildren(pid)
+		let room i64 = sys.JobDiskRoom(dir)
+		var limitState i64 = 0
+		if size > maximum { limitState = 6
+		} else if room <= 0 || sys.StatPath(folder, false, facts) < 0 || vmGet(facts, 3) != device || vmGet(facts, 4) != inode ||
+		sys.StatIn(dir, "job.json", facts) < 0 || vmGet(facts, 3) != device || vmGet(facts, 4) != metaInode { limitState = 7
+		} else if(alive || members) && now >= deadline { limitState = 5}
+		if limitState != 0 {
+			if state != 4 { state = limitState}
+			forceAt = now
+		} else if ! alive && ! members { done = true
+		} else if sys.Rewind(control) == 0 && receiveExactly(control, facts, 8) && vmGet(facts, 0) > 0 {
+			forceAt = vmGet(facts, 0)
+			if state == 0 && (!sys.ChildEnded(pid) || sys.GroupHasChildren(pid)) {
+				if signalJob(pid, birth, true, 15) { state = 4}
+			}
+		}
+		if ! done && state != 0 && (state != 4 || now >= forceAt) {
+			signalJob(pid, birth, true, 9)
+			done = true
+		}
+		if ! done {
+			var delay i64 = deadline - now
+			if state == 4 && forceAt - now < delay { delay = forceAt - now}
+			if room < 67108864 && delay > 500 { delay = 500}
+			if ! watching || members { if delay > 100 { delay = 100}}
+			if delay > 0 {
+				if watching {
+					let event i64 = sys.WaitJobEvent(queue, delay)
+					if event == out || event == err {
+						var pause i64 = deadline - sys.Monotonic() / 1000000
+						if pause > 100 { pause = 100}
+						if pause > 0 { sys.SleepMicros(pause * 1000)}
+					}
+				} else { sys.SleepMicros(delay * 1000)}
+			}
+		}
+	}
+	if ! sys.WaitJobChild(pid, facts) { sys.Close(queue); sys.Free(facts); return false}
+	let code i64 = vmGet(facts, 0)
+	let signal i64 = vmGet(facts, 1)
+	if state == 0 { state = 2; if signal != 0 { state = 3}}
+	size = jobFileSize(out, facts) + jobFileSize(err, facts)
+	jobResult(dir, reserved, state, code, signal, started, size)
+	sys.Close(queue)
+	sys.Free(facts)
+	return true
+}
+
+// job.json is published with its lock already held. pid and birth
+// identify the leader; supervisor is the lock owner and startedAt is Unix
+// milliseconds. The job inherits only its three configured streams.
+// No signal follows Wait: the unreaped leader pins the group number.
+fn jobSupervisor() -> i64 {
+	let configured i64 = sys.Getenv("EV_CAPABILITIES")
+	if configured == native.Null() || ! sys.SameString(configured, "process.exec") { return 2}
+	let facts i64 = sys.Allocate(80)
+	if sys.Stat(0, facts) != 0 || vmGet(facts, 0) & 61440 != 4096 || sys.Stat(1, facts) != 0 || vmGet(facts, 0) & 61440 != 4096 { return 2}
+	let forked i64 = sys.DetachOwner()
+	if forked > 0 { return 0}
+	if forked < 0 || sys.ChangeDirectory(cString(textOf("/"))) != 0 || ! sys.SuppressPipeSignal(1) { return 4}
+	let h i64 = sys.Allocate(48)
+	if sys.JobPipeIO(0, h, 48, false) != 48 || vmGet(h, 5) != 1 { return 4}
+	let length i64 = vmGet(h, 4)
+	let argc i64 = vmGet(h, 2)
+	let envc i64 = vmGet(h, 3)
+	if length <= 0 || length > 69634 || argc < 0 || argc > 256 || envc < 0 || envc > 256 { return 4}
+	let data i64 = sys.Allocate(length)
+	if sys.JobPipeIO(0, data, length, false) != length { return 4}
+	sys.Close(0)
+	let fields i64 = sys.Allocate((argc + envc + 5) * 8)
+	var offset i64 = 0
+	for var i = 0; i < argc + envc + 3; i ++ {
+		let at i64 = native.PointerAdd(data, offset)
+		let end i64 = sys.Find(at, 0, length - offset)
+		if end == native.Null() { return 4}
+		var slot i64 = i
+		if i >= 3 + argc { slot ++}
+		vmSetPointer(fields, slot, at)
+		offset += sys.Length(at) + 1
+	}
+	if offset != length { return 4}
+	let folder i64 = vmPointer(fields, 0)
+	let made i64 = sys.MakeDirectory(folder, 448)
+	if made == - 17 { return jobAck(3)}
+	if made != 0 { return jobAck(4)}
+	let dir i64 = sys.Open(folder, 3, 0)
+	if dir < 0 { sys.Remove(folder); return jobAck(4)}
+	let meta i64 = sys.OpenAt(dir, ".job", 5, 384)
+	let control i64 = sys.OpenAt(dir, ".stop", 8, 384)
+	let spare i64 = sys.OpenAt(dir, ".reserve", 5, 384)
+	let reserved i64 = sys.OpenAt(dir, ".result", 5, 384)
+	let out i64 = sys.OpenAt(dir, "stdout", 5, 384)
+	let err i64 = sys.OpenAt(dir, "stderr", 5, 384)
+	let gate i64 = sys.Allocate(32)
+	var pid i64 = 0
+	if control >= 0 && writeAll(control, sys.Allocate(8), 8) == 8 && meta >= 0 && reserved >= 0 && out >= 0 && err >= 0 && sys.JobLock(meta, true) == 0 &&
+	spare >= 0 && writeAll(spare, sys.Allocate(65536), 65536) == 65536 && sys.Flush(spare) &&
+	writeAll(reserved, sys.Allocate(512), 512) == 512 && sys.Flush(reserved) {
+		pid = sys.ForkJob(native.PointerAdd(fields, 16), native.PointerAdd(fields, (argc + 4) * 8), vmPointer(fields, 1), out, err, gate)
+	}
+	sys.Close(spare)
+	if pid > 0 {
+		let started i64 = sys.UnixMS()
+		let deadline i64 = sys.Monotonic() / 1000000 + vmGet(h, 0)
+		let birth i64 = sys.ProcessBirth(pid, true)
+		var json i64 = jobJSON(textOf("{"), "\"pid\":", pid)
+		json = jobJSON(json, ",\"birth\":", birth)
+		json = jobJSON(json, ",\"supervisor\":", sys.SupervisorPID())
+		json = textWith(jobJSON(json, ",\"startedAt\":", started), "}")
+		let published bool = birth > 0 && writeAll(meta, textAt(json), vmLength(json)) == vmLength(json) && sys.Flush(meta) &&
+		sys.RenameIn(dir, cString(textOf(".job")), cString(textOf("job.json")), false) == 0 && sys.Flush(dir)
+		if sys.ReleaseJob(gate, published) {
+			jobAck(0)
+			superviseJob(folder, dir, meta, control, pid, birth, started, deadline, vmGet(h, 1), out, err, reserved)
+			return 0
+		}
+		if birth > 0 { signalJob(pid, birth, true, 9)}
+		if ! sys.WaitJobChild(pid, facts) && published { return jobAck(4)}
+		sys.RemoveIn(dir, cString(textOf("job.json")))
+	}
+	sys.RemoveIn(dir, cString(textOf(".reserve")))
+	sys.RemoveIn(dir, cString(textOf(".stop")))
+	sys.RemoveIn(dir, cString(textOf(".job")))
+	sys.RemoveIn(dir, cString(textOf(".result")))
+	sys.RemoveIn(dir, cString(textOf("stdout")))
+	sys.RemoveIn(dir, cString(textOf("stderr")))
+	sys.Remove(folder)
+	return jobAck(4)
+}
+
+fn readJobResult(dir i64, report i64) -> bool {
+	let file i64 = sys.OpenAt(dir, "result.json", 2, 0)
+	if file < 0 { return false}
+	let record i64 = jobRead(file)
+	sys.Close(file)
+	let state i64 = jobNumber(record, "state")
+	if state < 2 || state > 7 { return false}
+	vmSet(report, 0, state)
+	vmSet(report, 1, jobNumber(record, "exitCode"))
+	vmSet(report, 2, jobNumber(record, "signal"))
+	vmSet(report, 3, jobNumber(record, "startedAt"))
+	vmSet(report, 4, jobNumber(record, "endedAt"))
+	vmSet(report, 5, jobNumber(record, "outputBytes"))
+	return true
+}
+
+// The mailbox stores the earliest requested force deadline. Each writer
+// opens its own file description; its short lock never affects CheckJob.
+fn requestJobStop(dir i64, forceAt i64) -> bool {
+	let fd i64 = sys.OpenAt(dir, ".stop", 9, 0)
+	if fd < 0 { return false}
+	let word i64 = sys.Allocate(8)
+	let until i64 = sys.Monotonic() / 1000000 + 1000
+	var locked i64 = sys.TryLock(fd)
+	for sys.WouldBlock(locked) && sys.Monotonic() / 1000000 < until {
+		sys.SleepMicros(1000)
+		locked = sys.TryLock(fd)
+	}
+	var sent bool = locked == 0 && receiveExactly(fd, word, 8)
+	if sent && (vmGet(word, 0) == 0 || forceAt < vmGet(word, 0)) {
+		vmSet(word, 0, forceAt)
+		sent = sys.Rewind(fd) == 0 && writeAll(fd, word, 8) == 8
+	}
+	sys.Free(word)
+	sys.Close(fd)
+	return sent
+}
+
+// Without an owner, register for exit status before signalling a matching
+// leader. Losing it before the first signal gives Lost, even if descendants
+// are still present. Each signal repeats the identity check.
+fn stopWithoutOwner(dir i64, pid i64, birth i64, started i64, forceAt i64, report i64) {
+	let queue i64 = sys.EventQueue()
+	let watching bool = queue >= 0 && sys.WatchJob(queue, pid,-5, 2214592512) && sys.ProcessBirth(pid, false) == birth
+	let delivered bool = signalJob(pid, birth, false, 15)
+	for delivered && sys.ProcessBirth(pid, false) == birth && sys.Monotonic() / 1000000 < forceAt { sys.SleepMicros(10000)}
+	if delivered && sys.ProcessBirth(pid, false) == birth { signalJob(pid, birth, false, 9)}
+	for delivered && sys.ProcessBirth(pid, false) == birth && sys.Monotonic() / 1000000 < forceAt + 2000 { sys.SleepMicros(10000)}
+	if sys.ProcessBirth(pid, false) != birth {
+		vmSet(report, 0, 7)
+		var status i64 = sys.ZombieStatus(pid, birth)
+		if status < 0 && watching { status = sys.JobExitEvent(queue, pid)}
+		if delivered || status >= 0 {
+			var state i64 = 4
+			if ! delivered { state = 2; if status & 127 != 0 { state = 3}}
+			if status < 0 { status = 0}
+			let reserved i64 = sys.OpenAt(dir, ".result", 10, 0)
+			if reserved >= 0 {
+				if sys.TryLock(reserved) == 0 && ! readJobResult(dir, report) {
+					let facts i64 = sys.Allocate(80)
+					jobResult(dir, reserved, state, status >> 8 & 255, status & 127, started, jobDirectorySize(dir, facts))
+					sys.Free(facts)
+				}
+				sys.Close(reserved)
+			}
+		}
+		readJobResult(dir, report)
+	}
+	sys.Close(queue)
+}
+
+fn observeJobRecord(dir i64, meta i64, grace i64, report i64) -> bool {
+	let record i64 = jobRead(meta)
+	let pid i64 = jobNumber(record, "pid")
+	let birth i64 = jobNumber(record, "birth")
+	let owner i64 = jobNumber(record, "supervisor")
+	let started i64 = jobNumber(record, "startedAt")
+	if pid <= 1 || owner <= 1 || birth <= 0 || started <= 0 { return false}
+	if readJobResult(dir, report) { return true}
+	var lock i64 = sys.JobLock(meta, false)
+	let now i64 = sys.Monotonic() / 1000000
+	// Saturate only a force time outside the runner's numeric range.
+	var forceAt i64 = 1 << 60
+	if grace < forceAt - now { forceAt = now + grace}
+	if lock == owner && grace >= 0 && requestJobStop(dir, forceAt) {
+		for lock == owner && sys.Monotonic() / 1000000 < forceAt + 2000 {
+			sys.SleepMicros(10000)
+			lock = sys.JobLock(meta, false)
+		}
+	}
+	if readJobResult(dir, report) { return true}
+	let facts i64 = sys.Allocate(80)
+	vmSet(report, 3, started)
+	vmSet(report, 5, jobDirectorySize(dir, facts))
+	sys.Free(facts)
+	vmSet(report, 0, 7)
+	if lock == owner { vmSet(report, 0, 1)
+	} else if lock == 0 && sys.ProcessBirth(pid, false) == birth {
+		vmSet(report, 0, 1)
+		if grace >= 0 { stopWithoutOwner(dir, pid, birth, started, forceAt, report)}
+	}
+	return true
+}
+
+fn observeDetached(path i64, grace i64, report i64) -> bool {
+	if requestPath(path) < 0 { return false}
+	let dir i64 = sys.Open(cString(jobFolder(path)), 3, 0)
+	if dir < 0 { return false}
+	let meta i64 = sys.OpenAt(dir, "job.json", 2, 0)
+	var valid bool = false
+	if meta >= 0 { valid = observeJobRecord(dir, meta, grace, report); sys.Close(meta)}
+	sys.Close(dir)
+	return valid
 }
 
 // Jobs are the requests raw.ProcessStart runs beside the program.
@@ -8605,6 +9034,7 @@ fn runCommandLine() -> i64 {
 	}
 	if count == 2 {
 		if command("--version") { return printVersion()}
+		if command("--job-supervisor") { return jobSupervisor()}
 		if command("--native-self-test") { return 42}
 		if command("--native-test-supervisor") { return supervisorTest()}
 	}

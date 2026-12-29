@@ -101,6 +101,8 @@ raw.JSONObject
 raw.JSONQuote
 raw.JSONString
 raw.JSONValid
+raw.JobLaunch
+raw.JobObserve
 raw.ListDirectory
 raw.ListFiles
 raw.ListTree
@@ -211,6 +213,7 @@ fn ResultTypes(name text) -> text {
 		"raw.SaturatingAdd": "T", "raw.SaturatingSub": "T", "raw.WrappingAdd": "T", "raw.WrappingMul": "T", "raw.WrappingSub": "T",
 		"raw.CheckedAdd": "T,bool", "raw.CheckedMul": "T,bool", "raw.CheckedSub": "T,bool",
 		"raw.SHA256": "[]byte",
+		"raw.JobLaunch": "i64", "raw.JobObserve": "[]i64",
 		"raw.ProcessExec": "[]byte,[]byte,i64,i64", "raw.ProcessExecControlled": "[]byte,[]byte,i64,i64",
 		"raw.CLIIn": "[]byte,bool", "raw.IORead": "[]byte,bool", "raw.ReadBytes": "[]byte,bool",
 		"raw.FileSHA256": "[]byte,i64", "raw.RandomBytes": "[]byte,i64", "raw.ReadBoundedFile": "[]byte,i64",

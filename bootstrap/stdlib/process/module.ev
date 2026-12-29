@@ -159,3 +159,74 @@ fn processResult(stdout mut []byte, stderr mut []byte, status i64, outcome i64) 
 	if outcome == 8 { answer.Outcome = Outcome.Cancelled}
 	return answer
 }
+
+// Job describes a detached process. Folder is its new, private, absolute
+// state directory. Executable and Directory are absolute. Args excludes
+// argv[0]. Environment contains the complete environment as NAME=value.
+// LimitMS includes sleep. OutputBytes bounds stdout and stderr together.
+type Job struct {
+	Folder text
+	Executable text
+	Directory text
+	Args[] text
+	Environment[] text
+	LimitMS i64
+	OutputBytes i64
+}
+
+type JobStart enum {
+	Started
+	Invalid
+	Denied
+	FolderExists
+	LaunchFailed
+}
+
+type JobState enum {
+	Unknown
+	Running
+	Exited
+	Signaled
+	Stopped
+	TimedOut
+	OutputLimit
+	Lost
+}
+
+// State describes the last observation. ExitCode and Signal describe
+// the leader's termination when known. StartedAt and EndedAt are Unix
+// milliseconds (zero when unknown). OutputBytes sums both output files.
+type JobReport struct {
+	State JobState
+	ExitCode i32
+	Signal i64
+	StartedAt i64
+	EndedAt i64
+	OutputBytes i64
+}
+
+fn Launch(grant authority.Capability, job Job) -> JobStart{
+	if ! authority.Check(grant, trace.SystemScope.ProcessExec) { return JobStart.Denied}
+	let request Request = Request{ Executable: job.Executable, Directory: job.Directory, Args: job.Args, Environment: job.Environment, TimeoutMS: 1}
+	let result i64 = raw.JobLaunch(request, grant.Token, job.Folder, job.LimitMS, job.OutputBytes)
+	if result == 0 { return JobStart.Started}
+	if result == 1 { return JobStart.Invalid}
+	if result == 2 { return JobStart.Denied}
+	if result == 3 { return JobStart.FolderExists}
+	return JobStart.LaunchFailed
+}
+
+fn jobReport(values[] i64) -> JobReport{
+	let states[] JobState = [] JobState{ JobState.Unknown, JobState.Running, JobState.Exited, JobState.Signaled, JobState.Stopped, JobState.TimedOut, JobState.OutputLimit, JobState.Lost}
+	return JobReport{ State: states[values[0]], ExitCode: i32(values[1]), Signal: values[2], StartedAt: values[3], EndedAt: values[4], OutputBytes: values[5]}
+}
+
+fn CheckJob(grant authority.Capability, folder text) -> JobReport{
+	if ! authority.Check(grant, trace.SystemScope.ProcessExec) { return JobReport{ State: JobState.Unknown}}
+	return jobReport(raw.JobObserve(folder, grant.Token,-1))
+}
+
+fn StopJob(grant authority.Capability, folder text, graceMS i64) -> JobReport{
+	if graceMS < 0 || ! authority.Check(grant, trace.SystemScope.ProcessExec) { return JobReport{ State: JobState.Unknown}}
+	return jobReport(raw.JobObserve(folder, grant.Token, graceMS))
+}

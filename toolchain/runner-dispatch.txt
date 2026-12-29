@@ -44,6 +44,8 @@ raw.JSONObject
 raw.JSONQuote
 raw.JSONString
 raw.JSONValid
+raw.JobLaunch
+raw.JobObserve
 raw.ListDirectory
 raw.ListFiles
 raw.ListTree

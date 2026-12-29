@@ -1,0 +1,35 @@
+module main
+use std.authority
+use std.cli
+use std.process
+use std.text
+use std.trace
+
+fn main() -> i32 {
+	let args[] text = cli.Args()
+	let grant, _ = authority.Request(trace.SystemScope.ProcessExec)
+	if args[0] == "launch" || args[0] == "hold" {
+		let limit, _ = text.ParseI64(args[3])
+		let maximum, _ = text.ParseI64(args[4])
+		let result process.JobStart = process.Launch(grant, process.Job{ Folder: args[1], Directory: args[2],
+			LimitMS: limit, OutputBytes: maximum, Executable: args[5], Args: args[6:], Environment: [] text { "JOB_TEST=private-value"}})
+		let names[] process.JobStart = [] process.JobStart{ process.JobStart.Started, process.JobStart.Invalid, process.JobStart.Denied, process.JobStart.FolderExists, process.JobStart.LaunchFailed}
+		var index i64 = 0
+		for index < len(names) && names[index] != result { index ++}
+		cli.Out(text(index))
+		if args[0] == "hold" { cli.In(1)}
+	} else {
+		var report process.JobReport = process.JobReport{}
+		if args[0] == "stop" {
+			let grace, _ = text.ParseI64(args[2])
+			report = process.StopJob(grant, args[1], grace)
+		} else { report = process.CheckJob(grant, args[1])}
+		let names[] process.JobState = [] process.JobState{ process.JobState.Unknown, process.JobState.Running, process.JobState.Exited, process.JobState.Signaled, process.JobState.Stopped, process.JobState.TimedOut, process.JobState.OutputLimit, process.JobState.Lost}
+		var index i64 = 0
+		for index < len(names) && names[index] != report.State{ index ++}
+		cli.Out(text(index) + " " + text(report.ExitCode) + " " + text(report.Signal) + " " +
+		text(report.StartedAt) + " " + text(report.EndedAt) + " " + text(report.OutputBytes))
+	}
+	cli.Exit(0)
+	return 0
+}

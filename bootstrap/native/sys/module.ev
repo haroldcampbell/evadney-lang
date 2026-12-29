@@ -182,7 +182,9 @@ fn Close(file i64) -> i64 { return checked(native.Call1(function(31, "close"), n
 // openFlags are the ways to open a file:
 // 1 read; 2 read, not a symbolic link and never blocking; 3 a directory,
 // not a symbolic link; 4 append, as 2; 5 create a new file for writing;
-// 6 create or truncate for writing; 7 append to an existing file.
+// 6 create or truncate for writing; 7 append to an existing file;
+// 8 create a new file for reading and writing; 9 read and write an existing
+// file, and 10 write one from its start, neither a symbolic link.
 fn openFlags(way i64) -> i64 {
 	if way == 1 { return 16777216}
 	if way == 2 { return 16777476}
@@ -190,6 +192,9 @@ fn openFlags(way i64) -> i64 {
 	if way == 4 { return 16777485}
 	if way == 5 { return 16779777}
 	if way == 6 { return 16778753}
+	if way == 8 { return 16779778}
+	if way == 9 { return 16777478}
+	if way == 10 { return 16777473}
 	return 16777225
 }
 
@@ -200,7 +205,7 @@ fn Open<T: Address>(path T, way i64, mode i64) -> i64 { return OpenAt(-2, path, 
 fn OpenAt<T: Address>(directory i64, path T, way i64, mode i64) -> i64 {
 	let file i64 = checked(native.Call4(function(32, "openat"), native.Untag(directory), path, native.Untag(openFlags(way)), native.Untag(mode)))
 	// openat is variadic, so its mode does not arrive on Apple arm64.
-	if file >= 0 && (way == 5 || way == 6) { SetMode(file, mode)}
+	if file >= 0 && (way == 5 || way == 6 || way == 8) { SetMode(file, mode)}
 	return file
 }
 fn SetMode(file i64, mode i64) -> i64 { return checked(native.Call2(function(33, "fchmod"), native.Untag(file), native.Untag(mode)))}
@@ -219,6 +224,13 @@ fn StatPath(path i64, follow bool, block i64) -> i64 {
 	var status i64 = 0
 	if follow { status = checked(native.Call2(function(35, "stat"), path, facts))
 	} else { status = checked(native.Call2(function(36, "lstat"), path, facts))}
+	return describe(status, facts, block)
+}
+// Inspect a directory entry without opening it or following its final link.
+// Opening and closing job.json here would release the owner's record lock.
+fn StatIn<T: Address>(directory i64, name T, block i64) -> i64 {
+	let facts i64 = Allocate(144)
+	let status i64 = checked(native.Call4(function(117, "fstatat"), native.Untag(directory), name, facts, native.Untag(32)))
 	return describe(status, facts, block)
 }
 fn describe(status i64, stat i64, block i64) -> i64 {
@@ -359,6 +371,14 @@ fn PreparePipeWriter(file i64) -> bool {
 // whatever this process inherited. It returns the process number, or a
 // negative number.
 fn Spawn(arguments i64, environment i64, directory i64, input i64, output i64, diagnostic i64, blocked i64) -> i64 {
+	return spawnMode(arguments, environment, directory, input, output, diagnostic, blocked, false)
+}
+
+fn SpawnSupervisor(arguments i64, environment i64, input i64, output i64) -> i64 {
+	return spawnMode(arguments, environment, native.Null(), input, output,-1, 0, true)
+}
+
+fn spawnMode(arguments i64, environment i64, directory i64, input i64, output i64, diagnostic i64, blocked i64, session bool) -> i64 {
 	let block i64 = Allocate(48)
 	let actions i64 = block
 	let attributes i64 = word(block, 1)
@@ -371,12 +391,15 @@ fn Spawn(arguments i64, environment i64, directory i64, input i64, output i64, d
 	if status == 0 { status = spawnStream(actions, 2, diagnostic)}
 	native.StoreU32(word(block, 3), blocked)
 	// SIGINT and SIGQUIT.
-	native.StoreU32(word(block, 4), 6)
+	var flags i64 = 16398
+	var defaults i64 = 6
+	if session { flags = 17420; defaults = 2147417855}
+	native.StoreU32(word(block, 4), defaults)
 	native.Call2(function(66, "posix_spawnattr_setpgroup"), attributes, native.Null())
 	native.Call2(function(67, "posix_spawnattr_setsigmask"), attributes, word(block, 3))
 	native.Call2(function(68, "posix_spawnattr_setsigdefault"), attributes, word(block, 4))
 	// CLOEXEC_DEFAULT, SETSIGMASK, SETSIGDEF and SETPGROUP.
-	if status == 0 { status = number(native.Call2(function(69, "posix_spawnattr_setflags"), attributes, native.Untag(16398)))}
+	if status == 0 { status = number(native.Call2(function(69, "posix_spawnattr_setflags"), attributes, native.Untag(flags)))}
 	if status == 0 {
 		status = number(native.Call6(function(70, "posix_spawn"), word(block, 2), native.LoadWord(arguments), actions, attributes, arguments, environment))
 	}
@@ -521,3 +544,219 @@ fn Invoke(address i64, count i64, a i64, b i64, c i64, d i64, e i64) -> i64 {
 }
 // InvokeNumber is Invoke for a function that returns a C int.
 fn InvokeNumber(address i64, count i64, a i64, b i64, c i64, d i64, e i64) -> i64 { return number(Invoke(address, count, a, b, c, d, e))}
+
+// ProcessBirth identifies a process, including a retained zombie
+// when requested. Return its Unix start time in microseconds, or zero.
+fn ProcessBirth(pid i64, zombie bool) -> i64 {
+	if pid <= 1 || pid > 2147483647 { return 0}
+	let info i64 = Allocate(136)
+	var includeZombie i64 = 0
+	if zombie { includeZombie = 1}
+	let count i64 = number(native.Call5(function(102, "proc_pidinfo"), native.Untag(pid), native.Untag(3), native.Untag(includeZombie), info, native.Untag(136)))
+	var birth i64 = 0
+	if count == 136 && load32(native.PointerAdd(info, 12)) == pid {
+		if zombie || load32(native.PointerAdd(info, 4)) != 5 { birth = native.LoadU64(word(info, 15)) * 1000000 + native.LoadU64(word(info, 16))}
+	}
+	Free(info)
+	return birth
+}
+
+// waitid reports a waitable exit while leaving the child and its PID pinned.
+fn ChildEnded(pid i64) -> bool {
+	let info i64 = Allocate(128)
+	let status i64 = checked(native.Call4(function(115, "waitid"), native.Untag(1), native.Untag(pid), info, native.Untag(37)))
+	let ended bool = status == 0 && load32(native.PointerAdd(info, 12)) == pid
+	Free(info)
+	return ended
+}
+
+fn GroupOf(pid i64) -> i64 { return checked(native.Call1(function(116, "getpgid"), native.Untag(pid)))}
+
+// Darwin exposes a non-child's wait status only until its parent reaps it.
+fn ZombieStatus(pid i64, birth i64) -> i64 {
+	let info i64 = Allocate(136)
+	let n i64 = number(native.Call5(function(102, "proc_pidinfo"), native.Untag(pid), native.Untag(3), native.Untag(1), info, native.Untag(136)))
+	var status i64 =-1
+	if n == 136 && load32(native.PointerAdd(info, 12)) == pid && load32(native.PointerAdd(info, 4)) == 5 &&
+	native.LoadU64(word(info, 15)) * 1000000 + native.LoadU64(word(info, 16)) == birth { status = load32(word(info, 1))}
+	Free(info)
+	return status
+}
+
+fn WaitJobChild(pid i64, result i64) -> bool {
+	let until i64 = Monotonic() / 1000000 + 2000
+	var observed i64 = Wait(pid, false, result)
+	for observed == 0 && Monotonic() / 1000000 < until {
+		SleepMicros(1000)
+		observed = Wait(pid, false, result)
+	}
+	return observed == pid
+}
+
+// Transfer a fixed-size private handshake on a pipe. Return the bytes
+// transferred, including a short count on EOF, or -1 on timeout/error.
+fn JobPipeIO(fd i64, data i64, size i64, writing bool) -> i64 {
+	if ! setNonblocking(fd) { return-1}
+	let poll i64 = Allocate(8)
+	if writing { SetPollOutput(poll, 0, fd)} else { SetPoll(poll, 0, fd)}
+	let until i64 = Monotonic() / 1000000 + 5000
+	var count i64 = 0
+	for count >= 0 && count < size {
+		let left i64 = until - Monotonic() / 1000000
+		if left <= 0 { count =-1; break}
+		let ready i64 = Poll(poll, 1, left)
+		if Interrupted(ready) { continue}
+		if ready <= 0 { count =-1; break}
+		var n i64 = 0
+		if writing { n = Write(fd, native.PointerAdd(data, count), size - count)
+		} else { n = Read(fd, native.PointerAdd(data, count), size - count)}
+		if n == 0 { break}
+		if n > 0 { count += n
+		} else if ! WouldBlock(n) && ! Interrupted(n) { count =-1}
+	}
+	Free(poll)
+	return count
+}
+
+// Read a previously registered NOTE_EXITSTATUS, including after reaping.
+fn JobExitEvent(queue i64, pid i64) -> i64 {
+	let event i64 = Allocate(48)
+	native.StoreU64(word(event, 5), 10000000)
+	let n i64 = checked(native.Call6(function(108, "kevent"), native.Untag(queue), native.Null(), native.Null(), event, native.Untag(1), word(event, 4)))
+	var status i64 =-1
+	if n == 1 && native.LoadU64(event) == pid && load32(native.PointerAdd(event, 12)) & 67108864 != 0 { status = native.LoadU64(word(event, 2)) & 65535}
+	Free(event)
+	return status
+}
+
+fn GroupHasChildren(pid i64) -> bool {
+	let list i64 = Allocate(8)
+	let n i64 = number(native.Call4(function(103, "proc_listpids"), native.Untag(2), native.Untag(pid), list, native.Untag(8)))
+	let members bool = n > 4 || n == 4 && load32(list) != pid
+	Free(list)
+	return members
+}
+
+fn JobDiskRoom(fd i64) -> i64 {
+	let info i64 = Allocate(4096)
+	var room i64 = 0
+	if number(native.Call2(function(104, "fstatfs64"), native.Untag(fd), info)) == 0 { room = native.LoadU64(word(info, 3)) * load32(info)}
+	Free(info)
+	return room
+}
+
+fn UnixMS() -> i64 { return clock(0) / 1000000}
+fn Flush(file i64) -> bool { return number(native.Call1(function(105, "fsync"), native.Untag(file))) == 0}
+fn SupervisorPID() -> i64 { return number(native.Call0(function(106, "getpid")))}
+
+// JobLock sets an exclusive record lock or queries the owning PID.
+// F_GETLK only inspects the lock and never makes the reader an owner.
+fn JobLock(fd i64, set bool) -> i64 {
+	let data i64 = Allocate(24)
+	native.StoreU32(native.PointerAdd(data, 20), 3)
+	var op i64 = 7
+	if set { op = 8}
+	let result i64 = checked(native.Call3(function(90, "__fcntl"), native.Untag(fd), native.Untag(op), data))
+	var owner i64 = 0
+	if result < 0 { owner = result
+	} else if ! set && native.LoadU16(native.PointerAdd(data, 20)) != 2 { owner = load32(word(data, 2))}
+	Free(data)
+	return owner
+}
+
+fn SuppressPipeSignal(fd i64) -> bool {
+	return number(native.Call3(function(90, "__fcntl"), native.Untag(fd), native.Untag(73), native.Untag(1))) == 0
+}
+
+fn EventQueue() -> i64 { return checked(native.Call0(function(107, "kqueue")))}
+
+// WatchJob registers a vnode, process or filesystem event with EV_CLEAR.
+fn WatchJob(queue i64, id i64, filter i64, notes i64) -> bool {
+	let event i64 = Allocate(32)
+	native.StoreU64(event, id)
+	native.StoreU32(word(event, 1), 65 * 65536 + 65536 + filter)
+	native.StoreU32(native.PointerAdd(event, 12), notes)
+	let result i64 = checked(native.Call6(function(108, "kevent"), native.Untag(queue), event, native.Untag(1), native.Null(), native.Null(), native.Null()))
+	Free(event)
+	return result == 0
+}
+
+fn WaitJobEvent(queue i64, ms i64) -> i64 {
+	// A relative continuous timer expires across system sleep. A plain
+	// kevent timeout could resume counting only after the Mac wakes.
+	let block i64 = Allocate(64)
+	native.StoreU32(word(block, 1), 17 * 65536 + 65536 - 7)
+	native.StoreU32(native.PointerAdd(block, 12), 128)
+	native.StoreU64(word(block, 2), ms)
+	let n i64 = number(native.Call6(function(108, "kevent"), native.Untag(queue), block, native.Untag(1), word(block, 4), native.Untag(1), native.Null()))
+	var vnode i64 =-1
+	if n == 1 && native.LoadU16(word(block, 5)) == 65532 { vnode = native.LoadU64(word(block, 4))}
+	Free(block)
+	return vnode
+}
+
+// DetachOwner lets the short-lived session leader be reaped immediately.
+fn DetachOwner() -> i64 { return checked(native.Call0(function(109, "fork")))}
+
+// ForkJob starts a group leader behind a pipe gate. It reports readiness
+// after preparing cwd and streams, then execs only on the owner's release.
+// Closing the gate before release cancels the child, including on owner death.
+fn ForkJob(args i64, env i64, directory i64, output i64, diagnostic i64, gate i64) -> i64 {
+	if Pipe(gate) != 0 { return-1}
+	if Pipe(word(gate, 2)) != 0 { Close(native.LoadU64(gate)); Close(native.LoadU64(word(gate, 1))); return-1}
+	let reader i64 = native.LoadU64(gate)
+	let writer i64 = native.LoadU64(word(gate, 1))
+	let receipt i64 = native.LoadU64(word(gate, 2))
+	let notify i64 = native.LoadU64(word(gate, 3))
+	let pid i64 = DetachOwner()
+	let msg i64 = Allocate(24)
+	if pid == 0 {
+		let input i64 = Open("/dev/null", 1, 0)
+		let dup i64 = function(110, "dup2")
+		var ready bool = checked(native.Call2(function(111, "setpgid"), native.Null(), native.Null())) == 0 &&
+		ChangeDirectory(directory) == 0 && checked(native.Call2(dup, native.Untag(input), native.Null())) == 0 &&
+		checked(native.Call2(dup, native.Untag(output), native.Untag(1))) == 1 &&
+		checked(native.Call2(dup, native.Untag(diagnostic), native.Untag(2))) == 2
+		let upper i64 = number(native.Call0(function(112, "getdtablesize")))
+		for var fd = 3; fd < upper; fd ++ { if fd != reader && fd != notify { Close(fd)}}
+		if number(native.Call3(function(90, "__fcntl"), native.Untag(notify), native.Untag(2), native.Untag(1))) != 0 { ready = false}
+		if ready && Write(notify, "R", 1) == 1 && JobPipeIO(reader, msg, 1, false) == 1 && native.LoadU8(msg) == 71 {
+			Close(reader)
+			native.Call3(function(113, "execve"), native.LoadWord(args), args, env)
+		}
+		Write(notify, "E", 1)
+		native.Call1(function(114, "_exit"), native.Untag(127))
+	}
+	Close(reader)
+	Close(notify)
+	let birth i64 = ProcessBirth(pid, true)
+	if pid > 0 && SuppressPipeSignal(writer) && JobPipeIO(receipt, msg, 1, false) == 1 && native.LoadU8(msg) == 82 {
+		Free(msg)
+		return pid
+	}
+	Close(writer)
+	Close(receipt)
+	if pid > 0 {
+		if birth > 0 && ProcessBirth(pid, false) == birth { Kill(pid, 9)}
+		WaitJobChild(pid, msg)
+	}
+	Free(msg)
+	return-1
+}
+
+// ReleaseJob closes both channels. On exec the kernel closes the status
+// descriptor atomically; an exec failure sends a byte before the child exits.
+fn ReleaseJob(gate i64, run bool) -> bool {
+	let writer i64 = native.LoadU64(word(gate, 1))
+	let receipt i64 = native.LoadU64(word(gate, 2))
+	let sent bool = run && Write(writer, "G", 1) == 1
+	Close(writer)
+	var n i64 =-1
+	if sent {
+		let message i64 = Allocate(1)
+		n = JobPipeIO(receipt, message, 1, false)
+		Free(message)
+	}
+	Close(receipt)
+	return sent && n == 0
+}

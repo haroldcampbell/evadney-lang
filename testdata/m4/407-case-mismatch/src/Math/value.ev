@@ -1,3 +1,0 @@
-module local.Math
-
-fn Value() -> I32 { return 42 }

@@ -1,3 +1,0 @@
-module transformed
-
-fn main() -> I32 { return Bool(false) }

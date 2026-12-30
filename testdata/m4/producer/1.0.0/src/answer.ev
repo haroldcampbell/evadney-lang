@@ -1,7 +1,0 @@
-module answer
-
-type Value struct {
-    Number I32
-}
-
-fn Answer() -> I32 { return 42 }

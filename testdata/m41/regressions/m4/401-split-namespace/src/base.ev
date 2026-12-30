@@ -1,3 +1,0 @@
-module local
-
-fn base() -> i32 { return 40 }

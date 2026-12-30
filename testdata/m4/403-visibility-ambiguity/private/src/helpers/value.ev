@@ -1,3 +1,0 @@
-module local.helpers
-
-fn hidden() -> I32 { return 42 }

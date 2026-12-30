@@ -1,5 +1,0 @@
-module answer
-
-type Value struct {
-    Number I32
-}

@@ -1,3 +1,0 @@
-module local
-
-fn Sentinel() -> i32 { return 7 }

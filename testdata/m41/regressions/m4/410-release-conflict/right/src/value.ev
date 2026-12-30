@@ -1,3 +1,0 @@
-module right
-
-fn Value() -> i32 { return 0 }

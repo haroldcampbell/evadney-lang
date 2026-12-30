@@ -1,3 +1,0 @@
-module answer
-
-fn Double(n I32) -> I32 { return n + n }

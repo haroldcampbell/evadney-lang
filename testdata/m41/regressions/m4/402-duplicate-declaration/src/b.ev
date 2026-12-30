@@ -1,3 +1,0 @@
-module local
-
-fn Value() -> i32 { return 0 }

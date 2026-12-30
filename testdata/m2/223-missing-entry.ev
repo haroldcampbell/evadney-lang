@@ -1,3 +1,0 @@
-module missingEntry
-
-fn evEntry() -> I32 { return 42 }

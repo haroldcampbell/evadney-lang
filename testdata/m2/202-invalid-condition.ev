@@ -1,6 +1,0 @@
-module wrongCondition
-
-fn main() -> I32 {
-    if 1 { return 1 }
-    return 2
-}

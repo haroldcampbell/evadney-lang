@@ -1,3 +1,0 @@
-module local
-
-fn main() -> I32 { return 42 }

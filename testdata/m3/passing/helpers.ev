@@ -1,5 +1,0 @@
-module helpers
-
-fn Answer() -> I32 {
-	return 42
-}

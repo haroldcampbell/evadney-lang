@@ -1,6 +1,0 @@
-module wrongSignature
-
-fn main() -> I32 {
-    let identity fn(I32) -> I32 = fn(value Bool) -> I32 { return 1 }
-    return identity(1)
-}

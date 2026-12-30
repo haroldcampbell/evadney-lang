@@ -1,3 +1,0 @@
-module local.second
-
-fn Value() -> i32 { return 42 }

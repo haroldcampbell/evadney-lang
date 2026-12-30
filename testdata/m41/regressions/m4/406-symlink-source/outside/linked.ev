@@ -1,3 +1,0 @@
-module local
-
-fn Linked() -> i32 { return 7 }

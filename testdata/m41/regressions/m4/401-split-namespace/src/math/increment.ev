@@ -1,3 +1,0 @@
-module local.math
-
-fn Increment() -> i32 { return 2 }

@@ -298,7 +298,26 @@ fn main() -> i32 {
 
 ### returns.endless-loop
 
-Undecided: Does a function need a `return` after a `for { ... }` that has no `break` for it? Today it does, and the error is `missing return`, although that place can't be reached.
+A function needs no `return` after a `for { ... }` that no `break` leaves. A `break` of a loop inside it doesn't count.
+
+```ev run 4
+module main
+
+fn count() -> i32 {
+    var total = 0
+    for {
+        for { break }
+        total++
+        if total == 4 { return total }
+    }
+}
+
+fn main() -> i32 {
+    return count()
+}
+```
+
+Nothing to reject: It leaves out a requirement.
 
 ### loops.endless
 

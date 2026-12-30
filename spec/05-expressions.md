@@ -636,14 +636,6 @@ fn main() -> i32 {
 }
 ```
 
-```ev run -97
-module main
-
-fn main() -> i32 {
-    return i32(-'a')
-}
-```
-
 ```ev run 194
 module main
 
@@ -656,7 +648,47 @@ Nothing to reject: It is an additional use of the operators.
 
 ### numbers.char-range
 
-Undecided: Which numbers can a `char` hold? Converting a number outside 0 to 255 stops with `runtime: byte overflow`, as `char(n)` does with 300. Arithmetic has no limit today: `'a' * 2 * 2` is a `char` with the value 388, and `-'a'` is one with -97.
+A `char` holds a number from 0 to 255. A conversion or calculation that leaves this range is a runtime error.
+
+```ev stop byte overflow
+module main
+
+fn main() -> i32 {
+    var code = 300
+    return i32(char(code))
+}
+```
+
+```ev stop byte overflow
+module main
+
+fn main() -> i32 {
+    var letter = 'a'
+    return i32(letter * 2 * 2)
+}
+```
+
+```ev stop byte overflow
+module main
+
+fn main() -> i32 {
+    var letter = 'a'
+    return i32(letter - 'c')
+}
+```
+
+Why: No character has such a number.
+
+Fix: Convert to `i32` first when the result is a number and not a character, as for a distance.
+
+```ev run -2
+module main
+
+fn main() -> i32 {
+    var letter = 'a'
+    return i32(letter) - i32('c')
+}
+```
 
 ### bits.and
 

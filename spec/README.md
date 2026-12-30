@@ -16,8 +16,8 @@ Fourteen of 15 chapters are written. Chapter numbers are fixed.
 | 2 | [Modules](02-modules.md) | Imports, visibility, packages | Written; three rules fail until compiler bugs are fixed |
 | 3 | [Types and assignment](03-types-and-assignment.md) | Built-in types, literals, which value fits where, `nil` | Written; one rule fails until a compiler bug is fixed |
 | 4 | [Names and bindings](04-names-and-bindings.md) | `let`, `var`, scope, shadowing, unused names | Written; four rules fail until compiler bugs are fixed |
-| 5 | [Expressions](05-expressions.md) | Operators, evaluation order, overflow, interpolation | Written; three rules fail until compiler bugs are fixed |
-| 6 | [Statements](06-statements.md) | `if`, `switch`, loops, unreachable code | Written; five rules fail until compiler bugs are fixed |
+| 5 | [Expressions](05-expressions.md) | Operators, evaluation order, overflow, interpolation | Written; four rules fail until compiler bugs are fixed |
+| 6 | [Statements](06-statements.md) | `if`, `switch`, loops, unreachable code | Written; six rules fail until compiler bugs are fixed |
 | 7 | [Functions](07-functions.md) | Calls, results, `mut` parameters, variadics, closures | Written; one rule fails until a compiler bug is fixed |
 | 8 | [Records and enums](08-records-and-enums.md) | Copying, equality, enums with data, `match` | Written; five rules fail until compiler bugs are fixed |
 | 9 | [Collections and pointers](09-collections-and-pointers.md) | Arrays, slices, maps, indexing, `append`, `?*T` | Written; fourteen rules fail until compiler bugs are fixed |

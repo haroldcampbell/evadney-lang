@@ -556,12 +556,23 @@ fn main() -> i32 {
 
 Why: A forgotten closing quote would take in the lines that follow.
 
-Fix: Write `\n` for a line break.
+Fix: Write `\n` for a line break, or use raw text in backquotes, which can span lines.
 
 ```ev run 7
 module main
 
 fn main() -> i32 {
     return i32(len("one\ntwo"))
+}
+```
+
+```ev run 7
+module main
+
+fn both() -> text { return `one
+two` }
+
+fn main() -> i32 {
+    return i32(len(both()))
 }
 ```

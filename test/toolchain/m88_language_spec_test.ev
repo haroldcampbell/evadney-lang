@@ -2,6 +2,7 @@ module languageSpec
 use std.test
 use std.fs
 use std.json
+use std.text
 use fixture_support
 
 fn chapter(source text) {
@@ -87,4 +88,86 @@ fn TestM93Case9320NegativeLength() {
 fn TestM93Case9320NilSlice() {
 	stops("", "var items []i32\nlet part = items[:]", "runtime: value is not sliceable")
 	stops("", "var items []i32\nlet part = items[0:0]", "runtime: value is not sliceable")
+}
+
+// M93 S02 runs the chapters in qualification. These tests use a small
+// checkout, so that the real command finishes in seconds.
+fn installedEv() -> text {
+	fixture_support.WriteText("where.ev", "module main\nuse std.authority\nuse std.cli\nuse std.process\nuse std.trace\n\nfn main() -> i32 {\n" +
+	"\tlet grant, _ = authority.Request(trace.SystemScope.ProcessExec)\n" +
+	"\tlet result process.Result = process.Run(grant, process.Request{ Executable: \"/bin/sh\", Directory: \"/\",\n" +
+	"\t\tArgs: [] text { \"-c\", \"/bin/ps -o comm= -p $PPID\"}, Environment: [] text {}, TimeoutMS: 5000,\n" +
+	"\t\tStdout: process.StreamMode.Capture, Stderr: process.StreamMode.Discard, StdoutBytes: 4096, StderrBytes: 0})\n" +
+	"\tcli.Out(text(result.Stdout))\n\treturn 0\n}\n")
+	fixture_support.Run([] text { "build", "-o", "where.evb", "where.ev"}, 0)
+	let found = test.RunEvWith(test.Command{ Args: [] text { "run", "where.evb"}, Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	let path = found.Stdout[: text.Index(found.Stdout, "\n")]
+	fixture_support.Require(raw.IsAbs(path) && raw.IsRegular(path), "could not find the running ev: " + found.Stdout + found.Stderr)
+	return path
+}
+fn qualifyChapters(ev text, evidence text, status i32) -> test.CommandResult{
+	let work = raw.TestFixtureRoot(".")
+	let result = test.RunEvWith(test.Command{ Args: [] text { "qualify", "change", "--root", work + "/checkout", "--runner", ev,
+			"--evidence", work + "/" + evidence, "--cache", work + "/cache", "--changed", "spec/03-types.md"},
+		Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	fixture_support.Require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == status,
+	evidence + " returned " + raw.Decimal(i64(result.ExitStatus)) + "\n" + result.Stdout + result.Stderr)
+	return result
+}
+fn TestM93Case9310ChangeRunsChapters() {
+	fixture_support.Stage("m93-language-spec/checkout", "checkout")
+	let ev = installedEv()
+	let passed = qualifyChapters(ev, "passed", 0)
+	fixture_support.RequireText(passed.Stdout, "PASS language-spec")
+	fixture_support.RequireText(passed.Stdout, "2 passed, 0 failed, 1 pending")
+	// Case 9313: an open question is reported and doesn't fail.
+	fixture_support.RequireText(passed.Stdout, "spec/03-types.md:27: types.future Should this work?")
+	// Case 9312: the chapter reads the linked test from the suite's own log.
+	fixture_support.RequireText(fixture_support.ReadFixtureText("passed/regression-suite.stdout"), "PASS sample/sample_test.ev:TestLinked")
+	let source = fixture_support.ReadFixtureText("checkout/spec/03-types.md")
+	let at = text.Index(source, "ev run 7")
+	fixture_support.WriteText("checkout/spec/03-types.md", source[: at] + "ev run 8" + source[at + 8:])
+	let failed = qualifyChapters(ev, "failed", 1)
+	fixture_support.RequireText(failed.Stderr, "spec/03-types.md:15: types.value run expected")
+	fixture_support.RequireText(failed.Stderr, "test a scratch installation")
+	let link = text.Index(source, "TestLinked")
+	fixture_support.WriteText("checkout/spec/03-types.md", source[: link] + "TestUnknown" + source[link + 10:])
+	fixture_support.RequireText(qualifyChapters(ev, "unlinked", 1).Stderr, "types.linked test-accept expected")
+}
+fn TestM93Case9313MissingChapters() {
+	fixture_support.Stage("m93-language-spec/checkout", "checkout")
+	let ev = installedEv()
+	test.Assert(fs.Remove("checkout/spec/03-types.md") == fs.Status.Ok)
+	fixture_support.RequireText(qualifyChapters(ev, "empty", 1).Stderr, "verify spec: no matching chapters")
+	test.Assert(fs.Remove("checkout/spec") == fs.Status.Ok)
+	fixture_support.RequireText(qualifyChapters(ev, "missing", 1).Stderr, "verify spec: cannot read ")
+}
+fn preflightInputs(ev text, evidence text) -> text {
+	let work = raw.TestFixtureRoot(".")
+	let result = test.RunEvWith(test.Command{ Args: [] text { "qualify", "preflight", "--root", work + "/checkout", "--runner", ev,
+			"--evidence", work + "/" + evidence}, Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	fixture_support.Require(result.ExitStatus == 0, result.Stdout + result.Stderr)
+	return fixture_support.ReadFixtureText(evidence + "/preflight-inputs.sha256")
+}
+fn TestM93Case9314ChaptersAreReleaseInputs() {
+	fixture_support.Stage("m93-language-spec/checkout", "checkout")
+	let ev = installedEv()
+	let before = preflightInputs(ev, "before")
+	test.Assert(preflightInputs(ev, "again") == before)
+	fixture_support.WriteText("checkout/spec/03-types.md", fixture_support.ReadFixtureText("checkout/spec/03-types.md") + "\n")
+	test.Assert(preflightInputs(ev, "after") != before)
+}
+fn TestM93Case9312PlainResults() {
+	chapter("### types.linked\n\nIt works.\n\nNothing to reject: a link only.\nTests: accept sample/a_test.ev:TestA\n")
+	let logs = [] text { "PASS sample/a_test.ev:TestA\n1 tests, 0 failures\n", "PASS sample/b_test.ev:TestB\n1 tests, 0 failures\n",
+		"PASS sample/a_test.ev:TestA\n", "PASS sample/a_test.ev:TestA\n2 tests, 0 failures\n", "FAIL sample/a_test.ev:TestA\n1 tests, 1 failures\n",
+		"PASS sample/a_test.ev:TestA\nPASS sample/a_test.ev:TestA\n2 tests, 0 failures\n", ""}
+	let expected = [] i32 { 0, 1, 2, 2, 2, 2, 2}
+	let ev = installedEv()
+	for var i = 0; i < len(logs); i ++ {
+		fixture_support.WriteText("log.txt", logs[i])
+		let result = test.RunEvWith(test.Command{ Args: [] text { "verify", "spec", "--results", "log.txt"},
+			Environment: [] text { "EV_CAPABILITIES=process.exec", "PATH=" + raw.PathDir(ev)}})
+		fixture_support.Require(result.ExitStatus == expected[i], logs[i] + result.Stdout + result.Stderr)
+	}
 }

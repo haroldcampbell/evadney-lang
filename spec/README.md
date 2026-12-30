@@ -58,11 +58,18 @@ EV_CAPABILITIES=process.exec ev verify spec --json
 ```
 
 Use `--root DIR` to select a checkout. Supply repeated `--results FILE` for
-complete `ev test --json` streams from the same candidate when available.
+complete `ev test` output from the same candidate when available, plain or
+`--json`. A plain log counts only if every test in it passed.
 Without them, the verifier runs linked tests locally. Return codes are 0
 for success, 1 for failed or missing evidence and 2 for invalid input or
 runner errors. An undecided question remains visible without counting as
 a pass. Even on failure, inspect the report for the other rules.
+
+`ev qualify change` and `ev qualify release` run every chapter after the
+regression suite and read linked tests from its log. A rule that fails stops
+them. `qualify change` tests the toolchain given as `--runner`, so check a
+compiler change with a scratch installation that contains it. Chapters are
+release inputs: editing one after preflight means running preflight again.
 
 ## JSON for tools
 

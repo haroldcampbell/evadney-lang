@@ -36,6 +36,8 @@ distribution:
   verifierExclusions: [".git", "historical", "bin"]
 
 tests:
+  # After the regression suite, `ev verify spec` runs every chapter in spec/
+  # and reads linked tests from the suite's log. It needs no settings here.
   # min(cores - 2, 8), admitted by free memory. EV_VERIFY_LANES overrides.
   lanes: "auto"
   suites:

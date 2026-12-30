@@ -2106,7 +2106,8 @@ fn qualifyChange(requestedRoot text, runner text, evidence text, cache text, cha
 	let report verify.Evidence = verify.Evidence{ Root: evidence, MemoryFloor: 25, Lanes: localrunner.AutoLanes(cores), Durations: durations, Resume: ""}
 	let began i64 = raw.MonotonicMillis()
 	let passed bool = verify.RunReleaseJobs(root, report, mut jobs, true) &&
-	verify.MergeRegressionEvidence(report, suite, files.ByPath) && verify.RecordDurations(report, files)
+	verify.MergeRegressionEvidence(report, suite, files.ByPath) && verify.RecordDurations(report, files) &&
+	verify.VerifyChapters(report, runner, root, testEnvironment)
 	let elapsed i64 = raw.MonotonicMillis() - began
 	raw.RemoveAll(scratch)
 	if ! passed {

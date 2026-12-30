@@ -657,6 +657,40 @@ fn MergeRegressionEvidence(evidence Evidence, job ReleaseJob, shards[] ReleaseJo
 	return saveJob(evidence, job.Name, stdout, stderr, 0, 0, job.TimeoutMS, evidence.MemoryFloor, elapsed)
 }
 
+// VerifyChapters runs the language spec of a checkout on the given toolchain.
+// Linked tests come from the merged log of the regression suite, so they
+// don't run again.
+fn VerifyChapters(evidence Evidence, ev text, root text, environment[] text) -> bool {
+	let name text = "language-spec"
+	var settings[] text = [] text {}
+	var path text = "/usr/bin:/bin"
+	for var index = 0; index < len(environment); index ++ {
+		let setting text = environment[index]
+		if text.HasPrefix(setting, "PATH=") { path = setting[5:]
+		} else if ! text.HasPrefix(setting, "EV_CAPABILITIES") { settings = append(settings, setting)}
+	}
+	settings = append(settings, "PATH=" + raw.PathDir(ev) + ":" + path, "EV_CAPABILITIES=process.exec")
+	let request process.Request = releaseRequest(root, ev, mut []text { "verify", "spec", "--root", root, "--results",
+		raw.PathJoin(evidence.Root, "regression-suite.stdout")}, settings, 600000)
+	let started process.AsyncPrimitive = process.Start(raw.CapabilityToken("process.exec"), request)
+	var result process.AsyncPrimitive = started
+	if started.State == 0 { result = process.Wait(started)}
+	var outcome i64 = result.Outcome
+	if outcome == 3 { outcome = 0}
+	let output text = text(result.Stdout)
+	let problems text = text(result.Stderr)
+	if ! saveJob(evidence, name, output, problems, result.Status, outcome, 600000, 0, result.ElapsedMS) { return false}
+	// The output names each failing rule and open question with its file and line.
+	cli.Out(output)
+	cli.Err(problems)
+	if outcome != 0 || result.Status != 0 {
+		return failure("the language spec and the tested toolchain disagree. The toolchain is " + ev +
+		". To check a change to the compiler, test a scratch installation that contains it. See " + evidence.Root + "/" + name + ".status")
+	}
+	cli.Out("PASS " + name + "\n")
+	return true
+}
+
 fn verificationInput(evidence Evidence, root text, role text) -> text {
 	return raw.PathJoin(root, evidence.Recipe.ProbeInputs[role])
 }
@@ -1448,6 +1482,7 @@ fn verifyCandidateAndNative(probe NativeProbe, prefix text, root text) -> bool {
 	return record(evidence, "release-jobs.schedule", "mode=" + mode + "\n") &&
 	RunReleaseJobsWithPrelude(root, evidence, mut jobs, overlap, tokenLimit.Name, fn() -> bool { return verifyNative(probe)}) &&
 	(!overlap || MergeRegressionEvidence(evidence, regressions, files.ByPath) && RecordDurations(evidence, files)) &&
+	VerifyChapters(evidence, probe.Runner, probe.Source, probe.SubjectEnv) &&
 	verifyLoopback(probe) && recordLegacyEquivalenceInputs(probe)
 }
 

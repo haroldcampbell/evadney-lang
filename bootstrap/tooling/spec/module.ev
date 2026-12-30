@@ -4,6 +4,7 @@ use stdlib.cli
 use stdlib.fs
 use tooling.common
 use tooling.json
+use tooling.localrunner
 use tooling.process
 use tooling.qualification
 use tooling.syntaxcoverage
@@ -190,22 +191,50 @@ type Observation struct {
 	Diagnostic text
 }
 
-fn invoke(r Runner, dir text, args[] text, timeout i64) -> process.AsyncPrimitive{
+fn launch(r Runner, dir text, args[] text, timeout i64) -> process.AsyncPrimitive{
 	var environment = [] text { "LC_ALL=C"}
 	if args[0] == "check" { environment = append(environment, "EV_DIAGNOSTIC_FORMAT=json-v1")}
-	let started = process.Start(r.Token, process.Request{
+	return process.Start(r.Token, process.Request{
 		Executable: r.Ev, Directory: dir, Args: [] text { args...}, TimeoutMS: timeout,
 		Environment: environment,
 		Stdout: process.StreamMode.Capture, Stderr: process.StreamMode.Capture,
 		StdoutBytes: 1048576, StderrBytes: 1048576})
+}
+
+fn invoke(r Runner, dir text, args[] text, timeout i64) -> process.AsyncPrimitive{
+	let started = launch(r, dir, args, timeout)
 	if started.State != 0 { return started}
 	return process.Wait(started)
+}
+
+// Qualification keeps the plain output of the tests it ran. Only a complete
+// log without failures counts.
+fn plainResults(path text, source text, all mut syntaxcoverage.Results) -> text {
+	let lines, split = text.Split(source, "\n", 65536)
+	if split != text.EditStatus.Ok || len(lines) < 2 || lines[len(lines) - 1] != "" { return "invalid test log " + path}
+	let last = len(lines) - 2
+	for var i = 0; i < last; i ++ {
+		if ! text.HasPrefix(lines[i], "PASS ") { return "invalid test log " + path}
+		let id = lines[i][5:]
+		if id == "" { return "invalid test log " + path}
+		if all.Outcomes[id] != "" { return "duplicate test result " + id}
+		all.Outcomes[id] = "passed"
+	}
+	if last == 0 || lines[last] != raw.Decimal(last) + " tests, 0 failures" { return "test log is not complete: " + path}
+	return ""
+}
+
+fn readResults(path text, all mut syntaxcoverage.Results) -> text {
+	let source, present = raw.ReadText(path, 4194304)
+	if ! present { return "cannot read test results " + path}
+	if text.HasPrefix(text.Trim(source), "{") { return syntaxcoverage.ResultStream(path, mut all, true)}
+	return plainResults(path, source, mut all)
 }
 
 // Test bodies check ordinary compiler output, so only inline checks request json-v1.
 fn gather(options Options, book Book, runner mut Runner) -> text {
 	for var i = 0; i < len(options.Results); i ++ {
-		let problem = syntaxcoverage.ResultStream(options.Results[i], mut runner.Tests, true)
+		let problem = readResults(options.Results[i], mut runner.Tests)
 		if problem != "" { return problem}
 	}
 	if len(options.Results) > 0 || len(book.Links) == 0 { return ""}
@@ -263,39 +292,103 @@ fn rejection(ex Example, errors text) -> Observation{
 	return failure(errors)
 }
 
-fn execute(runner Runner, dir text, ex Example) -> Observation{
-	if ! raw.WriteExclusive(raw.PathJoin(dir, "main.ev"), [] byte(ex.Source), 384) { return Observation{ Status: "error", Actual: "source write failed"}}
-	let phases = [][] text { [] text { "check", "main.ev"}, [] text { "build", "-o", "main.evb", "main.ev"}, [] text { "run", "main.evb"}}
-	for var i = 0; i < len(phases); i ++ {
-		let result = invoke(runner, dir, phases[i], 5000)
-		let phase = phases[i][0]
-		if result.Outcome == 5 { return failure(phase + " timed out")}
-		if result.Outcome != 3 { return Observation{ Status: "error", Actual: phase + " process outcome " + raw.Decimal(result.Outcome)}}
-		if ex.Mode == "reject" && result.Status == 1 { return rejection(ex, text(result.Stderr))}
-		if ex.Mode == "reject" || result.Status != 0 || (i == 2 && len(result.Stderr) > 0) {
-			return failure(phase + " exit " + raw.Decimal(result.Status) + " " + text(result.Stderr))
-		}
-		if i == 2 {
-			let output = text(result.Stdout)
-			if output != ex.Expected{ return failure(output)}
-			return Observation{ Status: "passed", Actual: output}
-		}
-	}
-	return failure("no result")
+// One example in progress. It runs check, build and run in its own directory.
+type Work struct {
+	Rule i64
+	Case i64
+	Dir text
+	Phase i64
+	Process process.AsyncPrimitive
 }
 
-fn observe(runner Runner, ex Example) -> Observation{
-	if text.HasPrefix(ex.Mode, "test-") {
-		let outcome = runner.Tests.Outcomes[ex.Expected]
-		if outcome == "passed" { return Observation{ Status: "passed", Actual: outcome}}
-		if outcome == "" { return failure("missing test")}
-		return failure(outcome)
+fn phase(index i64) -> [] text {
+	if index == 0 { return[] text { "check", "main.ev"}}
+	if index == 1 { return[] text { "build", "-o", "main.evb", "main.ev"}}
+	return[] text { "run", "main.evb"}
+}
+
+// settle judges a finished command. It returns false when the example needs
+// its next command.
+fn settle(ex Example, index i64, result process.AsyncPrimitive) -> (Observation, bool) {
+	let name = phase(index)[0]
+	if result.Outcome == 5 { return failure(name + " timed out"), true}
+	if result.Outcome != 3 { return Observation{ Status: "error", Actual: name + " process outcome " + raw.Decimal(result.Outcome)}, true}
+	if ex.Mode == "reject" && result.Status == 1 { return rejection(ex, text(result.Stderr)), true}
+	if ex.Mode == "reject" || result.Status != 0 || (index == 2 && len(result.Stderr) > 0) {
+		return failure(name + " exit " + raw.Decimal(result.Status) + " " + text(result.Stderr)), true
 	}
+	if index < 2 { return Observation{}, false}
+	let output = text(result.Stdout)
+	if output != ex.Expected{ return failure(output), true}
+	return Observation{ Status: "passed", Actual: output}, true
+}
+
+fn linked(runner Runner, ex Example) -> Observation{
+	let outcome = runner.Tests.Outcomes[ex.Expected]
+	if outcome == "passed" { return Observation{ Status: "passed", Actual: outcome}}
+	if outcome == "" { return failure("missing test")}
+	return failure(outcome)
+}
+
+fn begin(runner Runner, work mut Work, ex Example) -> text {
 	let dir, ok = raw.TempDir("ev-spec-")
-	if ! ok { return Observation{ Status: "error", Actual: "cannot create scratch directory"}}
-	let result = execute(runner, dir, ex)
-	if ! raw.RemoveAll(dir) { return Observation{ Status: "error", Actual: "cleanup failed"}}
-	return result
+	if ! ok { return "cannot create scratch directory"}
+	work.Dir = dir
+	if ! raw.WriteExclusive(raw.PathJoin(dir, "main.ev"), [] byte(ex.Source), 384) { return "source write failed"}
+	work.Process = launch(runner, dir, phase(0), 5000)
+	return ""
+}
+
+// observe runs the examples of every rule, several at once. The results keep
+// the order of the book, so the report doesn't depend on timing.
+fn observe(runner Runner, book Book) -> [][] Observation{
+	var results[][] Observation = [][] Observation{}
+	var queue[] Work = [] Work{}
+	for var i = 0; i < len(book.Rules); i ++ {
+		let cases = book.Rules[i].Cases
+		var row[] Observation = [] Observation{}
+		for var j = 0; j < len(cases); j ++ {
+			var result = Observation{ Status: "unchecked"}
+			if text.HasPrefix(cases[j].Mode, "test-") { result = linked(runner, cases[j])
+			} else { queue = append(queue, Work{ Rule: i, Case: j})}
+			row = append(row, result)
+		}
+		results = append(results, row)
+	}
+	let lanes = localrunner.AutoLanes(localrunner.HostCores(runner.Token, "/"))
+	var active[] Work = [] Work{}
+	var next = 0
+	for next < len(queue) || len(active) > 0 {
+		for next < len(queue) && len(active) < lanes {
+			var work = queue[next]
+			next ++
+			let problem = begin(runner, mut work, book.Rules[work.Rule].Cases[work.Case])
+			if problem == "" { active = append(active, work); continue}
+			results[work.Rule][work.Case] = Observation{ Status: "error", Actual: problem}
+			if work.Dir != "" { raw.RemoveAll(work.Dir)}
+		}
+		var waiting[] Work = [] Work{}
+		var progress = false
+		for var i = 0; i < len(active); i ++ {
+			var work = active[i]
+			if work.Process.State == 0 { work.Process = process.Poll(work.Process)}
+			if work.Process.State == 0 { waiting = append(waiting, work); continue}
+			progress = true
+			let ex = book.Rules[work.Rule].Cases[work.Case]
+			var result, done = settle(ex, work.Phase, work.Process)
+			if ! done {
+				work.Phase ++
+				work.Process = launch(runner, work.Dir, phase(work.Phase), 5000)
+				waiting = append(waiting, work)
+				continue
+			}
+			if ! raw.RemoveAll(work.Dir) { result = Observation{ Status: "error", Actual: "cleanup failed"}}
+			results[work.Rule][work.Case] = result
+		}
+		active = waiting
+		if ! progress && len(active) > 0 { raw.TransportWait(0, 1)}
+	}
+	return results
 }
 
 fn caseJSON(ex Example, result Observation) -> text {
@@ -323,6 +416,8 @@ fn report(options Options, book Book, runner Runner) -> i64 {
 	var failed = 0
 	var status i64 = 0
 	if runner.Tests.Failures > 0 { status = 1}
+	var results[][] Observation = [][] Observation{}
+	if ! options.Index{ results = observe(runner, book)}
 	for var i = 0; i < len(book.Rules); i ++ {
 		let rule = book.Rules[i]
 		var state = "passed"
@@ -338,7 +433,7 @@ fn report(options Options, book Book, runner Runner) -> i64 {
 			if ex.Mode == "run" || ex.Mode == "test-accept" { accept = true} else { reject = true}
 			var result = Observation{ Status: "unchecked"}
 			if ! options.Index{
-				result = observe(runner, ex)
+				result = results[i][j]
 				if result.Status != "passed" {
 					state = "failed"
 					if result.Status == "error" { status = 2}

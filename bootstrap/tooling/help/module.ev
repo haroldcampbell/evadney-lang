@@ -399,7 +399,7 @@ fn verifyHelp(route[] text) -> text {
 			help.Row("--index", "Read the JSON inventory without executing examples."),
 			help.Row("--code CODE", "With --index, return every matching rejection rule."),
 			help.Row("--rule ID", "With --index, select an exact rule ID."),
-			help.Row("--results FILE", "Use complete matching ev test --json results for links. Repeat for more streams."),
+			help.Row("--results FILE", "Read linked tests from ev test output, plain or --json. Repeat for more files."),
 		}, [] help.Detail{
 			help.Row("0", "Verified, or index read. Pending questions are listed separately."),
 			help.Row("1", "An assertion failed or evidence is missing."),

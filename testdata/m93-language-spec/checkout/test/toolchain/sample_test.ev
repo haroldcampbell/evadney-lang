@@ -1,0 +1,7 @@
+module sample
+use std.test
+
+fn TestLinked() { test.EqualI32(1 + 1, 2)}
+
+// The recipe always selects a test with this name for preflight.
+fn TestBootstrapPairDispatch() { test.EqualI32(2, 2)}

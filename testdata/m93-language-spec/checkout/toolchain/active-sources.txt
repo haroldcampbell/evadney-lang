@@ -1,0 +1,4 @@
+bootstrap/compiler.ev -> compiler.evb
+bootstrap/native.backend.ev -> ev
+bootstrap/native.runner.ev -> ev
+bootstrap/toolchain.ev -> toolchain.evb

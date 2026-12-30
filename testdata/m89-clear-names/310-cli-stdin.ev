@@ -1,4 +1,4 @@
-module cliStdin
+module main
 use std.cli
 
 fn main() -> i32 {

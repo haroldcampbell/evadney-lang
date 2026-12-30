@@ -65,6 +65,14 @@ fn checkTypeNames(program mut FrontProgram, unit UnitInfo, types map[text] bool)
 		if builtInTypeName(declared.Name) {
 			reject(mut program, unit.Path, unit.Source, declared.NameStart, declared.NameEnd, "EV102", declared.Name + " is a built-in type; choose another name", "resolver")
 		}
+		// A constraint is only expanded where it is used, so an old name in
+		// one is refused here.
+		for var arm = 0; arm < len(declared.Arms); arm ++ {
+			let message text = removedType(declared.Arms[arm])
+			if message != "" && ! types[NominalTypeKey(mut program, declared.Path, declared.Module, declared.Arms[arm])]{
+				reject(mut program, unit.Path, unit.Source, declared.NameStart, declared.NameEnd, "EV102", message, "resolver")
+			}
+		}
 	}
 }
 

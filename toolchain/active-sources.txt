@@ -14,12 +14,14 @@ bootstrap/compiler/frontend/imported-names.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/index-types.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/interface-types.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/known-types.ev -> compiler.evb,toolchain.evb
+bootstrap/compiler/frontend/load-messages.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/module.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/new-types.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/pointers.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/record-grants.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/records-audit.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/slice-permissions.ev -> compiler.evb,toolchain.evb
+bootstrap/compiler/frontend/u64-constants.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/help/module.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/intrinsics/module.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/profile/module.ev -> compiler.evb,toolchain.evb

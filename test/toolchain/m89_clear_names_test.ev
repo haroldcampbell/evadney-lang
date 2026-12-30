@@ -301,3 +301,155 @@ fn TestM89Case8992AdaptedVisibilityFixtures() {
 		test.Assert(raw.Remove(output))
 	}
 }
+
+// S03: removed spellings, and the checks that M1 to M4 had.
+
+fn oldNames() -> [] text { return[] text { "I32", "int32", "Bool", "Byte", "Text", "string", "Char"}}
+
+fn replacements() -> [] text { return[] text { "i32", "i32", "bool", "byte", "text", "text", "char"}}
+
+fn removed(name text, current text) -> text { return name + " was removed; use " + current}
+
+fn TestM89Case8941OldNames() {
+	let names[] text = oldNames()
+	let current[] text = replacements()
+	for var index = 0; index < len(names); index ++ {
+		let name text = names[index]
+		let message text = removed(name, current[index])
+		refused("fn f(a " + name + ") {}\n" + onlyMain(), "2:6", message)
+		refused("fn f() { var a []" + name + " }\n" + onlyMain(), "2:14", message)
+		refused("type R struct { A " + name + " }\n" + onlyMain(), "2:17", message)
+		refused("type Id " + name + "\n" + onlyMain(), "2:6", message)
+		refused("alias type A = []" + name + "\n" + onlyMain(), "2:12", message)
+		refused("constraint K = " + name + " | i64\n" + onlyMain(), "2:12", message)
+	}
+	refused("fn f() { let a = I32(1) }\n" + onlyMain(), "2:18", removed("I32", "i32"))
+	refused("type E enum<string> { A: \"a\" }\n" + onlyMain(), "2:6", removed("string", "text"))
+}
+
+fn TestM89Case8942FreeTypeNames() {
+	let names[] text = oldNames()
+	for var index = 0; index < len(names); index ++ {
+		let name text = names[index]
+		printsSource("use std.cli\ntype " + name + " struct { A text }\nfn main() -> i32 { let v = " + name + "{A: \"a\"}\ncli.Out(v.A + \"\\n\")\nreturn 0 }\n", "a")
+		test.Assert(fs.MakeDirectories(name + "-types/kit") == fs.Status.Ok)
+		fixture_support.WriteText(name + "-types/kit/kit.ev", "module kit\ntype " + name + " struct { A text }\n")
+		fixture_support.WriteText(name + "-types/main.ev", "module main\nuse std.cli\nuse kit\nfn main() -> i32 { let v kit." + name + " = kit." + name + "{A: \"b\"}\ncli.Out(v.A + \"\\n\")\nreturn 0 }\n")
+		prints(name + "-types/main.ev", "b")
+	}
+}
+
+// Case 8943: bug 021. A function may have an old type's name.
+fn TestM89Case8943FreeFunctionNames() {
+	let names[] text = oldNames()
+	for var index = 0; index < len(names); index ++ {
+		printsSource(withFunction(names[index]), "101")
+	}
+	test.Assert(fs.MakeDirectories("functions/kit") == fs.Status.Ok)
+	fixture_support.WriteText("functions/kit/kit.ev", "module kit\nfn Text(n i64) -> i64 { return n + 200 }\n")
+	fixture_support.WriteText("functions/main.ev", "module main\nuse std.cli\nuse kit\nfn main() -> i32 { cli.Out($\"${kit.Text(1)}\\n\")\nreturn 0 }\n")
+	prints("functions/main.ev", "201")
+}
+
+fn TestM89Case8946StandardInput() {
+	fixture_support.Stage("m89-clear-names/310-cli-stdin.ev", "stdin.ev")
+	fixture_support.Run([] text { "build", "-o", "stdin.evb", "stdin.ev"}, 0)
+	let four test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "run", "stdin.evb"}, Stdin: [] byte("abcd")})
+	fixture_support.Require(four.ExitStatus == 0 && four.Stdout == "abcd", four.Stdout + four.Stderr)
+	let five test.CommandResult = test.RunEvWith(test.Command{ Args: [] text { "run", "stdin.evb"}, Stdin: [] byte("abcde")})
+	fixture_support.Require(five.ExitStatus == 7 && five.Stdout == "" && five.Stderr == "stdin read failed\n", five.Stdout + five.Stderr)
+}
+
+fn TestM89Case8947ReadLimit() {
+	test.Assert(fs.MakeDirectories("limit") == fs.Status.Ok)
+	fixture_support.Stage("m89-clear-names/read-limit_test.ev", "limit/read-limit_test.ev")
+	fixture_support.Run([] text { "test", "limit"}, 0)
+}
+
+fn TestM89Case8948Formatting() {
+	fixture_support.Stage("m41/regressions/m3/format.ev", "format.ev")
+	fixture_support.Stage("m89-clear-names/format.expected.ev", "expected.ev")
+	fixture_support.Run([] text { "fmt", "format.ev"}, 0)
+	fixture_support.EqualFiles("format.ev", "expected.ev")
+}
+
+fn TestM89Case8949FolderCase() {
+	test.Assert(fs.MakeDirectories("casing/src/Math") == fs.Status.Ok)
+	fixture_support.WriteText("casing/ev.json", "{\n  \"schema\": 1,\n  \"package\": \"example.com/casing\",\n  \"release\": \"1.0.0\",\n  \"source\": \"src\",\n  \"dependencies\": {},\n  \"apiViews\": {}\n}\n")
+	fixture_support.WriteText("casing/src/Math/value.ev", "module Math\nfn Value() -> i32 { return 42 }\n")
+	fixture_support.WriteText("casing/src/main.ev", "module main\nuse math\nfn main() -> i32 { return math.Value() }\n")
+	refusedAt("casing", "EV104: missing or invalid module math; found Math; write use Math or rename the folder")
+}
+
+// Case 8950: what M1 to M4 checked for I32 and Int holds for every integer
+// type. A new type is one row here.
+fn integerNames() -> [] text { return[] text { "i8", "i16", "i32", "i64", "u8", "byte", "u16", "u32", "u64"}}
+
+fn integerMaximums() -> [] text { return[] text { "127", "32767", "2147483647", "9223372036854775807", "255", "255", "65535", "4294967295", "18446744073709551615"}}
+
+fn everyBehaviour(N text) -> text {
+	return "use std.cli\n" +
+	"type Span struct { Start " + N + "\nEnd " + N + " }\n" +
+	"fn apply(f fn(" + N + ") -> " + N + ", v " + N + ") -> " + N + " { return f(v) }\n" +
+	"fn pair(v " + N + ") -> (" + N + ", " + N + ") { return v, v + 2 }\n" +
+	"fn main() -> i32 {\nlet offset " + N + " = 1\n" +
+	"let add fn(" + N + ") -> " + N + " = fn(v " + N + ") -> " + N + " { return v + offset }\n" +
+	"var first, second " + N + "\nfirst, second = pair(20)\n" +
+	"let span Span = Span{Start: first, End: second}\n" +
+	"let keys map[" + N + "]" + N + " = map[" + N + "]" + N + "{1: span.End}\n" +
+	"cli.Out($\"${apply(add, span.Start)} ${keys[1]}\\n\")\nreturn 0 }\n"
+}
+
+fn refusedAs(source text, message text) {
+	fixture_support.WriteText("refused.ev", "module main\n" + source + "\n")
+	let commands[] text = [] text { "check", "build"}
+	for var index = 0; index < len(commands); index ++ {
+		let result test.CommandResult = test.RunEv([] text { commands[index], "refused.ev"})
+		fixture_support.Require(result.ExitStatus == 1 && raw.TextContains(result.Stderr, "EV102: " + message), source + "\nwanted " + message + "\ngot " + result.Stderr)
+	}
+}
+
+fn TestM89Case8950EveryIntegerType() {
+	let names[] text = integerNames()
+	let maximums[] text = integerMaximums()
+	for var index = 0; index < len(names); index ++ {
+		let N text = names[index]
+		var shown text = N
+		if N == "u8" { shown = "byte"}
+		printsSource(everyBehaviour(N), "21 22")
+		let main text = "\nfn main() -> i32 { return 0 }"
+		// i64 constants have their own wording, which M55 gave them.
+		var overflow text = "constant overflows " + shown
+		if N == "i64" { overflow = "i64 overflow"}
+		refusedAs("fn f() { let a " + N + " = " + maximums[index] + " + 1 }" + main, overflow)
+		refusedAs("fn f(v " + N + ") {}\nfn g() { f(true) }" + main, "cannot use bool as " + shown + " argument")
+		refusedAs("fn f() -> " + N + " { return true }" + main, "cannot use bool as " + shown)
+		refusedAs("fn f() { let g fn(" + N + ") -> " + N + " = fn(v bool) -> " + N + " { return 1 } }" + main, "cannot use fn(bool)->(" + shown + ") as fn(" + shown + ")->(" + shown + ")")
+		refusedAs("fn f() { var v " + N + " = 1\nlet g = fn() -> " + N + " { return v } }" + main, "closure cannot capture a mutable binding")
+		refusedAs("fn f(v " + N + ") { v = 1 }" + main, "cannot assign to a let binding")
+	}
+}
+
+// Case 8956: a duplicate in another file names both.
+fn TestM89Case8956DuplicateAcrossFiles() {
+	test.Assert(fs.MakeDirectories("twice/shapes") == fs.Status.Ok)
+	fixture_support.WriteText("twice/shapes/a.ev", "module shapes\n\ntype Circle struct { R i64 }\n")
+	fixture_support.WriteText("twice/shapes/b.ev", "module shapes\ntype Circle struct { R i64 }\n")
+	fixture_support.WriteText("twice/main.ev", "module main\nuse shapes\nfn main() -> i32 { return 0 }\n")
+	refusedAt("twice/main.ev", "twice/shapes/b.ev:2:6: EV102: duplicate declaration Circle; it is also declared at twice/shapes/a.ev:3")
+}
+
+fn TestM89Case8957ImportCycle() {
+	let folders[] text = [] text { "cycle/a", "cycle/b", "cycle/c"}
+	for var index = 0; index < len(folders); index ++ { test.Assert(fs.MakeDirectories(folders[index]) == fs.Status.Ok)}
+	fixture_support.WriteText("cycle/a/a.ev", "module a\nuse b\n")
+	fixture_support.WriteText("cycle/b/b.ev", "module b\nuse c\n")
+	fixture_support.WriteText("cycle/c/c.ev", "module c\nuse a\n")
+	// The cycle starts at its first name, whichever module is imported first.
+	let imports[] text = [] text { "a", "b", "c"}
+	for var index = 0; index < len(imports); index ++ {
+		fixture_support.WriteText("cycle/main.ev", "module main\nuse " + imports[index] + "\nfn main() -> i32 { return 0 }\n")
+		let result test.CommandResult = fixture_support.Run([] text { "check", "cycle/main.ev"}, 1)
+		fixture_support.RequireText(result.Stderr, "EV104: import cycle: a -> b -> c -> a\n")
+	}
+}

@@ -1,0 +1,118 @@
+module m89OldChecks
+use std.fs
+use std.test
+use fixture_support
+use package_fixture
+use semantic_fixture
+
+// Case 8954: the checks of verify-m4.sh, verify-m41.sh and verify-m42.sh that
+// no current test covered. The full list is in the M89 spec's
+// conformance/old-checks.md.
+
+fn manifest(identity text, release text, source text, views text) -> text {
+	return "{\"schema\":1,\"package\":\"" + identity + "\",\"release\":\"" + release + "\",\"source\":\"" + source + "\",\"dependencies\":{},\"apiViews\":" + views + "}\n"
+}
+
+fn fails(args[] text, wanted text) {
+	let result test.CommandResult = fixture_support.Run(args, 1)
+	fixture_support.RequireText(result.Stderr, wanted)
+}
+
+fn buildFails(target text, wanted text) {
+	fails([] text { "build", "-o", "rejected.evb", target}, wanted)
+	fixture_support.Require(!raw.Exists("rejected.evb"), target + " published an artifact")
+}
+
+fn package(folder text) {
+	test.Assert(fs.MakeDirectories(folder + "/src") == fs.Status.Ok)
+	fixture_support.WriteText(folder + "/ev.json", manifest("example.com/x", "1.0.0", "src", "{}"))
+	fixture_support.WriteText(folder + "/src/main.ev", "module main\nfn main() -> i32 { return 0 }\n")
+}
+
+// M4 405: the source folder can't leave the package.
+fn TestM89Case8954EscapedSource() {
+	package("out")
+	let sources[] text = [] text { "/tmp/outside", "src/../outside", "src\\\\outside"}
+	for var index = 0; index < len(sources); index ++ {
+		fixture_support.WriteText("out/ev.json", manifest("example.com/x", "1.0.0", sources[index], "{}"))
+		buildFails("out", "manifest source must be \".\" or \"src\"")
+	}
+}
+
+// M4 invalid manifests: identity, release and view.
+fn TestM89Case8954InvalidManifest() {
+	package("bad")
+	fixture_support.WriteText("bad/ev.json", manifest("Example.com/x", "1.0.0", "src", "{}"))
+	buildFails("bad", "invalid package identity Example.com/x")
+	fixture_support.WriteText("bad/ev.json", manifest("example.com/x", "01.0.0", "src", "{}"))
+	buildFails("bad", "invalid manifest release")
+	fixture_support.WriteText("bad/ev.json", manifest("example.com/x", "1.0.0", "src", "{\"01\":[]}"))
+	buildFails("bad", "invalid API view 01")
+}
+
+// M4.1 454: a character, or an array of them, isn't made from text.
+fn TestM89Case8954Characters() {
+	let values[] text = [] text { "[5]char = \"Sam\"", "[6]char = \"Sammy\"", "[3]char = \"Sammy\"", "[]char = \"\\xff\"", "[]char = \"Sammy\""}
+	for var index = 0; index < len(values); index ++ {
+		fixture_support.WriteText("char.ev", "module main\nfn main() -> i32 { let n " + values[index] + "\nreturn 0 }\n")
+		buildFails("char.ev", "EV102: cannot use text as [")
+	}
+	fixture_support.WriteText("char.ev", "module main\nfn main() -> i32 { let s = \"a\"\nlet c char = s\nreturn 0 }\n")
+	buildFails("char.ev", "EV102: cannot use text as char")
+}
+
+// M4.2 461-463: the entry of a package.
+fn TestM89Case8954PackageEntry() {
+	package("entry")
+	test.Assert(raw.Remove("entry/ev.json"))
+	buildFails("entry", "ev.json: unavailable")
+	package("missing")
+	test.Assert(raw.Remove("missing/src/main.ev"))
+	fixture_support.WriteText("missing/src/entry.ev", "module main\nfn main() -> i32 { return 0 }\n")
+	buildFails("missing", "expected src/main.ev with an executable main declaration")
+	package("legacy")
+	fixture_support.WriteText("legacy/src/main.ev", "module crm\nfn main() -> i32 { return 0 }\n")
+	buildFails("legacy", "module layout mismatch: declared crm")
+	package("reserved")
+	test.Assert(fs.MakeDirectories("reserved/src/deals") == fs.Status.Ok)
+	fixture_support.WriteText("reserved/src/deals/value.ev", "module deals\nfn main() -> i32 { return 0 }\n")
+	fixture_support.WriteText("reserved/src/main.ev", "module main\nuse deals\nfn main() -> i32 { return 0 }\n")
+	buildFails("reserved", "EV102: fn main is reserved for module main")
+	package("signature")
+	fixture_support.WriteText("signature/src/main.ev", "module main\nfn main(value i32) -> i32 { return 0 }\n")
+	buildFails("signature", "EV102: expected fn main() -> i32")
+}
+
+// M4.1 457 and M4.2 470-471: a file's module line, and the names in it.
+fn TestM89Case8954ModuleLines() {
+	fixture_support.WriteText("headerless.ev", "fn main() -> i32 { return 0 }\n")
+	buildFails("headerless.ev", "EV101: expected module")
+	fixture_support.WriteText("named.ev", "module crm\nfn main() -> i32 { return 0 }\n")
+	buildFails("named.ev", "EV101: expected module main")
+	let names[] text = [] text { ".demo", "demo.", "demo..math"}
+	for var index = 0; index < len(names); index ++ {
+		fixture_support.WriteText("module.ev", "module " + names[index] + "\nfn main() -> i32 { return 0 }\n")
+		fixture_support.RequireText(test.RunEv([] text { "check", "module.ev"}).Stderr, "EV101")
+		fixture_support.WriteText("import.ev", "module main\nuse " + names[index] + "\nfn main() -> i32 { return 0 }\n")
+		fixture_support.RequireText(test.RunEv([] text { "check", "import.ev"}).Stderr, "EV101")
+	}
+}
+
+// M4 cache-mismatch and retired-view.
+fn TestM89Case8954LockAndViews() {
+	let digests[] text = package_fixture.StageRepository("repo", [] text { "m46-adapted/m4/producer/1.0.0", "m46-adapted/m4/producer/2.0.0"})
+	fixture_support.Stage("m59/adapted/m46-adapted/m4/consumer/release-1", "client")
+	package_fixture.Resolve("repo", "cache", "client", 0)
+	fixture_support.Stage("m46-adapted/m4/producer/2.0.0", "cache/sha256/" + digests[1])
+	semantic_fixture.Mutate("client/ev.lock", digests[0], digests[1])
+	fails([] text { "build", "--locked", "--offline", "--cache", "cache", "-o", "mismatch.evb", "client"},
+	"payload manifest does not match example.evadney/answer@1.0.0")
+
+	fixture_support.Stage("m46-adapted/m4/producer/2.0.0", "retired")
+	let baseline test.CommandResult = fixture_support.Run([] text { "api", "emit", "--view", "1", "retired"}, 0)
+	fixture_support.WriteText("baseline.json", baseline.Stdout)
+	semantic_fixture.Mutate("retired/ev.json", "\"1\":[\"answer.Answer\",\"answer.Value\"],", "")
+	let digest text = raw.Hex(raw.SHA256([] byte(baseline.Stdout)))
+	let checked test.CommandResult = fixture_support.Run([] text { "api", "check", "--baseline", "baseline.json", "--digest", digest, "retired"}, 1)
+	fixture_support.RequireText(checked.Stdout, "\"change\":\"view-removed\"")
+}

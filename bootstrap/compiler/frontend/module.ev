@@ -291,6 +291,9 @@ type FrontProgram struct {
 	Units[] UnitInfo
 	States map[text] i64
 	UnitByPath map[text] i64
+	// The modules that are loading now, outermost first.
+	LoadingKeys[] text
+	LoadingModules[] text
 	EmitOrder[] i64
 	Functions map[text][] FunctionInfo
 	Records map[text] bool
@@ -587,6 +590,7 @@ fn newProgram() -> FrontProgram{
 	return FrontProgram{
 		Units: [] UnitInfo{}, States: make(map[text] i64), UnitByPath: make(map[text] i64),
 		EmitOrder: [] i64 {}, Functions: make(map[text][] FunctionInfo),
+		LoadingKeys: [] text {}, LoadingModules: [] text {},
 		Records: make(map[text] bool), RecordDecls: make(map[text] RecordInfo),
 		Generics: make(map[text] RecordInfo), GenericNames: make(map[text] bool), Instances: [] text {}, TypeScope: make(map[text] text),
 		Aliases: make(map[text] AliasInfo), AliasNames: make(map[text] bool),
@@ -731,10 +735,12 @@ fn loadDirectNamespace(program mut FrontProgram, path text, source text, require
 	if entry { key = path}
 	if program.States[key] == 2 { return true}
 	if program.States[key] == 1 {
-		reject(mut program, path, source, 0, tokenEnd(source, 0), "EV104", "import cycle", "resolver")
+		reject(mut program, path, source, 0, tokenEnd(source, 0), "EV104", importCycle(program, key), "resolver")
 		return false
 	}
 	program.States[key] = 1
+	program.LoadingKeys = append(program.LoadingKeys, key)
+	program.LoadingModules = append(program.LoadingModules, module)
 	let first i64 = len(program.Units)
 	if ! loadUnit(mut program, path, source, requireEntry, entry) { return false}
 	if ! entry {
@@ -757,6 +763,8 @@ fn loadDirectNamespace(program mut FrontProgram, path text, source text, require
 		if ! loadImports(mut program, index) { return false}
 	}
 	program.States[key] = 2
+	program.LoadingKeys = program.LoadingKeys[: len(program.LoadingKeys) - 1]
+	program.LoadingModules = program.LoadingModules[: len(program.LoadingModules) - 1]
 	return true
 }
 
@@ -869,10 +877,12 @@ fn loadPackageNamespace(program mut FrontProgram, path text, source text, requir
 	if module == "" { key = path}
 	if program.States[key] == 2 { return true}
 	if program.States[key] == 1 {
-		reject(mut program, path, source, 0, tokenEnd(source, 0), "EV104", "import cycle", "resolver")
+		reject(mut program, path, source, 0, tokenEnd(source, 0), "EV104", importCycle(program, key), "resolver")
 		return false
 	}
 	program.States[key] = 1
+	program.LoadingKeys = append(program.LoadingKeys, key)
+	program.LoadingModules = append(program.LoadingModules, module)
 	let first i64 = len(program.Units)
 	if entry || module == "" {
 		if ! loadUnit(mut program, path, source, requireEntry, entry) { return false}
@@ -898,6 +908,8 @@ fn loadPackageNamespace(program mut FrontProgram, path text, source text, requir
 		if ! loadImports(mut program, index) { return false}
 	}
 	program.States[key] = 2
+	program.LoadingKeys = program.LoadingKeys[: len(program.LoadingKeys) - 1]
+	program.LoadingModules = program.LoadingModules[: len(program.LoadingModules) - 1]
 	return true
 }
 
@@ -1333,7 +1345,7 @@ fn loadImports(program mut FrontProgram, unitIndex i64) -> bool {
 				"\" is a dependency in ev.json; " + advice, "resolver")
 				return false
 			}
-			reject(mut program, clean, source, imports[importIndex].Start, imports[importIndex].End, "EV104", "missing or invalid module " + dependency, "resolver")
+			reject(mut program, clean, source, imports[importIndex].Start, imports[importIndex].End, "EV104", "missing or invalid module " + dependency + folderHint(mut program, clean, dependency), "resolver")
 			return false
 		}
 		program.Units[unitIndex].Imports[importIndex].Path = raw.PathClean(dependencyPath)
@@ -2912,7 +2924,7 @@ fn checkDeclarationsWith(program mut FrontProgram, requireEntry bool, testing bo
 			let declared AliasInfo = unit.Aliases[index]
 			let key text = NominalTypeKey(mut program, declared.Path, declared.Module, declared.Name)
 			if declarations[key]{
-				reject(mut program, declared.Path, unit.Source, declared.NameStart, declared.NameEnd, "EV102", "duplicate declaration " + declared.Name, "resolver")
+				reject(mut program, declared.Path, unit.Source, declared.NameStart, declared.NameEnd, "EV102", duplicateMessage(mut program, declared.Path, declared.Module, declared.Name), "resolver")
 				return declarationFailure(program, quiet)
 			}
 			declarations[key] = true
@@ -2923,7 +2935,7 @@ fn checkDeclarationsWith(program mut FrontProgram, requireEntry bool, testing bo
 			let declared ConstraintInfo = unit.Constraints[index]
 			let key text = NominalTypeKey(mut program, declared.Path, declared.Module, declared.Name)
 			if declarations[key]{
-				reject(mut program, declared.Path, unit.Source, declared.NameStart, declared.NameEnd, "EV102", "duplicate declaration " + declared.Name, "resolver")
+				reject(mut program, declared.Path, unit.Source, declared.NameStart, declared.NameEnd, "EV102", duplicateMessage(mut program, declared.Path, declared.Module, declared.Name), "resolver")
 				return declarationFailure(program, quiet)
 			}
 			declarations[key] = true
@@ -2938,7 +2950,7 @@ fn checkDeclarationsWith(program mut FrontProgram, requireEntry bool, testing bo
 			let nominal text = NominalTypeKey(mut program, declared.Path, declared.Module, declared.Name)
 			let key text = "enum:" + nominal
 			if program.EnumNames[key] || declarations[nominal]{
-				reject(mut program, unit.Path, unit.Source, declared.NameStart, declared.NameEnd, "EV102", "duplicate declaration " + declared.Name, "resolver")
+				reject(mut program, unit.Path, unit.Source, declared.NameStart, declared.NameEnd, "EV102", duplicateMessage(mut program, declared.Path, declared.Module, declared.Name), "resolver")
 				return declarationFailure(program, quiet)
 			}
 			program.Enums[key] = declared
@@ -2973,7 +2985,7 @@ fn checkDeclarationsWith(program mut FrontProgram, requireEntry bool, testing bo
 			let record RecordInfo = unit.Records[recordIndex]
 			let key text = NominalTypeKey(mut program, record.Path, record.Module, record.Name)
 			if declarations[key]{
-				reject(mut program, record.Path, unit.Source, record.NameStart, record.NameEnd, "EV102", "duplicate declaration " + record.Name, "resolver")
+				reject(mut program, record.Path, unit.Source, record.NameStart, record.NameEnd, "EV102", duplicateMessage(mut program, record.Path, record.Module, record.Name), "resolver")
 				return declarationFailure(program, quiet)
 			}
 			declarations[key] = true
@@ -2996,7 +3008,7 @@ fn checkDeclarationsWith(program mut FrontProgram, requireEntry bool, testing bo
 				return declarationFailure(program, quiet)
 			}
 			if declarations[key]{
-				reject(mut program, function.Path, unit.Source, function.NameStart, function.NameEnd, "EV102", "duplicate declaration " + function.Name, "resolver")
+				reject(mut program, function.Path, unit.Source, function.NameStart, function.NameEnd, "EV102", duplicateMessage(mut program, function.Path, function.Module, function.Name), "resolver")
 				return declarationFailure(program, quiet)
 			}
 			declarations[key] = true
@@ -3128,6 +3140,9 @@ fn checkEnumExtensions(program mut FrontProgram) -> bool {
 			if declared.BaseName == "" { continue}
 			let base text = resolveEnumType(mut program, unit, declared.BaseName, declared.NameStart, declared.NameEnd)
 			if program.Failed{ return false}
+			if ! program.EnumNames[base] && removedType(declared.BaseName) != "" {
+				return enumDeclarationError(mut program, unit, declared, removedType(declared.BaseName))
+			}
 			if ! program.EnumNames[base]{
 				return enumDeclarationError(mut program, unit, declared, "enum backing type must be i32 or text or an extensible base")
 			}
@@ -3332,7 +3347,9 @@ fn constraintMembers(program mut FrontProgram, unit UnitInfo, spelling text, vis
 		if primitive(enumeration) || newType(enumeration) || hasPrefix(enumeration, "enum:") || typeKey(mut program, unit, enumeration) != "" && program.Records[typeKey(mut program, unit, enumeration)]{
 			result = appendConstraintMember(mut result, enumeration)
 		} else {
-			reject(mut program, unit.Path, unit.Source, start, end, "EV102", "unknown type constraint arm " + arm, "resolver")
+			var message text = removedType(arm)
+			if message == "" { message = "unknown type constraint arm " + arm}
+			reject(mut program, unit.Path, unit.Source, start, end, "EV102", message, "resolver")
 		}
 	}
 	return raw.SortText(result)
@@ -3452,13 +3469,22 @@ fn fail(cursor mut Cursor, start i64, end i64, message text) {
 fn removedInt() -> text { return "int was removed; use i64 for sizes and indexes, or a narrower type"}
 fn removedAny() -> text { return "any was removed; use an enum with data, a type parameter or interface"}
 fn normalizeType(value text) -> text {
-	if value == "I32" || value == "int32" { return "i32"}
 	if value == "u8" { return "byte"}
-	if value == "Bool" { return "bool"}
-	if value == "Byte" { return "byte"}
-	if value == "Text" || value == "string" { return "text"}
-	if value == "Char" || value == "evtypes.Char" { return "char"}
 	return value
+}
+
+// removedType says what to write instead of an old name for a built-in type
+// (M89 S03), or is empty for any other name. A program may declare these
+// names itself, so only a name that stands for nothing else is refused.
+fn removedType(name text) -> text {
+	var current text = ""
+	if name == "I32" || name == "int32" { current = "i32"}
+	if name == "Bool" { current = "bool"}
+	if name == "Byte" { current = "byte"}
+	if name == "Text" || name == "string" { current = "text"}
+	if name == "Char" { current = "char"}
+	if current == "" { return ""}
+	return name + " was removed; use " + current
 }
 
 fn functionType(params[] text, results[] text) -> text {
@@ -7332,6 +7358,7 @@ fn checkNamedCall(context mut SemanticContext, callee mut BodyNode, callable Exp
 	if ! contains(name, ".") {
 		if ! unresolved || intrinsics.KnownCall(name) { return true}
 		if name == "int" { return rejectCall(mut context, first.Start, first.End, removedInt())}
+		if removedType(name) != "" { return rejectCall(mut context, first.Start, first.End, removedType(name))}
 		if name == "any" || name == "Any" { return rejectCall(mut context, first.Start, first.End, removedAny())}
 		return rejectCall(mut context, first.Start, first.End, "unresolved call " + name)
 	}
@@ -7502,6 +7529,10 @@ fn checkWideConstant(context mut SemanticContext, token FrontToken, left text, r
 // than i32 and i64. "" is a value left to run time.
 fn checkTypedConstant(context mut SemanticContext, token FrontToken, left text, right text, type text) -> text {
 	if len(left) == 0 || len(right) == 0 { return ""}
+	if newTypeBase(type) == "u64" && ! shiftOperator(token.Value) {
+		let folded text = checkU64Constant(mut context, token, left, right)
+		if len(folded) > 0 || context.Program.Failed{ return folded}
+	}
 	if ! decimalMagnitudeFits(left, "9223372036854775807") || ! decimalMagnitudeFits(right, "9223372036854775807") { return ""}
 	if shiftOperator(token.Value) {
 		if right[0] == '-' && right != "-0" || ! decimalMagnitudeFits(right, raw.Decimal(integerBits(type) - 1)) {
@@ -7770,6 +7801,8 @@ fn expandTypeValue(program mut FrontProgram, unit UnitInfo, value text, bindings
 			reject(mut program, unit.Path, unit.Source, start, end, "EV102", removedInt(), "checker")
 		} else if resolved == "any" || resolved == "Any" {
 			reject(mut program, unit.Path, unit.Source, start, end, "EV102", removedAny(), "checker")
+		} else if removedType(resolved) != "" {
+			reject(mut program, unit.Path, unit.Source, start, end, "EV102", removedType(resolved), "checker")
 		} else if resolved != "" && ! primitive(resolved) && ! hasPrefix(resolved, "enum:") {
 			reject(mut program, unit.Path, unit.Source, start, end, "EV102", "unknown type " + resolved, "checker")
 		}

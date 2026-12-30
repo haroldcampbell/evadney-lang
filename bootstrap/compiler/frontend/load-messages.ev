@@ -1,0 +1,95 @@
+module compiler.frontend
+
+// Messages about a program's files that say what to look at (M89 S03).
+
+// duplicateMessage names the other file that declares name in module, with
+// its line.
+fn duplicateMessage(program mut FrontProgram, path text, module text, name text) -> text {
+	var message text = "duplicate declaration " + name
+	let wanted text = NominalTypeKey(mut program, path, module, name)
+	for var index = 0; index < len(program.Units); index ++ {
+		let unit UnitInfo = program.Units[index]
+		if unit.Path == path || NominalTypeKey(mut program, unit.Path, unit.Module, name) != wanted { continue}
+		let start i64 = declarationStart(unit, name)
+		if start < 0 { continue}
+		var line i64 = 1
+		for var at = 0; at < start; at ++ { if unit.Source[at] == '\n' { line ++}}
+		return message + "; it is also declared at " + unit.Path + ":" + raw.Decimal(line)
+	}
+	return message
+}
+
+// declarationStart is where unit declares name, or -1.
+fn declarationStart(unit UnitInfo, name text) -> i64 {
+	for var index = 0; index < len(unit.Records); index ++ { if unit.Records[index].Name == name { return unit.Records[index].NameStart}}
+	for var index = 0; index < len(unit.Enums); index ++ { if unit.Enums[index].Name == name { return unit.Enums[index].NameStart}}
+	for var index = 0; index < len(unit.Aliases); index ++ { if unit.Aliases[index].Name == name { return unit.Aliases[index].NameStart}}
+	for var index = 0; index < len(unit.Constraints); index ++ { if unit.Constraints[index].Name == name { return unit.Constraints[index].NameStart}}
+	for var index = 0; index < len(unit.Functions); index ++ { if unit.Functions[index].Name == name { return unit.Functions[index].NameStart}}
+	return-1
+}
+
+// importCycle writes the whole cycle that reaches key again, starting at its
+// first module in alphabetical order.
+fn importCycle(program FrontProgram, key text) -> text {
+	var start i64 = 0
+	for start < len(program.LoadingKeys) && program.LoadingKeys[start] != key { start ++}
+	let modules[] text = program.LoadingModules[start:]
+	var first i64 = 0
+	for var index = 1; index < len(modules); index ++ { if modules[index] < modules[first]{ first = index}}
+	var message text = "import cycle: "
+	for var index = 0; index < len(modules); index ++ { message += modules[(first + index) % len(modules)] + " -> "}
+	return message + modules[first]
+}
+
+// folderHint says how a missing module's folder is spelled, when only the
+// case of its letters differs, or is empty.
+fn folderHint(program mut FrontProgram, path text, dependency text) -> text {
+	if hasPrefix(dependency, "std.") { return ""}
+	var found text = ""
+	let owner i64 = packagePolicyForPath(program, path)
+	if owner >= 0 {
+		let files[] text = program.PackagePolicies[owner].Files
+		for var index = 0; index < len(files); index ++ {
+			let module text = moduleForDirectory(raw.PathDir(files[index]))
+			if isSourceFile(files[index]) && module != dependency && lowerCase(module) == lowerCase(dependency) { found = module}
+		}
+	} else { found = folderSpelling(program.DirectRoot, dependency)}
+	if found == "" || found == dependency { return ""}
+	return "; found " + found + "; write use " + found + " or rename the folder"
+}
+
+// folderSpelling is module as the folders under root spell it, or empty.
+fn folderSpelling(root text, module text) -> text {
+	var directory text = root
+	var spelled text = ""
+	var start i64 = 0
+	for var index = 0; index <= len(module); index ++ {
+		if index < len(module) && module[index] != '.' { continue}
+		let part text = module[start: index]
+		start = index + 1
+		let names, listed = raw.ListDirectory(directory)
+		if ! listed { return ""}
+		var closest text = ""
+		for var item = 0; item < len(names); item ++ {
+			if names[item] == part || closest == "" && lowerCase(names[item]) == lowerCase(part) { closest = names[item]}
+		}
+		if closest == "" { return ""}
+		directory = raw.PathJoin(directory, closest)
+		if spelled != "" { spelled += "."}
+		spelled += closest
+	}
+	return spelled
+}
+
+fn lowerCase(value text) -> text {
+	let letters text = "abcdefghijklmnopqrstuvwxyz"
+	var result text = ""
+	for var index = 0; index < len(value); index ++ {
+		if value[index] >= 'A' && value[index] <= 'Z' {
+			let at i64 = i64(value[index] - 'A')
+			result += letters[at: at + 1]
+		} else { result += value[index: index + 1]}
+	}
+	return result
+}

@@ -91,6 +91,7 @@ fn PublishedSpelling(type text) -> text { return withoutBases(type)}
 fn aliasProblem(declared AliasInfo, source text) -> text {
 	if declared.Target == "int" { return removedInt()}
 	if declared.Target == "any" { return removedAny()}
+	if removedType(declared.Target) != "" { return removedType(declared.Target)}
 	if simpleType(declared.Target) { return "write type " + declared.Name + " " + declared.Target + " to make a new type"}
 	let written text = source[declared.Start: declared.End]
 	for var index = 0; index < len(written); index ++ {

@@ -1,0 +1,84 @@
+module removedForms
+use std.test
+use std.text
+use fixture_support
+
+// Forms that the language removed stay removed (M89-GUARD-01), and only the
+// listed names are built-in types (M89-GUARD-02). When a change removes a
+// form, add it here.
+
+// forms holds one row for each removed form: a declaration, the error code
+// and the message.
+fn forms() -> [] text {
+	return[] text {
+		"fn f(a I32) {}|EV102|I32 was removed; use i32",
+		"fn f(a int32) {}|EV102|int32 was removed; use i32",
+		"fn f(a Bool) {}|EV102|Bool was removed; use bool",
+		"fn f(a Byte) {}|EV102|Byte was removed; use byte",
+		"fn f(a Text) {}|EV102|Text was removed; use text",
+		"fn f(a string) {}|EV102|string was removed; use text",
+		"fn f(a Char) {}|EV102|Char was removed; use char",
+		"fn f(a int) {}|EV102|int was removed; use i64 for sizes and indexes, or a narrower type",
+		"fn f(a Int) {}|EV102|unknown type Int",
+		"fn f(a any) {}|EV102|any was removed; use an enum with data, a type parameter or interface",
+		"fn f() { x := 1 }|EV101|",
+		"type X = Y|EV102|write alias type X = Y for another name for the same type"}
+}
+
+fn check(line text) -> test.CommandResult{
+	fixture_support.WriteText("form.ev", "module main\n" + line + "\nfn main() -> i32 { return 0 }\n")
+	return test.RunEv([] text { "check", "form.ev"})
+}
+
+fn TestM89Case8951RemovedForms() {
+	let rows[] text = forms()
+	var accepted text = ""
+	for var index = 0; index < len(rows); index ++ {
+		let row text = rows[index]
+		var first i64 = len(row) - 1
+		for row[first] != '|' { first --}
+		var second i64 = first - 1
+		for row[second] != '|' { second --}
+		let line text = row[: second]
+		let wanted text = row[second + 1: first] + ": " + row[first + 1:]
+		let result test.CommandResult = check(line)
+		if result.ExitStatus != 1 || ! raw.TextContains(result.Stderr, wanted) {
+			accepted += "\n" + line + " gave " + result.Stderr
+		}
+	}
+	fixture_support.Require(accepted == "", "removed forms that are not refused:" + accepted)
+}
+
+// Names that other languages use for types. None is built in here.
+fn otherNames() -> [] text {
+	return[] text { "int", "int8", "int16", "int32", "int64", "int128", "i128", "uint", "uint8", "uint16", "uint32", "uint64", "u128", "usize", "isize", "size", "short", "long", "float", "float32", "float64", "f32", "f64", "double", "decimal", "number", "bigint", "complex64", "String", "string", "str", "Str", "Text", "Char", "rune", "bytes", "boolean", "Bool", "Boolean", "Byte", "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "Int", "Integer", "object", "Object", "any", "Any", "void", "unit", "never", "dynamic", "error", "Error", "Result", "uintptr", "symbol"}
+}
+
+fn listed() -> [] text {
+	fixture_support.Stage("m89-clear-names/type-names.txt", "type-names.txt")
+	let source text = fixture_support.ReadFixtureText("type-names.txt")
+	var names[] text = [] text {}
+	var start i64 = 0
+	for var index = 0; index < len(source); index ++ {
+		if source[index] != '\n' { continue}
+		names = append(names, source[start: index])
+		start = index + 1
+	}
+	return names
+}
+
+fn TestM89Case8953TypeNames() {
+	let names[] text = listed()
+	// The names in the type table of the reference.
+	fixture_support.Require(len(names) == 13, "type-names.txt and the reference's table have 13 names")
+	for var index = 0; index < len(names); index ++ {
+		let result test.CommandResult = check("fn f(a " + names[index] + ") {}")
+		fixture_support.Require(result.ExitStatus == 0, names[index] + " is listed but refused: " + result.Stderr)
+	}
+	let others[] text = otherNames()
+	var accepted text = ""
+	for var index = 0; index < len(others); index ++ {
+		if check("fn f(a " + others[index] + ") {}").ExitStatus == 0 { accepted += " " + others[index]}
+	}
+	fixture_support.Require(accepted == "", "accepted but not listed:" + accepted)
+}

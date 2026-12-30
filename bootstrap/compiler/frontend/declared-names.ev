@@ -50,6 +50,7 @@ fn checkTypeNames(program mut FrontProgram, unit UnitInfo, types map[text] bool)
 		checkTypeName(mut program, unit, declared.Name, declared.NameStart, declared.NameEnd, declared.Parameters)
 		checkParameterNames(mut program, unit, declared.Module, declared.Parameters, types)
 	}
+	// Generic enums are stored in unit.Records, so these have no parameters.
 	for var index = 0; index < len(unit.Enums); index ++ {
 		let declared EnumInfo = unit.Enums[index]
 		checkTypeName(mut program, unit, declared.Name, declared.NameStart, declared.NameEnd, declared.Parameters)

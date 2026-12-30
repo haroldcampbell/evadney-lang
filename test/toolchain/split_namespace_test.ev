@@ -11,6 +11,8 @@ fn stageLocal(project text, order[] text, valueSource text) {
 		if path == "demo/math/value.ev" {
 			source = valueSource
 		}
+		// M89: an imported function needs its package name.
+		if path == "helper.ev" { source = "m89-clear-names/adapted/m15/helper.ev"}
 		fixture_support.Stage(source, project + "/src/" + path)
 	}
 	fixture_support.Stage("m17/m15/decoy.ev", project + "/src/demo/decoy/value.ev")

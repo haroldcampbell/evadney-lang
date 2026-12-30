@@ -5396,6 +5396,13 @@ fn checkMacroUse(context mut SemanticContext, node mut BodyNode) -> ExpressionIn
 		return result
 	}
 	let candidates[] FunctionInfo = functionMatches(context.Program, context.Unit, name)
+	if len(candidates) == 0 {
+		let advice text = importedNameAdvice(context.Program, context.Unit, name, true)
+		if advice != "" {
+			reject(mut context.Program, context.Function.Path, context.Function.Source, start, callee.End, "EV102", advice, "macro")
+			return result
+		}
+	}
 	if len(candidates) != 1 || ! candidates[0].Macro || (!candidates[0].Public && candidates[0].Module != context.Unit.Module) {
 		let hiddenPath text = hiddenFunctionPath(context.Program, context.Unit, name)
 		if hiddenPath != "" {
@@ -6868,6 +6875,11 @@ fn resolveDeclaration(context mut SemanticContext, name text, start i64, end i64
 			}
 		}
 	}
+	let advice text = importedNameAdvice(context.Program, context.Unit, name, false)
+	if advice != "" {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", advice, "checker")
+		return ExpressionInfo{ Type: "(unknown)", Name: name, Start: start, End: end}
+	}
 	let hiddenPath text = hiddenFunctionPath(context.Program, context.Unit, name)
 	if hiddenPath != "" {
 		rejectPackageView(mut context.Program, context.Unit, hiddenPath, hiddenFunctionSymbol(context.Program, context.Unit, name), start, end)
@@ -7565,6 +7577,7 @@ fn functionMatches(program FrontProgram, unit UnitInfo, name text) -> [] Functio
 	for var index = 0; index < len(candidates); index ++ {
 		let function FunctionInfo = candidates[index]
 		let local bool = sameFunctionNamespace(program, unit, function)
+		if ! qualifiedName && ! local { continue}
 		let visible bool = functionCandidateVisible(program, unit, function, local, qualifiedName, prefix)
 		if visible && (local || function.Public || qualifiedName) &&
 		packageDeclarationVisible(program, unit.Path, function.Path, function.Module + "." + function.Name) {
@@ -7588,11 +7601,14 @@ fn functionCandidateVisible(program FrontProgram, unit UnitInfo, function Functi
 	if local && (!qualifiedName || prefix == unit.Module) { return true}
 	for var importIndex = 0; importIndex < len(unit.Imports); importIndex ++ {
 		let imported ImportInfo = unit.Imports[importIndex]
-		let sibling bool = imported.PackageModule != "" && imported.PackageModule == function.Module &&
-		raw.PathDir(imported.Path) == raw.PathDir(function.Path)
-		if(imported.Path == function.Path || sibling) && (!qualifiedName || resolvesImportQualifier(program, imported, prefix)) { return true}
+		if importProvides(imported, function) && (!qualifiedName || resolvesImportQualifier(program, imported, prefix)) { return true}
 	}
 	return false
+}
+
+fn importProvides(imported ImportInfo, function FunctionInfo) -> bool {
+	if imported.Path == function.Path{ return true}
+	return imported.PackageModule != "" && imported.PackageModule == function.Module && raw.PathDir(imported.Path) == raw.PathDir(function.Path)
 }
 
 fn hiddenFunctionPath(program FrontProgram, unit UnitInfo, name text) -> text {

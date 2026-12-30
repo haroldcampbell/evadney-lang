@@ -1,0 +1,52 @@
+module compiler.frontend
+use compiler.intrinsics
+
+// An imported function or macro is found only with its package name (M89
+// S02). This is the message for a bare name that an import declares, or
+// empty when none does. A macro use looks at macros only.
+fn importedNameAdvice(program FrontProgram, unit UnitInfo, name text, macrosOnly bool) -> text {
+	if contains(name, ".") || intrinsics.KnownCall(name) { return ""}
+	var packages[] text = [] text {}
+	var marks[] text = [] text {}
+	let candidates[] FunctionInfo = program.Functions[name]
+	for var index = 0; index < len(candidates); index ++ {
+		let function FunctionInfo = candidates[index]
+		if ! function.Public || macrosOnly && ! function.Macro || sameFunctionNamespace(program, unit, function) { continue}
+		if ! packageDeclarationVisible(program, unit.Path, function.Path, function.Module + "." + function.Name) { continue}
+		for var importIndex = 0; importIndex < len(unit.Imports); importIndex ++ {
+			let imported ImportInfo = unit.Imports[importIndex]
+			if ! importProvides(imported, function) { continue}
+			var local text = imported.Alias
+			if local == "" { local = finalName(imported.Name)}
+			// Keep the packages in alphabetical order, whatever the order of
+			// the imports.
+			var at i64 = 0
+			for at < len(packages) && packages[at] < local { at ++}
+			if at < len(packages) && packages[at] == local { continue}
+			var mark text = ""
+			if function.Macro{ mark = "!"}
+			packages = append(packages, local)
+			marks = append(marks, mark)
+			for var move = len(packages) - 1; move > at; move -- {
+				packages[move] = packages[move - 1]
+				marks[move] = marks[move - 1]
+			}
+			packages[at] = local
+			marks[at] = mark
+		}
+	}
+	if len(packages) == 0 { return ""}
+	var written[] text = [] text {}
+	for var index = 0; index < len(packages); index ++ { written = append(written, packages[index] + "." + name + marks[index])}
+	return name + " is declared in " + listed(packages, " and ") + "; write " + listed(written, " or ")
+}
+
+// listed writes a, b and c.
+fn listed(values[] text, last text) -> text {
+	var result text = values[0]
+	for var index = 1; index < len(values); index ++ {
+		if index == len(values) - 1 { result += last} else { result += ", "}
+		result += values[index]
+	}
+	return result
+}

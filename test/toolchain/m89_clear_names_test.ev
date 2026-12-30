@@ -182,3 +182,122 @@ fn TestM89Case8915CallsThatFailed() {
 	}
 	refused("macro len(x i64) -> i64 { return x }\n" + onlyMain(), "2:7", builtInFunction("len"))
 }
+
+// S02: imported functions and macros need their package name.
+
+fn declaredIn(name text, packageName text) -> text { return name + " is declared in " + packageName + "; write " + packageName + "." + name}
+
+fn imports(folder text) {
+	test.Assert(fs.MakeDirectories(folder + "/geo") == fs.Status.Ok)
+	test.Assert(fs.MakeDirectories(folder + "/other") == fs.Status.Ok)
+	fixture_support.WriteText(folder + "/geo/geo.ev", "module geo\nuse std.syntax\n" +
+	"fn Twice(n i64) -> i64 { return n * 2 }\nfn Offset() -> i64 { return 3 }\nfn hidden() -> i64 { return 0 }\n" +
+	"macro Triple(n i64) -> i64 { return quote! { splice(n) * 3 } }\nmacro Shift(n i64) -> i64 { return quote! { splice(n) + Offset() } }\n" +
+	"fn Err(n i64) -> i64 { return n + 200 }\n")
+	fixture_support.WriteText(folder + "/other/other.ev", "module other\nfn Twice(n i64) -> i64 { return n * 20 }\n")
+}
+
+fn apply() -> text { return "fn apply(f fn(i64) -> i64) -> i64 { return f(4) }\n"}
+
+// importRefused checks a main file that imports geo. place is LINE:COLUMN.
+fn importRefused(source text, place text, message text) {
+	imports("bare")
+	fixture_support.WriteText("bare/main.ev", "module main\n" + source)
+	refusedAt("bare/main.ev", "bare/main.ev:" + place + ": EV102: " + message)
+}
+
+fn importPrints(source text, wanted text) {
+	imports("named")
+	fixture_support.WriteText("named/main.ev", "module main\nuse std.cli\n" + source)
+	prints("named/main.ev", wanted)
+}
+
+fn inMain(statement text) -> text { return "fn main() -> i32 {\n" + statement + "\nreturn 0 }\n"}
+
+fn TestM89Case8921BareCall() {
+	importRefused("use geo\n" + inMain("let x = Twice(4)"), "4:9", declaredIn("Twice", "geo"))
+}
+
+fn TestM89Case8922BareValuePipelineAndInterpolation() {
+	let advice text = declaredIn("Twice", "geo")
+	importRefused("use geo\n" + inMain("let f = Twice"), "4:9", advice)
+	importRefused("use geo\n" + apply() + inMain("let x = apply(Twice)"), "5:15", advice)
+	importRefused("use geo\n" + inMain("let x = i64(4) |> Twice"), "4:19", advice)
+	importRefused("use geo\n" + inMain("let x = $\"${Twice(4)}\""), "4:13", advice)
+	importPrints("use geo\n" + apply() + inMain("let f = geo.Twice\n" +
+	"cli.Out($\"${f(4)} ${apply(geo.Twice)} ${i64(4) |> geo.Twice} ${geo.Twice(4)}\\n\")"), "8 8 8 8")
+}
+
+fn TestM89Case8923BareMacro() {
+	importRefused("use geo\n" + inMain("let x = Triple!(4)"), "4:9", "Triple is declared in geo; write geo.Triple!")
+	// A macro named without ! gets the same correction.
+	importRefused("use geo\n" + inMain("let f = Triple"), "4:9", "Triple is declared in geo; write geo.Triple!")
+	importPrints("use geo\n" + inMain("cli.Out($\"${geo.Triple!(4)}\\n\")"), "12")
+}
+
+fn TestM89Case8924RenamedImport() {
+	importRefused("use geo as g\n" + inMain("let x = Twice(4)"), "4:9", declaredIn("Twice", "g"))
+	importRefused("use geo as g\n" + inMain("let x = Triple!(4)"), "4:9", "Triple is declared in g; write g.Triple!")
+	importPrints("use geo as g\n" + inMain("cli.Out($\"${g.Twice(4)}\\n\")"), "8")
+}
+
+fn TestM89Case8925OwnFunction() {
+	importPrints("use geo\nfn Twice(n i64) -> i64 { return n }\n" + inMain("cli.Out($\"${Twice(4) + geo.Twice(4)}\\n\")"), "12")
+}
+
+fn TestM89Case8926OwnMacro() {
+	importPrints("use std.syntax\nuse geo\nmacro Triple(n i64) -> i64 { return quote! { splice(n) + 1 } }\n" +
+	inMain("cli.Out($\"${Triple!(4)} ${geo.Triple!(4)}\\n\")"), "5 12")
+}
+
+fn TestM89Case8927SeveralImports() {
+	let advice text = "Twice is declared in geo and other; write geo.Twice or other.Twice"
+	importRefused("use geo\nuse other\n" + inMain("let x = Twice(4)"), "5:9", advice)
+	importRefused("use other\nuse geo\n" + inMain("let x = Twice(4)"), "5:9", advice)
+	// The local names are listed in alphabetical order.
+	let renamed text = "Twice is declared in a and z; write a.Twice or z.Twice"
+	importRefused("use geo as z\nuse other as a\n" + inMain("let x = Twice(4)"), "5:9", renamed)
+	importRefused("use other as a\nuse geo as z\n" + inMain("let x = Twice(4)"), "5:9", renamed)
+}
+
+// Case 8928: built-in names are unaffected, and a package's own Ok or Err is
+// used beside std.cli, which has an Err of its own.
+fn TestM89Case8928BuiltInNames() {
+	importPrints("use geo\nfn fails() -> Result<i64, text> { return Err(\"x\") }\n" +
+	inMain("match fails() {\nOk(n) { cli.Out($\"${n}\") }\nErr(m) { cli.Out(m) }\ndefault {}\n}\ncli.Out($\" ${geo.Err(1)}\\n\")"), "x 201")
+	importPrints("fn Ok(n i64) -> i64 { return n + 100 }\nfn Err(n i64) -> i64 { return n + 101 }\n" +
+	inMain("let f = Err\ncli.Out($\"${Ok(1)} ${Err(1)} ${f(2)}\\n\")\ncli.Err(\"\")"), "101 102 103")
+}
+
+fn TestM89Case8929MacroTemplate() {
+	importPrints("use geo\n" + inMain("cli.Out($\"${geo.Shift!(4)}\\n\")"), "7")
+}
+
+fn TestM89Case8930Undeclared() {
+	importRefused("use geo\n" + inMain("let x = Nope(4)"), "4:9", "unresolved call Nope")
+	// A private function of an import isn't offered.
+	importRefused("use geo\n" + inMain("let x = hidden()"), "4:9", "unresolved call hidden")
+}
+
+fn TestM89Case8931LocalVariable() {
+	importPrints("use geo\n" + inMain("let Twice = 5\ncli.Out($\"${Twice}\\n\")"), "5")
+}
+
+// Case 8992: the earlier fixtures that used bare names, adapted.
+fn TestM89Case8992AdaptedVisibilityFixtures() {
+	test.Assert(fs.MakeDirectories("403/first") == fs.Status.Ok)
+	test.Assert(fs.MakeDirectories("403/second") == fs.Status.Ok)
+	let files[] text = [] text { "first/value.ev", "second/value.ev", "ambiguous.ev", "local-clash.ev", "qualified-local.ev", "qualified-first.ev", "qualified-second.ev", "single-import.ev"}
+	for var index = 0; index < len(files); index ++ { fixture_support.Stage("m89-clear-names/adapted/403/" + files[index], "403/" + files[index])}
+	refusedAt("403/ambiguous.ev", "403/ambiguous.ev:5:27: EV102: Value is declared in first and second; write first.Value or second.Value")
+	refusedAt("403/single-import.ev", "403/single-import.ev:4:27: EV102: Value is declared in second; write second.Value")
+	let builds[] text = [] text { "local-clash", "qualified-local", "qualified-first", "qualified-second"}
+	let values[] i32 = [] i32 { 41, 41, 40, 42}
+	for var index = 0; index < len(builds); index ++ {
+		let output text = builds[index] + ".evb"
+		fixture_support.Run([] text { "build", "-o", output, "403/" + builds[index] + ".ev"}, 0)
+		let ran test.CommandResult = fixture_support.Run([] text { "run", output}, 0)
+		fixture_support.Require(ran.Stdout == raw.Decimal(i64(values[index])) + "\n", builds[index] + ":\n" + ran.Stdout)
+		test.Assert(raw.Remove(output))
+	}
+}

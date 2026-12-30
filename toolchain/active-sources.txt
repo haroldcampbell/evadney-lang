@@ -10,6 +10,7 @@ bootstrap/compiler/frontend/append-placement.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/data-types.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/declared-names.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/equality.ev -> compiler.evb,toolchain.evb
+bootstrap/compiler/frontend/imported-names.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/index-types.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/interface-types.ev -> compiler.evb,toolchain.evb
 bootstrap/compiler/frontend/known-types.ev -> compiler.evb,toolchain.evb

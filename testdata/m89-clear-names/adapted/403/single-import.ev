@@ -1,0 +1,4 @@
+module main
+use second
+
+fn main() -> i32 { return Value() }

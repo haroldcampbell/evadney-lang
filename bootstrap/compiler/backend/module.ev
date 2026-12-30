@@ -31,12 +31,14 @@ fn Publish(payload text, output text) -> i64 {
 }
 
 // publishFramed writes an ABF v3 artifact with its 52-byte EVADNEYB
-// header (magic, version 3, host ABI 11, payload length, SHA-256 of the
+// header (magic, version 3, required host ABI, payload length, SHA-256 of the
 // payload). The compiler frames it, not the runner that publishes it, so
 // the bytes depend only on the program (M55-ABF-03).
 fn publishFramed(payload text, output text) -> i64 {
 	var header[] byte = [] byte("EVADNEYB")
-	header = append(header, 3, 0, 11, 0)
+	var abi byte = 11
+	if payload[8] == 2 { abi = 12}
+	header = append(header, 3, 0, abi, 0)
 	let length i64 = len(payload)
 	for var index i64 = 0; index < 8; index ++ { header = append(header, byte((length >>(index * 8)) & 255))}
 	let digest[] byte = raw.SHA256([] byte(payload))

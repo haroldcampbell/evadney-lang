@@ -1,0 +1,36 @@
+module main
+use std.authority
+use std.cli
+use std.http
+use std.text
+use std.time
+use std.trace
+
+// serve keeps values on a deep stack while its handler calls the host and
+// allocates enough to collect. Every value must survive, and so must the server.
+fn serve(network authority.Capability, address text, depth i64) -> i64 {
+	var kept = [] text {}
+	for var i = 0; i < 200; i ++ { kept = append(kept, "kept-" + text.FormatI64(depth * 1000 + i))}
+	if depth > 0 {
+		let below = serve(network, address, depth - 1)
+		var bad = below
+		for var i = 0; i < 200; i ++ { if kept[i] != "kept-" + text.FormatI64(depth * 1000 + i) { bad ++}}
+		return bad
+	}
+	let status = http.Serve(network, http.Config{ Address: address, MaxRequestBytes: 1024, MaxResponseBytes: 65536, MaxConcurrent: 4, HandlerTimeoutMS: 5000, ShutdownTimeoutMS: 300}, fn(r http.Request) -> http.Response{
+		let now = time.NowMS()
+		var junk = [] text {}
+		for var i = 0; i < 60000; i ++ { junk = append(junk, "junk-" + text.FormatI64(now + i)); if len(junk) > 500 { junk = [] text {}}}
+		return http.Response{ Status: 200, Body: [] byte("ok")}
+	})
+	var bad i64 = 0
+	for var i = 0; i < 200; i ++ { if kept[i] != "kept-" + text.FormatI64(i) { bad ++}}
+	if status != http.Status.OK{ bad += 100000}
+	return bad
+}
+fn main() -> i32 {
+	let network, ok = authority.Request(trace.SystemScope.Network)
+	if ! ok { return 1}
+	cli.Out("damaged " + text.FormatI64(serve(network, cli.Args()[0], 30)) + "\n")
+	return 0
+}

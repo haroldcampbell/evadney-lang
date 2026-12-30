@@ -54,6 +54,7 @@ Conventions:
 | `Length(value)`, `SameString(left, right)` | C string length and equality |
 | `Reserve(count)`, `Unreserve(region, count)` | Address space that takes memory when touched; its release |
 | `Reclaim(at, count)` | Lets the system take back the memory behind unused pages |
+| `AvailableMemory()` | Free (including speculative), file-backed and purgeable bytes, or -1 if unavailable |
 | `PeakMemory()` | The process's peak resident memory in bytes |
 
 The collector reserves 32 GB of address space for each heap, so `Reserve`
@@ -71,6 +72,7 @@ must not commit memory.
 
 | Function | Result |
 | --- | --- |
+| `ParentID()` | Current parent process number |
 | `Exit(status)` | Ends the process |
 | `Getenv(name)`, `Setenv(name, value)`, `Environment()` | One variable; set one; all of them |
 | `ExecutablePath(buffer)` | The running executable's physical path |

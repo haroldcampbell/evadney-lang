@@ -6,6 +6,17 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M94 · Stop a server and read available memory
+
+- **New:** Set `http.Config.Stop` to a function that returns true to drain the
+  server and return `http.Status.OK`. It runs on the server loop under the
+  handler deadline and recovery budget.
+- **New:** `process.ParentID()` reads the current parent process number.
+  `process.AvailableMemory()` returns available bytes and whether macOS
+  supplied the count. Both work without a capability.
+- **Fixed:** A server could answer 500 and stop when a handler called the host
+  and then used a lot of memory (bug 078).
+
 ## M91 · Safer HTTP requests, and bug 035
 
 - **New:** `http.SameSiteOnly` wraps a handler and refuses requests that another

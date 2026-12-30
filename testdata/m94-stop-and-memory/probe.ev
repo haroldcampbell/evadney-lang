@@ -1,0 +1,56 @@
+module main
+use std.authority
+use std.cli
+use std.http
+use std.process
+use std.time
+use std.trace
+
+fn probe() -> i32 {
+	let args = cli.Args()
+	let mode = args[0]
+	if mode == "memory" {
+		let bytes, known = process.AvailableMemory()
+		if ! known { return 1}
+		cli.Out(text(bytes))
+		return 0
+	}
+	let started = process.ParentID()
+	if mode == "parent" {
+		cli.Out(text(started) + "\n")
+		let until = time.MonotonicMS() + 5000
+		for process.ParentID() == started && time.MonotonicMS() < until { time.SleepMS(10)}
+		cli.Out(text(process.ParentID()) + "\n")
+		return 0
+	}
+	let network, allowed = authority.Request(trace.SystemScope.Network)
+	if ! allowed { return 1}
+	var config = http.Config{ Address: args[1], MaxRequestBytes: 1024, MaxResponseBytes: 1048576, MaxConcurrent: 16, HandlerTimeoutMS: 100, ShutdownTimeoutMS: 300}
+	if mode == "long" { config.HandlerTimeoutMS = 5000}
+	if mode != "unset" {
+		config.Stop = fn() -> bool {
+			cli.Out("poll " + text(time.MonotonicMS()) + "\n")
+			if mode == "watch" { return process.ParentID() != started}
+			if ! raw.Exists("stop") { return false}
+			cli.Out("entered\n")
+			if mode == "spin" { for true {}}
+			if mode == "sleep" { time.SleepMS(60000); cli.Out("late\n")}
+			if mode == "fail" { let empty = [] i64 {}; cli.Out(text(empty[0]))}
+			cli.Out("stop\n")
+			return true
+		}
+	}
+	let result = http.Serve(network, config, fn(r http.Request) -> http.Response{
+		if r.Path == "/busy" { let end = time.MonotonicMS() + 2300; for time.MonotonicMS() < end {}}
+		if r.Path == "/stream" {
+			return http.Response{ Status: 200, ContentType: "text/event-stream", Body: [] byte("data: first\n\n"), Next: fn(s text) -> http.Part{ return http.Part{ WaitMS: 60000}}}
+		}
+		if r.Path == "/large" { return http.Response{ Status: 200, Body: make([] byte, 1048576)}}
+		return http.Response{ Status: 200, Body: [] byte("ready")}
+	})
+	if result != http.Status.OK{ return 2}
+	cli.Out("closed\n")
+	return 0
+}
+
+fn main() -> i32 { cli.Exit(probe()); return 0}

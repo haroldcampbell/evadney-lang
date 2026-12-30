@@ -1718,14 +1718,14 @@ fn reject(message text) -> (Program, bool) {
 	return Program{}, false
 }
 
-// decodeArtifact checks the EVADNEYB header (version 3, host ABI 11,
+// decodeArtifact checks the EVADNEYB header (version 3, host ABI 11 or 12,
 // length, SHA-256) and the ABF v3 section table, then reads the tables
 // the lowering needs.
 fn decodeArtifact(data[] byte) -> (Program, bool) {
 	if len(data) < 52 || len(data) > 16777216 { return reject("not an Evadney artifact")}
 	let magic[] byte = [] byte("EVADNEYB")
 	for var index = 0; index < len(magic); index ++ { if data[index] != magic[index]{ return reject("not an Evadney artifact")}}
-	if data[8] != 3 || data[9] != 0 || data[10] != 11 || data[11] != 0 {
+	if data[8] != 3 || data[9] != 0 || (data[10] != 11 && data[10] != 12) || data[11] != 0 {
 		return reject("only ABF v3 artifacts are lowered; rebuild it with this ev")
 	}
 	let length i64 = readU32(data, 12)

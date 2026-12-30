@@ -31,6 +31,8 @@ type Config struct {
 	HandlerTimeoutMS i64
 	ShutdownTimeoutMS i64
 	TLS TLSFiles
+	// An omitted Stop is nil. A true result starts the graceful shutdown.
+	Stop fn() -> bool
 }
 
 // transportConfig is the runner-facing, flat form of Config.
@@ -507,7 +509,7 @@ fn Serve(capability authority.Capability, config Config, handler fn(Request) -> 
 		}
 		return TransportResponse{ Status: response.Status, ContentType: contentType,
 			Headers: response.Headers, Body: response.Body, Next: next}
-	}, fn(state text) -> TransportPart{ return TransportPart{}}, capability.Token)
+	}, fn(state text) -> TransportPart{ return TransportPart{}}, capability.Token, config.Stop)
 	if transport == 0 { return Status.OK}
 	if transport == 1 { return Status.Unavailable}
 	if transport == 2 { return Status.InvalidConfig}

@@ -63,6 +63,7 @@ raw.ArtifactRun
 raw.ArtifactRunConfigured
 raw.ArtifactTestCall
 raw.AtomicWrite
+raw.AvailableMemory
 raw.CInvoke
 raw.CLIArgs
 raw.CLIErr
@@ -118,6 +119,7 @@ raw.NativeArgEquals
 raw.PathClean
 raw.PathDir
 raw.PathJoin
+raw.ParentID
 raw.PathKind
 raw.PathRelative
 raw.PhysicalPath
@@ -223,7 +225,7 @@ fn ResultTypes(name text) -> text {
 		"raw.LookupEnv": "text,bool",
 		"raw.ReleaseFileLock": "bool",
 		"raw.SleepMillis": "bool",
-		"raw.UnixMillis": "i64",
+		"raw.UnixMillis": "i64", "raw.ParentID": "i64", "raw.AvailableMemory": "i64,bool",
 		"raw.JobLaunch": "i64", "raw.JobObserve": "[]i64",
 		"raw.ProcessExec": "[]byte,[]byte,i64,i64", "raw.ProcessExecControlled": "[]byte,[]byte,i64,i64",
 		"raw.CLIIn": "[]byte,bool", "raw.IORead": "[]byte,bool", "raw.ReadBytes": "[]byte,bool",

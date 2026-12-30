@@ -1,0 +1,34 @@
+module m94StopAndMemory
+use std.test
+use fixture_support
+
+fn runM94Case(mode text) {
+	fixture_support.Stage("m94-stop-and-memory/probe.ev", "probe.ev")
+	fixture_support.Stage("m94-stop-and-memory/probe.py", "probe.py")
+	fixture_support.Stage("m94-stop-and-memory/roots.ev", "roots.ev")
+	fixture_support.Stage("m87-long-jobs/driver.ev", "driver.ev")
+	fixture_support.Run([] text { "build", "-o", "probe.evb", "probe.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "roots.evb", "roots.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "driver.evb", "driver.ev"}, 0)
+	let result = test.RunEvWith(test.Command{ Args: [] text { "run", "driver.evb", "--", raw.TestFixtureRoot("."), mode},
+		Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	fixture_support.Require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 0, mode + ": " + result.Stderr)
+}
+
+fn TestM94Case9401() { runM94Case("9401")}
+
+fn TestM94Case9402() { runM94Case("9402")}
+
+fn TestM94Case9403() { runM94Case("9403")}
+
+fn TestM94Case9404() { runM94Case("9404")}
+
+fn TestM94Case9405() { runM94Case("9405")}
+
+fn TestM94Case9410() { runM94Case("9410")}
+
+fn TestM94Case9411() { runM94Case("9411")}
+
+fn TestM94Case9420() { runM94Case("9420")}
+
+fn TestM94Case9421() { runM94Case("9421")}

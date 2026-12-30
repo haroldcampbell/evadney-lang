@@ -1075,7 +1075,7 @@ fn loadProgram(path i64, memo i64) -> i64 {
 	let version i64 = native.LoadU16(native.PointerAdd(bytes, 8))
 	if version != 3 { return rejectArtifactText(textWith(vmConcat(textOf("unsupported Evadney binary version "), vmDecimal(version)), "; rebuild it with this ev"))}
 	let hostABI i64 = native.LoadU16(native.PointerAdd(bytes, 10))
-	if hostABI != 11 { return rejectArtifactText(vmConcat(textOf("unsupported Evadney host ABI "), vmDecimal(hostABI)))}
+	if hostABI != 11 && hostABI != 12 { return rejectArtifactText(vmConcat(textOf("unsupported Evadney host ABI "), vmDecimal(hostABI)))}
 	if native.LoadU64(native.PointerAdd(bytes, 12)) != length - 52 { return rejectArtifact("invalid Evadney binary payload length")}
 	if ! sameBytes(digest(native.PointerAdd(bytes, 52), length - 52), native.PointerAdd(bytes, 20), 32) { return rejectArtifact("invalid Evadney binary checksum")}
 	let program i64 = sys.Allocate(24)
@@ -1445,6 +1445,8 @@ fn hostNumber(name i64) -> i64 {
 	if vmTextIs(short, "ReleaseFileLock") { return 120}
 	if vmTextIs(short, "SleepMillis") { return 121}
 	if vmTextIs(short, "ReadFileRange") { return 123}
+	if vmTextIs(short, "ParentID") { return 124}
+	if vmTextIs(short, "AvailableMemory") { return 125}
 	if vmTextIs(short, "UnixMillis") { return 122}
 	if vmTextIs(short, "JobLaunch") { return 116}
 	if vmTextIs(short, "JobObserve") { return 117}
@@ -1485,6 +1487,13 @@ fn hostInvoke(vm i64, entry i64, frame i64) -> bool {
 	if host == 121 { return returnTruth(frame, sleepMillis(vmPointer(vm, 67), vmGet(frame, 0)))}
 	if host == 122 { return returnStatus(frame, sys.UnixMS())}
 	if host == 123 { return readRange(frame, vmPointer(frame, 0), vmWord(frame, 1), vmWord(frame, 2))}
+	if host == 124 { return returnStatus(frame, sys.ParentID())}
+	if host == 125 {
+		let bytes i64 = sys.AvailableMemory()
+		returnBool(frame, 1, bytes >= 0)
+		if bytes < 0 { return returnStatus(frame, 0)}
+		return returnStatus(frame, bytes)
+	}
 	return hostTest(vm, host, entry, frame)
 }
 
@@ -2155,12 +2164,14 @@ fn ownedArtifact(directory i64, file i64, leaf i64) -> bool {
 // directory is not the build's, or 130 after an interrupt.
 fn publishArtifact(payload i64, output i64) -> i64 {
 	let length i64 = vmLength(payload)
-	if length < 4 || length > 16777164 || ! textStarts(payload, "ABF3") { return 2}
+	if length < 20 || length > 16777164 || ! textStarts(payload, "ABF3") { return 2}
 	let data i64 = vmNewArray(length + 52, 1)
 	let at i64 = vmPointer(data, 3)
 	sys.Copy(at, "EVADNEYB", 8)
 	native.StoreU16(native.PointerAdd(at, 8), 3)
-	native.StoreU16(native.PointerAdd(at, 10), 11)
+	var abi i64 = 11
+	if textByte(payload, 8) == 2 { abi = 12}
+	native.StoreU16(native.PointerAdd(at, 10), abi)
 	native.StoreU64(native.PointerAdd(at, 12), length)
 	sys.SHA256(textAt(payload), length, native.PointerAdd(at, 20))
 	sys.Copy(native.PointerAdd(at, 52), textAt(payload), length)
@@ -3208,7 +3219,7 @@ fn hostOutside(vm i64, host i64, entry i64, frame i64) -> bool {
 	if host <= 85 { return advanceJob(vm, host, frame)}
 	if host == 86 { return runFilter(vm, entry, frame)}
 	if host == 87 {
-		if vmGet(entry, 1) != 4 {
+		if vmGet(entry, 1) != 4 && vmGet(entry, 1) != 5 {
 			vmFail(vm, "raw.HTTPTransport changed; rebuild this program with this ev")
 			return false
 		}
@@ -3920,14 +3931,18 @@ fn httpMilliseconds(word i64) -> i64 {
 
 // A Serve frame holds its listener, handler and shutdown budgets, shutdown deadline,
 // current callback deadline, and enclosing server. A blocked signal stays pending.
+fn startHTTPDrain(server i64, now i64) {
+	vmSet(server, 3, streamDeadline(now, vmGet(server, 2)))
+	if vmGet(server, 0) >= 0 { sys.Close(vmGet(server, 0))}
+	vmSet(server, 0,-1)
+}
+
 fn observeHTTPShutdown(server i64) -> i64 {
 	if vmGet(server, 3) == 0 && sys.PendingSignals() & 16386 != 0 {
 		let now i64 = milliseconds()
 		var active i64 = server
 		for active != native.Null() && vmGet(active, 3) == 0 {
-			vmSet(active, 3, streamDeadline(now, vmGet(active, 2)))
-			sys.Close(vmGet(active, 0))
-			vmSet(active, 0,-1)
+			startHTTPDrain(active, now)
 			active = vmPointer(active, 5)
 		}
 	}
@@ -3940,6 +3955,11 @@ fn httpRecoveryExpired(server i64) -> bool {
 	let now i64 = milliseconds()
 	var active i64 = server
 	for active != native.Null() {
+		// A single handler can occupy the loop for several poll intervals.
+		// Its VM and bounded host calls both yield at this checkpoint.
+		if vmPointer(active, 19) != native.Null() && vmGet(active, 3) == 0 && now >= vmGet(active, 17) {
+			checkHTTPStop(vmPointer(active, 19), vmPointer(active, 20), active)
+		}
 		let drain i64 = observeHTTPShutdown(active)
 		if vmGet(active, 6) != 0 || now >= streamDeadline(vmGet(active, 4), 500) || drain != 0 && now >= streamDeadline(drain, 50) {
 			vmSet(active, 6, 1)
@@ -3985,7 +4005,7 @@ fn waitHTTP(server i64, duration i64) -> bool {
 	if native.RawLess(duration, native.Untag(0)) { return false}
 	let end i64 = streamDeadline(milliseconds(), httpMilliseconds(duration))
 	for true {
-		if httpRecoveryExpired(vmPointer(server, 5)) { return false}
+		if httpRecoveryExpired(server) { return false}
 		let shutdown i64 = observeHTTPShutdown(server)
 		var limit i64 = vmGet(server, 4)
 		if shutdown != 0 && shutdown < limit { limit = shutdown}
@@ -4161,6 +4181,42 @@ fn setHTTPPoll(tls i64, poll i64, slot i64, connection i64, output bool) {
 	} else { sys.SetPoll(poll, slot, vmGet(connection, 0))}
 }
 
+// Check between connections too: a busy poll may have many ready clients.
+// Read the closure from its VM frame each time, as a callback can collect.
+fn checkHTTPStop(vm i64, frame i64, server i64) {
+	if vmGet(server, 3) != 0 || milliseconds() < vmGet(server, 17) { return}
+	let next i64 = streamDeadline(milliseconds(), 900)
+	// Disable this check while Stop itself runs, including nested Serve.
+	vmSet(server, 17, 2305843009213693951)
+	let answer i64 = native.PointerAdd(server, 18 * 8)
+	let state i64 = hostState(vm)
+	let outer i64 = vmPointer(state, 26)
+	let interrupted bool = vmPointer(vm, 67) != native.Null()
+	var budget i64 = server
+	if interrupted {
+		// Keep both callbacks' saved deadline state independent. The suspended
+		// host can hold temporary VM objects in native locals, so defer GC
+		// until it resumes, as for any protected caller.
+		budget = sys.Allocate(21 * 8)
+		if budget == native.Null() { startHTTPDrain(server, milliseconds()); return}
+		vmSet(budget, 0,-1)
+		vmSet(budget, 1, vmGet(server, 1))
+		vmSet(budget, 2, vmGet(server, 2))
+		vmSetPointer(budget, 5, vmPointer(vm, 67))
+		vmSetPointer(state, 26, budget)
+		vmSet(vm, 55, vmGet(vm, 55) + 1)
+	}
+	let called bool = httpCallback(vm, 0, vmPointer(frame, 4), native.Null(), answer)
+	if ! called && vmGet(budget, 6) == 0 { nameCallbackFailure(vm, "HTTP Stop")}
+	if interrupted {
+		vmSet(vm, 55, vmGet(vm, 55) - 1)
+		vmSetPointer(state, 26, outer)
+		sys.Free(budget)
+	}
+	vmSet(server, 17, next)
+	if(!called || vmGet(answer, 0) != 0) && vmGet(server, 3) == 0 { startHTTPDrain(server, milliseconds())}
+}
+
 fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
 	let address i64 = fieldWord(vm, entry, frame, 0, "Address")
 	let most i64 = fieldNumber(vm, entry, frame, 0, "MaxRequestBytes")
@@ -4198,7 +4254,7 @@ fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
 	if poll == native.Null() { sys.Close(socket); freeHTTPServerTLS(tls); return 1}
 	let connections i64 = newList()
 	if connections == native.Null() { sys.Free(poll); sys.Close(socket); freeHTTPServerTLS(tls); return 1}
-	let server i64 = sys.Allocate(17 * 8)
+	let server i64 = sys.Allocate(21 * 8)
 	if server == native.Null() { freeList(connections, false); sys.Free(poll); sys.Close(socket); freeHTTPServerTLS(tls); return 1}
 	let hostData i64 = hostState(vm)
 	vmSetPointer(server, 5, vmPointer(hostData, 26))
@@ -4206,12 +4262,15 @@ fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
 	vmSet(server, 0, socket)
 	vmSet(server, 1, httpMilliseconds(fieldWord(vm, entry, frame, 0, "HandlerTimeoutMS")))
 	vmSet(server, 2, httpMilliseconds(fieldWord(vm, entry, frame, 0, "ShutdownTimeoutMS")))
+	let hasStop bool = vmGet(entry, 1) == 5 && vmPointer(frame, 4) != native.Null()
+	if hasStop { vmSetPointer(server, 19, vm); vmSetPointer(server, 20, frame)}
 	for observeHTTPShutdown(server) == 0 || listCount(connections) > 0 {
 		if httpRecoveryExpired(vmPointer(server, 5)) {
 			if vmGet(server, 0) >= 0 { sys.Close(vmGet(server, 0))}
 			for listCount(connections) > 0 { removeHTTPConnection(vm, tls, connections, listCount(connections) - 1)}
 			break
 		}
+		if hasStop { checkHTTPStop(vm, frame, server); if vmGet(server, 3) != 0 && listCount(connections) == 0 { break}}
 		if listCount(connections) < maximum { sys.SetPoll(poll, 0, vmGet(server, 0))} else { sys.SetPoll(poll, 0,-1)}
 		var delay i64 = 100
 		let shutdown i64 = vmGet(server, 3)
@@ -4254,6 +4313,7 @@ fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
 		for var index = count - 1; index >= 0; index -- {
 			let connection i64 = listAt(connections, index)
 			let phase i64 = vmGet(connection, 1)
+			if hasStop { checkHTTPStop(vm, frame, server)}
 			let drain i64 = observeHTTPShutdown(server)
 			var open bool = drain == 0 || phase == 1 || (phase == 2 || phase == 6) && milliseconds() < drain
 			// A request can arrive while another client's handler runs. Read what
@@ -5634,6 +5694,11 @@ fn vmCallback(vm i64, descriptor i64, closure i64, argument i64, answer i64) -> 
 	vmSet(vm, 7, savedCalls)
 	vmSet(vm, 8, savedCapacity)
 	vmSet(vm, 9, savedEntry)
+	// The next callback on this host invocation must root the caller's
+	// live frame, even if the previous callback made host calls of its own.
+	vmSet(vm, 46, vmGet(segment, 1))
+	vmSet(vm, 47, vmGet(segment, 2))
+	vmSet(vm, 48, vmGet(segment, 3))
 	vmSet(vm, 50, vmGet(vm, 50) - 1)
 	vmSet(vm, 42, savedRoot)
 	if savedRoot != 0 { vmSet(vm, 55, vmGet(vm, 55) - 1)}

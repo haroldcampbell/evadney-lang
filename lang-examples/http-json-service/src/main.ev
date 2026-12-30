@@ -3,6 +3,7 @@ use std.authority
 use std.trace
 use std.cli
 use std.http
+use std.process
 
 fn handle(request http.Request) -> http.Response{
 	if text(request.Body) == `"slow"` {
@@ -24,6 +25,7 @@ fn main() -> i32 {
 	if ! allowed {
 		return 3
 	}
+	let started = process.ParentID()
 	let config http.Config = http.Config{
 		Address: args[0],
 		MaxRequestBytes: 256,
@@ -31,6 +33,7 @@ fn main() -> i32 {
 		MaxConcurrent: 16,
 		HandlerTimeoutMS: 150,
 		ShutdownTimeoutMS: 300,
+		Stop: fn() -> bool { return process.ParentID() != started},
 	}
 	if http.Serve(network, config, http.JSONOnly(handle)) != http.Status.OK{
 		return 4

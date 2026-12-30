@@ -2,9 +2,12 @@
 
 This package runs a bounded echo service. It requires host-granted network
 authority, accepts only JSON `POST` bodies up to 256 bytes, admits at most 16
-connections, and limits each response to 256 bytes. The timeout fields are
-required configuration, but the current server does not enforce handler or
-shutdown deadlines.
+connections, and limits each response to 256 bytes. The handler has a 150 ms
+deadline and the server has 300 ms to drain. The example records its parent process number before serving.
+Its optional `Stop` function compares that number with `process.ParentID()`
+on each poll, so killing the parent also ends the service. An unset function
+leaves shutdown to the usual signals. A failing or overlong stop callback
+closes the listener under the same recovery rules as a handler.
 
 ```sh
 ev build -o "$out/http-json-service" ./lang-examples/http-json-service

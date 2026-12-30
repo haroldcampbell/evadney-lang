@@ -4860,7 +4860,13 @@ fn encode(e mut Emitter, entry i64) -> text {
 	var generation i64 = Generation()
 	if e.Program.TracksPresence || e.FrozenTarget{ generation ++}
 	bytes = put32(mut bytes, generation)
-	bytes = put32(mut bytes, HostSet())
+	var hostSet i64 = HostSet()
+	for var index = 0; index < len(e.Hosts); index ++ {
+		let host HostEntry = e.Hosts[index]
+		let name text = e.Texts[host.Name]
+		if name == "raw.ParentID" || name == "raw.AvailableMemory" || name == "raw.HTTPTransport" && host.Arguments == 5 { hostSet = 2; break}
+	}
+	bytes = put32(mut bytes, hostSet)
 	bytes = put32(mut bytes, entry)
 	bytes = put32(mut bytes, len(counts))
 	for var index = 0; index < len(counts); index ++ {

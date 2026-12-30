@@ -76,13 +76,29 @@ Use `--file-shard INDEX/COUNT` to partition a suite into contiguous groups of
 whole test files. Each shard keeps the suite-relative test names and executes
 its files in source order.
 
-The seed uses Evadney Binary Format (ABF) 1 and host ABI 1. The current runner
-accepts ABF 1 and 2. Checked integer operations and typed results use ABF 2
-when their lowered operations require it. C bridge artifacts require host
-ABI 2, deadline artifacts require host ABI 3, and the built-in watch
-publication boundary requires host ABI 4. A runner verifies the
-format, host ABI, checksum, bounds, and entry metadata before execution.
+The runner accepts Evadney Binary Format (ABF) 3 and host ABIs 11 and 12. An
+artifact names the oldest host ABI that has everything it uses: 12 for a
+program that uses `std.http`'s server, `process.ParentID` or
+`process.AvailableMemory`, otherwise 11. A runner verifies the format, host
+ABI, checksum, bounds, and entry metadata before execution.
 [Current host ABI inventory](toolchain/host-abi.json).
+
+## Stop an HTTP service with its parent
+
+`http.Config.Stop` accepts a function of type `fn() -> bool`. While serving,
+the runner checks it at least once a second. Returning true closes the
+listener and starts the same drain as SIGTERM. `http.Serve` then returns
+`http.Status.OK`. The callback has the handler's deadline and recovery budget.
+If the callback throws, the server closes and `http.Serve` returns an error
+status. Leave the field unset to keep the usual signal-driven server loop.
+
+| Process query | Result |
+| --- | --- |
+| `process.ParentID() -> i64` | The current parent process number. It changes when the system adopts the child. |
+| `process.AvailableMemory() -> (i64, bool)` | Available bytes and true on success, or zero and false when the host cannot report them. On macOS these are free, file-backed and purgeable pages. |
+
+Neither query requires a capability. The [HTTP JSON service](lang-examples/http-json-service)
+uses `Stop` to exit when the parent that launched it ends.
 
 ## Rebuild the native runner
 

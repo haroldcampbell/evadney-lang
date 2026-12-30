@@ -118,6 +118,27 @@ fn PeakMemory() -> i64 {
 	return peak
 }
 
+fn ParentID() -> i64 { return number(native.Call0(function(123, "getppid")))}
+
+// Darwin vm_statistics64.free_count includes speculative_count. Add free,
+// external (file-backed) and purgeable pages, using the host page size.
+fn AvailableMemory() -> i64 {
+	let stats i64 = Allocate(160)
+	if stats == native.Null() { return-1}
+	let count i64 = native.PointerAdd(stats, 152)
+	native.StoreU32(count, 38)
+	let host i64 = native.Call0(function(124, "mach_host_self"))
+	let status i64 = number(native.Call4(function(125, "host_statistics64"), host, native.Untag(4), stats, count))
+	native.Call2(function(126, "mach_port_deallocate"), native.Untag(load32(native.Symbol("mach_task_self_"))), host)
+	var available i64 =-1
+	if status == 0 && load32(count) >= 35 {
+		let size i64 = number(native.Call0(function(127, "getpagesize")))
+		if size > 0 { available = (load32(stats) + load32(native.PointerAdd(stats, 88)) + load32(native.PointerAdd(stats, 136))) * size}
+	}
+	Free(stats)
+	return available
+}
+
 // SHA256 writes the 32-byte digest of count bytes. DigestStart, DigestAdd
 // and DigestFinish do it in parts, over a 128-byte block.
 fn SHA256(at i64, count i64, digest i64) { native.Call3(function(14, "CC_SHA256"), at, native.Untag(count), digest)}

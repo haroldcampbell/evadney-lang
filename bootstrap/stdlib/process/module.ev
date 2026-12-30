@@ -230,3 +230,9 @@ fn StopJob(grant authority.Capability, folder text, graceMS i64) -> JobReport{
 	if graceMS < 0 || ! authority.Check(grant, trace.SystemScope.ProcessExec) { return JobReport{ State: JobState.Unknown}}
 	return jobReport(raw.JobObserve(folder, grant.Token, graceMS))
 }
+
+// ParentID reads the current parent process number, including after reparenting.
+fn ParentID() -> i64 { return raw.ParentID()}
+
+// AvailableMemory reports reclaimable bytes, or zero and false if unavailable.
+fn AvailableMemory() -> (i64, bool) { return raw.AvailableMemory()}

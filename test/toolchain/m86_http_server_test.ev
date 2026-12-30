@@ -594,3 +594,4 @@ fn TestM90Case9023ForeignStream() { timeoutFixture("m90", "foreign-stream")}
 fn TestM90Case9021WaitingFileOpen() { timeoutFixture("m90", "open")}
 fn TestM90Case9021WaitingFileWrite() { timeoutFixture("m90", "output")}
 fn TestM90Case9021WaitingSQLiteLock() { timeoutFixture("m90", "sqlite")}
+fn TestM90Case9021Sleeping() { timeoutFixture("m90", "sleep")}

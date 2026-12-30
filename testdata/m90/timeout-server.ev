@@ -6,6 +6,7 @@ use std.io
 use std.http
 use std.process
 use std.sqlite
+use std.time
 use std.trace
 
 fn spin(root text) -> i32 {
@@ -113,6 +114,11 @@ fn main() -> i32 {
 		if request.Path == "/native" {
 			raw.AtomicWrite(root + "/entered", [] byte("entered"))
 			let ignored = process.Run(processGrant, process.Request{ Executable: "/bin/sleep", Directory: "/", Args: [] text { "10"}, TimeoutMS: 15000})
+			raw.AtomicWrite(root + "/late", [] byte("late"))
+		}
+		if request.Path == "/sleep" {
+			raw.AtomicWrite(root + "/entered", [] byte("entered"))
+			let ignored = time.SleepMS(10000)
 			raw.AtomicWrite(root + "/late", [] byte("late"))
 		}
 		if request.Path == "/cpu" {

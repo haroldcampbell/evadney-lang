@@ -1482,7 +1482,7 @@ fn hostInvoke(vm i64, entry i64, frame i64) -> bool {
 		return returnFound(frame, value, textOf(""))
 	}
 	if host == 120 { return returnTruth(frame, releaseFileLock(hostState(vm), vmGet(frame, 0)))}
-	if host == 121 { return returnTruth(frame, sys.SleepMillis(vmGet(frame, 0)))}
+	if host == 121 { return returnTruth(frame, sleepMillis(vmPointer(vm, 67), vmGet(frame, 0)))}
 	if host == 122 { return returnStatus(frame, sys.UnixMS())}
 	if host == 123 { return readRange(frame, vmPointer(frame, 0), vmWord(frame, 1), vmWord(frame, 2))}
 	return hostTest(vm, host, entry, frame)
@@ -3953,6 +3953,21 @@ fn httpRecoveryExpired(server i64) -> bool {
 
 // A pipe may stay open without producing bytes. Poll again after every
 // partial read so waiting for the next byte remains interruptible.
+// sleepMillis sleeps in full outside a server. In an HTTP callback it also
+// ends when the callback's recovery deadline passes.
+fn sleepMillis(server i64, ms i64) -> bool {
+	if server == native.Null() || ms < 0 || ms > 86400000 { return sys.SleepMillis(ms)}
+	let end i64 = sys.Monotonic() + ms * 1000000
+	for true {
+		if httpRecoveryExpired(server) { return false}
+		var micros i64 = (end - sys.Monotonic() + 999) / 1000
+		if micros <= 0 { return true}
+		if micros > 10000 { micros = 10000}
+		sys.SleepMicros(micros)
+	}
+	return false
+}
+
 fn httpReadable(server i64, file i64) -> bool {
 	let poll i64 = sys.Allocate(8)
 	sys.SetPoll(poll, 0, file)

@@ -59,7 +59,7 @@ try:
         except (ConnectionRefusedError, FileNotFoundError):
             assert time.monotonic() < end
             time.sleep(.005)
-    path = mode if mode in ("stream", "native", "local", "input", "open", "output", "sqlite") else "cpu"
+    path = mode if mode in ("stream", "native", "local", "input", "open", "output", "sqlite", "sleep") else "cpu"
     if mode == "input":
         os.mkfifo(root / "input")
         fifo = os.open(root / "input", os.O_RDWR | os.O_NONBLOCK)

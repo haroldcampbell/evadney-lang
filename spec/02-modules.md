@@ -394,7 +394,15 @@ fn main() -> i32 {
 
 ### visibility.fields
 
-Undecided: Can other modules use a field that starts with a small letter, as in `point.x`? Today they can read and set it. The reference speaks only of names outside records.
+A field whose name starts with a small letter is private: other modules can't read it, set it or name it in a literal. A macro of the module that declares the record can use it, also when another module calls the macro.
+
+Tests: accept moduleRules/m93_module_rules_test.ev:TestM93Case9350OwnFields
+
+Tests: reject moduleRules/m93_module_rules_test.ev:TestM93Case9350PrivateField
+
+Why: A module can then change such a field without breaking the programs that use it.
+
+Fix: Start the name with a capital letter, or add a function or macro to the module that declares the record.
 
 ### names.module-call
 

@@ -918,7 +918,22 @@ Nothing to reject: Every type has a zero value.
 
 ### generics.new
 
-Undecided: May generic code write `new(T)`? Today it is refused with `unresolved name T`, although `make([]T, 1)` and `var x T` work. It could also run an initializer, if types get one.
+Generic code can write `new(T)`. It gives a pointer to the zero of the actual type.
+
+```ev run 4
+module main
+
+fn fresh<T>() -> *mut T { return new(T) }
+
+fn main() -> i32 {
+    let p = fresh<i32>()
+    let before = *p
+    *p = 4
+    return before * 10 + *p
+}
+```
+
+Nothing to reject: It is an additional form.
 
 ### constraints.integer
 

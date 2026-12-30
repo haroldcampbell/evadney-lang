@@ -164,7 +164,45 @@ Nothing to reject: Any function may end the program.
 
 ### exit.status-range
 
-Undecided: Should `cli.Exit` refuse a status outside 0 to 255? Today the system keeps only the lowest eight bits, so `cli.Exit(256)` reports success and `cli.Exit(-1)` reports 255.
+`cli.Exit` takes a status from 0 to 255. Any other is a runtime error.
+
+```ev stop exit status out of range
+module main
+
+use std.cli
+
+fn main() -> i32 {
+    cli.Exit(256)
+    return 0
+}
+```
+
+```ev stop exit status out of range
+module main
+
+use std.cli
+
+fn main() -> i32 {
+    cli.Exit(-1)
+    return 0
+}
+```
+
+Why: The system keeps only eight bits, so 256 would report success.
+
+Fix: Use a status in the range, such as 1 for any failure.
+
+```ev run 4
+module main
+
+use std.cli
+
+fn main() -> i32 {
+    let failed = false
+    if failed { cli.Exit(1) }
+    return 4
+}
+```
 
 ### exit.output
 
@@ -745,4 +783,18 @@ Tests: reject languageSpec/m88_language_spec_test.ev:TestM93Case9390Failing
 
 ### tests.import
 
-Undecided: Is a `_test.ev` file that has test functions but no `use std.test` an error? Today `ev test` skips such a file, reports `0 tests, 0 failures` and ends with exit status 0, so its tests never run and nothing says so.
+`ev test` finds tests only in files that import `std.test`. Elsewhere a name that starts with `Test` has no special meaning.
+
+Tests: accept languageSpec/m88_language_spec_test.ev:TestM93Case9390ImportNeeded
+
+```ev run 4
+module main
+
+fn TestValue(value i32) -> i32 { return value }
+
+fn main() -> i32 {
+    return TestValue(4)
+}
+```
+
+Nothing to reject: A file without the import is an ordinary file.

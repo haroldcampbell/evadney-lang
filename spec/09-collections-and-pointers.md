@@ -958,7 +958,41 @@ Tests: reject languageSpec/m88_language_spec_test.ev:TestM93Case9320UnsetMap
 
 ### maps.unset-read
 
-Undecided: Should reading a map that never received a value stop the program? Today `m["a"]` gives the zero value and `delete` does nothing, although slicing or indexing an unset slice stops.
+Reading or setting an entry of a map that was never set is a runtime error.
+
+```ev stop value is not indexable
+module main
+
+fn main() -> i32 {
+    var ages map[text]i32
+    return ages["Ann"]
+}
+```
+
+```ev stop value is not indexable
+module main
+
+fn main() -> i32 {
+    var ages map[text]i32
+    ages["Ann"] = 4
+    return 4
+}
+```
+
+Why: There is no map yet. An unset slice stops the program too.
+
+Fix: Create the map with `make` or a literal first, or ask `isNil`.
+
+```ev run 4
+module main
+
+fn main() -> i32 {
+    var ages map[text]i32
+    if isNil(ages) { ages = make(map[text]i32) }
+    ages["Ann"] = 4
+    return ages["Ann"]
+}
+```
 
 ### collections.len
 

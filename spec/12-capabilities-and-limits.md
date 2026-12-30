@@ -408,11 +408,56 @@ fn main() -> i32 {
 
 ### scopes.unknown-name
 
-Undecided: Is a scope name that nothing uses an error, such as `@rejected_scopes("filesytem")` with a typing mistake? Today it is accepted, and the group then rejects nothing. Programs can also have scopes of their own.
+A name in a scope group must be a scope that exists, either one of the language or one that the program defines.
+
+```ev reject EV106 line=3
+module main
+
+@rejected_scopes("filesytem") {
+    fn work() -> i32 { return 4 }
+}
+
+fn main() -> i32 {
+    return work()
+}
+```
+
+Why: A misspelled name would leave the group without its protection.
+
+Fix: Correct the name.
+
+```ev run 4
+module main
+
+@rejected_scopes("filesystem") {
+    fn work() -> i32 { return 4 }
+}
+
+fn main() -> i32 {
+    return work()
+}
+```
 
 ### scopes.output
 
-Undecided: Does writing to the terminal need a scope? Today `cli.Out` works in every group, also in `@permitted_scopes("memory")`.
+Writing to the terminal needs no scope.
+
+```ev run hi 4
+module main
+
+use std.cli
+
+@permitted_scopes("memory") {
+    fn work() { cli.Out("hi ") }
+}
+
+fn main() -> i32 {
+    work()
+    return 4
+}
+```
+
+Nothing to reject: No group refuses it.
 
 ### complexity.constant
 

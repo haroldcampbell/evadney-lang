@@ -487,7 +487,57 @@ fn main() -> i32 {
 
 ### numbers.constant-divide
 
-Undecided: Is dividing by the constant `0`, as in `1 / 0`, an error when the program is checked? Today it builds and stops when it runs. `2147483647 + 1` and `1 << 40` are refused by the check.
+Dividing by the constant 0 is an error when the program is checked. The same holds for `%`, `/=` and `%=`.
+
+```ev reject EV102 line=4
+module main
+
+fn main() -> i32 {
+    return 1 / 0
+}
+```
+
+```ev reject EV102 line=4
+module main
+
+fn main() -> i32 {
+    return 1 % 0
+}
+```
+
+```ev reject EV102 line=5
+module main
+
+fn main() -> i32 {
+    var total = 4
+    total /= 0
+    return total
+}
+```
+
+```ev reject EV102 line=5
+module main
+
+fn main() -> i32 {
+    var total = 4
+    total %= 0
+    return total
+}
+```
+
+Why: It can never work.
+
+Fix: Correct the number. Check a divisor that is calculated before dividing.
+
+```ev run 4
+module main
+
+fn main() -> i32 {
+    var parts = 2
+    if parts == 0 { return 0 }
+    return 8 / parts
+}
+```
 
 ### numbers.overflow
 
@@ -573,7 +623,40 @@ fn main() -> i32 {
 
 ### numbers.char-arithmetic
 
-Undecided: Do `+`, `-`, `*` and a leading `-` work on a `char`? Today they do, and the result is a `char`: `'c' - 'a'` builds, and so do `'a' * 2` and `-'a'`, which hold no character.
+`+`, `-`, `*` and a leading `-` work on a `char`, and the result is a `char`.
+
+```ev run 2
+module main
+
+fn main() -> i32 {
+    let next = 'a' + 1
+    let gap = 'c' - 'a'
+    if next != 'b' { return 0 }
+    return i32(gap)
+}
+```
+
+```ev run -97
+module main
+
+fn main() -> i32 {
+    return i32(-'a')
+}
+```
+
+```ev run 194
+module main
+
+fn main() -> i32 {
+    return i32('a' * 2)
+}
+```
+
+Nothing to reject: It is an additional use of the operators.
+
+### numbers.char-range
+
+Undecided: Which numbers can a `char` hold? Converting a number outside 0 to 255 stops with `runtime: byte overflow`, as `char(n)` does with 300. Arithmetic has no limit today: `'a' * 2 * 2` is a `char` with the value 388, and `-'a'` is one with -97.
 
 ### bits.and
 

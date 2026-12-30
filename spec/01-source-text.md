@@ -356,7 +356,58 @@ fn main() -> i32 {
 
 ### source.syntax-words
 
-Undecided: Can a word of the language, such as `if` or `return`, be a name? Today `let if = 1` builds and `return if` gives 1, but `let fn = 1` can't be read back.
+A language keyword can't be a name: `module`, `use`, `fn`, `macro`, `type`, `struct`, `enum`, `constraint`, `map`, `let`, `var`, `return`, `if`, `else`, `switch`, `case`, `default`, `match`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw` and `defer`. The error says that the word is a keyword.
+
+```ev reject EV101 line=4
+module main
+
+fn main() -> i32 {
+    let if = 1
+    return if
+}
+```
+
+```ev reject EV101 line=4
+module main
+
+fn main() -> i32 {
+    let type = 1
+    return type
+}
+```
+
+```ev reject EV101 line=3
+module main
+
+fn same(for i32) -> i32 { return for }
+
+fn main() -> i32 {
+    return same(4)
+}
+```
+
+```ev reject EV101 line=3
+module main
+
+type match struct { X i32 }
+
+fn main() -> i32 {
+    return 4
+}
+```
+
+Why: A word that means two things is hard to read.
+
+Fix: Choose another name, such as `kind` for `type`.
+
+```ev run 4
+module main
+
+fn main() -> i32 {
+    let kind = 4
+    return kind
+}
+```
 
 ### source.semicolon
 
@@ -385,7 +436,29 @@ fn main() -> i32 {
 
 ### source.same-line
 
-Undecided: Are two statements on one line without a `;` an error, as in `var count = 1 count = 2`? Today they build. The reference tells you to write the `;`.
+Two statements on one line need a `;` between them.
+
+```ev reject EV101 line=4
+module main
+
+fn main() -> i32 {
+    var count = 1 count = 2
+    return count
+}
+```
+
+Why: Without it, the end of the first statement is hard to see.
+
+Fix: Write the `;`, or start a new line.
+
+```ev run 2
+module main
+
+fn main() -> i32 {
+    var count = 1; count = 2
+    return count
+}
+```
 
 ### source.continuation
 
@@ -454,4 +527,41 @@ Nothing to reject: Spaces and line breaks between words have no meaning here. `e
 
 ### source.text-line-break
 
-Undecided: Can double-quoted text go on over a line break? Today it can, and the text then holds the line break. In interpolated text (`$"..."`) the same is refused.
+Text in double quotes ends on the line where it starts, with or without `$`.
+
+```ev reject EV101 line=6
+module main
+
+use std.cli
+
+fn main() -> i32 {
+    cli.Out("one
+    two")
+    return 0
+}
+```
+
+```ev reject EV101 line=7
+module main
+
+use std.cli
+
+fn main() -> i32 {
+    let n = 1
+    cli.Out($"one ${n}
+    two")
+    return 0
+}
+```
+
+Why: A forgotten closing quote would take in the lines that follow.
+
+Fix: Write `\n` for a line break.
+
+```ev run 7
+module main
+
+fn main() -> i32 {
+    return i32(len("one\ntwo"))
+}
+```

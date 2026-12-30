@@ -422,3 +422,10 @@ fn TestM95RepeatedMemberIdentity() {
 	diagnosticAndCorrection("module main\nconstraint Bytes = byte | u8\nfn main() -> i32 { return 0 }", "EV102: repeated constraint member u8", good)
 	diagnosticAndCorrection("module main\nfn f<T: u8 | byte>(x T) -> T { return x }\nfn main() -> i32 { return 0 }", "EV102: repeated constraint member byte", good)
 }
+
+fn TestM93Case9390ImportNeeded() {
+	fixture_support.WriteText("own_test.ev", "module sums\n\nfn TestSum() { }\n")
+	fixture_support.RequireText(fixture_support.Run([] text { "test", "own_test.ev"}, 0).Stdout, "0 tests, 0 failures")
+	testFile("own_test.ev", "fn TestSum() { }\n")
+	fixture_support.RequireText(fixture_support.Run([] text { "test", "own_test.ev"}, 0).Stdout, "1 tests, 0 failures")
+}

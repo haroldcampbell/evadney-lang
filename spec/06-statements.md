@@ -259,9 +259,46 @@ fn main() -> i32 {
 }
 ```
 
+### returns.after-loop
+
+A function with a result needs a `return` after a loop that a `break` can leave.
+
+```ev reject EV102 line=7
+module main
+
+fn wait(stop bool) -> i32 {
+    for {
+        if stop { break }
+    }
+}
+
+fn main() -> i32 {
+    return wait(true)
+}
+```
+
+Why: After the `break`, the function goes on behind the loop.
+
+Fix: Return a value there.
+
+```ev run -1
+module main
+
+fn wait(stop bool) -> i32 {
+    for {
+        if stop { break }
+    }
+    return -1
+}
+
+fn main() -> i32 {
+    return wait(true)
+}
+```
+
 ### returns.endless-loop
 
-Undecided: Does a function need a `return` after `for { ... }` without a `break`? Today it does, and the error is `missing return`, although that place can't be reached.
+Undecided: Does a function need a `return` after a `for { ... }` that has no `break` for it? Today it does, and the error is `missing return`, although that place can't be reached.
 
 ### loops.endless
 
@@ -1145,8 +1182,90 @@ fn main() -> i32 {
 
 ### statements.unreachable
 
-Undecided: Should a statement that can never run, such as one after `return`, be reported? Today `ev check` says nothing, but it still checks the types in it. Idea 74 proposes a warning.
+A statement that can never run is an error, such as one that follows `return`, `throw`, `break` or `continue` in the same block.
+
+```ev reject EV102 line=5
+module main
+
+fn main() -> i32 {
+    return 1
+    return 2
+}
+```
+
+```ev reject EV102 line=7
+module main
+
+type Bad struct { X i32 }
+
+fn main() -> i32 {
+    throw Bad{X: 1}
+    return 4
+}
+```
+
+```ev reject EV102 line=6
+module main
+
+fn main() -> i32 {
+    for {
+        break
+        var count = 1
+        count++
+    }
+    return 4
+}
+```
+
+Why: It is left over, or the statement before it is in the wrong place.
+
+Fix: Remove it, or move it up.
+
+```ev run 4
+module main
+
+fn main() -> i32 {
+    var count = 1
+    if count == 2 { return 1 }
+    return 4
+}
+```
 
 ### statements.unused-value
 
-Undecided: Should a statement that calculates a value and drops it be reported, such as `1 + 2` or a call whose result nobody takes? Today only an ignored `Result` is refused.
+A statement that calculates a value and drops it is an error, also when the value is the result of a call. `_ = ` drops a value on purpose.
+
+```ev reject EV102 line=4
+module main
+
+fn main() -> i32 {
+    1 + 2
+    return 4
+}
+```
+
+```ev reject EV102 line=6
+module main
+
+fn add(a i32, b i32) -> i32 { return a + b }
+
+fn main() -> i32 {
+    add(1, 2)
+    return 4
+}
+```
+
+Why: The value was meant for something, or the statement does nothing.
+
+Fix: Use the value, remove the statement, or write `_ = ` before a call that is there for its effect.
+
+```ev run 4
+module main
+
+fn add(a i32, b i32) -> i32 { return a + b }
+
+fn main() -> i32 {
+    _ = add(1, 2)
+    return add(1, 3)
+}
+```

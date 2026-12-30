@@ -230,3 +230,12 @@ fn TestM95NewTypeVisibility() {
 		refuses("app/main.ev:3:32: EV102: " + messages[i] + " shapes." + names[i])
 	}
 }
+
+// The test for access from another module, TestM93Case9350PrivateField, waits
+// for bug 081.
+fn TestM93Case9350OwnFields() {
+	write("app/shapes/one.ev", "module shapes\n\ntype Point struct { x i32 }\n\nfn Make() -> Point { return Point{x: 1} }\n\n" +
+	"fn Read(point Point) -> i32 { return point.x }\n\nmacro X(point Point) -> i32 { return quote! { splice(point).x } }\n")
+	entry("use shapes", "shapes.Read(shapes.Make()) * 10 + shapes.X!(shapes.Make())")
+	prints("11")
+}

@@ -648,7 +648,20 @@ Nothing to reject: This is an order of events, not a restriction.
 
 ### assignments.target-order
 
-Undecided: In `at, items[at] = 1, 9`, does `items[at]` use the old `at` or the new one? Today it uses the new one, because each target is worked out after the target before it has changed. In Go it is the old one.
+When one assignment has several targets, an index in a target is worked out before any target changes.
+
+```ev run 90
+module main
+
+fn main() -> i32 {
+    var at = 0
+    var items = []i32{0, 0}
+    at, items[at] = 1, 9
+    return items[0] * 10 + items[1]
+}
+```
+
+Nothing to reject: This is an order, not a restriction.
 
 ### assignments.statement
 
@@ -1126,8 +1139,67 @@ fn main() -> i32 {
 
 ### names.unused
 
-Undecided: Should a local, a parameter or a private function that nothing uses be reported? Today `ev check` says nothing. Idea 74 proposes a warning for locals.
+A local and a private function that nothing uses are errors. A parameter may go unused.
+
+```ev reject EV102 line=4
+module main
+
+fn main() -> i32 {
+    let total = 4
+    return 0
+}
+```
+
+```ev reject EV102 line=3
+module main
+
+fn helper() -> i32 { return 1 }
+
+fn main() -> i32 {
+    return 0
+}
+```
+
+Why: It is left over, or the program forgot to use it.
+
+Fix: Remove it or comment it out.
+
+```ev run 4
+module main
+
+fn first(a i32, b i32) -> i32 { return a }
+
+fn main() -> i32 {
+    let total = 4
+    return first(total, 1)
+}
+```
 
 ### names.unused-import
 
-Undecided: Should an import that nothing uses be reported? Today `ev check` says nothing. Idea 74 proposes a warning.
+An import that nothing uses is an error.
+
+```ev reject EV104 line=3
+module main
+
+use std.fs
+
+fn main() -> i32 {
+    return 4
+}
+```
+
+Why: It suggests a dependency that the file doesn't have.
+
+Fix: Delete the import.
+
+```ev run total 4
+module main
+
+use std.cli
+
+fn main() -> i32 {
+    cli.Out("total ")
+    return 4
+}
+```

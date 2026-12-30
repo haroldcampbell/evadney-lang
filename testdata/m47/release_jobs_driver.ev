@@ -1,5 +1,6 @@
 module main
 use stdlib.cli
+use tooling.qualificationrecipe
 use tooling.verify
 
 fn sleepingPeer(marker text) -> verify.ReleaseJob{
@@ -12,7 +13,7 @@ fn failedRelease(root text, evidence verify.Evidence, marker text, peer verify.R
 		Arguments: [] text { "-c", "while [ ! -s \"$1\" ]; do /bin/sleep 0.02; done; printf 'failure-out\\n'; printf 'failure-err\\n' >&2; exit 7", "fixture", marker}}
 	let skipped verify.ReleaseJob = verify.ReleaseJob{ Name: "queued-check", Executable: "/bin/sh", TimeoutMS: 5000,
 		Arguments: [] text { "-c", "printf 'unexpected start'"}}
-	return verify.RunReleaseJobs(root, evidence, [] verify.ReleaseJob{ failure, peer, skipped}, true)
+	return verify.RunReleaseJobs(root, evidence, mut []verify.ReleaseJob{ failure, peer, skipped}, true)
 }
 
 fn main() -> i32 {
@@ -21,10 +22,14 @@ fn main() -> i32 {
 	let mode text = args[0]
 	let root text = args[1]
 	let prefix text = args[2]
-	let evidence verify.Evidence = verify.Evidence{ Root: args[3], MemoryFloor: 25}
+	let recipe, problem = qualificationrecipe.Read(root)
+	if problem != "" { cli.Err(problem + "\n"); return 2}
+	let settings, invalid = qualificationrecipe.VerificationSettings(recipe)
+	if invalid != "" { cli.Err(invalid + "\n"); return 2}
+	var evidence verify.Evidence = verify.Evidence{ Root: args[3], MemoryFloor: 25, Recipe: settings, Lanes: 2}
 	if mode == "nested-peer" {
 		cli.Out("nested-peer-started\n")
-		if verify.RunReleaseJobs(root, evidence, [] verify.ReleaseJob{ sleepingPeer(evidence.Root + "/nested.pids")}, false) { return 0}
+		if verify.RunReleaseJobs(root, evidence, mut []verify.ReleaseJob{ sleepingPeer(evidence.Root + "/nested.pids")}, false) { return 0}
 		return 1
 	}
 	if mode == "nested-failure" && len(args) == 5 {
@@ -49,7 +54,7 @@ fn main() -> i32 {
 		let peer verify.ReleaseJob = sleepingPeer(marker)
 		let queued verify.ReleaseJob = verify.ReleaseJob{ Name: "queued-check", Executable: "/bin/sh",
 			Arguments: [] text { "-c", "printf 'unexpected start'"}, TimeoutMS: 5000}
-		let passed bool = verify.RunReleaseJobsWithPrelude(root, evidence, [] verify.ReleaseJob{ queued, peer}, true,
+		let passed bool = verify.RunReleaseJobsWithPrelude(root, evidence, mut []verify.ReleaseJob{ queued, peer}, true,
 		peer.Name, fn() -> bool {
 			let until i64 = raw.MonotonicMillis() + 2000
 			for ! raw.IsRegular(marker) && raw.MonotonicMillis() < until { raw.TransportWait(0, 20)}
@@ -60,9 +65,9 @@ fn main() -> i32 {
 		return 1
 	}
 	if mode == "pressure" { evidence.MemoryFloor = 100}
-	let env[] text = [] text { "LC_ALL=C", "LANG=C", "EV_CAPABILITIES=", "PATH=/usr/bin:/bin"}
-	let installed[] verify.ReleaseJob = verify.InstalledJobs(prefix + "/bin/ev", root, prefix, evidence, env)
-	let bootstrap verify.ReleaseJob = installed[0]
+	var env[] text = [] text { "LC_ALL=C", "LANG=C", "EV_CAPABILITIES=", "PATH=/usr/bin:/bin"}
+	let installed[] verify.ReleaseJob = verify.InstalledJobs(prefix + "/bin/ev", root, prefix, evidence, mut env)
+	var bootstrap verify.ReleaseJob = installed[0]
 	var suite text = root + "/test/toolchain/m18"
 	if len(args) == 5 { suite = args[4]}
 	bootstrap.Arguments = [] text { "test", "--fixtures", root + "/testdata", suite}
@@ -73,11 +78,11 @@ fn main() -> i32 {
 		jobs = [] verify.ReleaseJob{}
 		for var index = 0; index < len(shards); index ++ { jobs = append(jobs, shards[index])}
 		jobs = append(jobs, installed[2])
-		if verify.RunReleaseJobs(root, evidence, jobs, true) && verify.MergeRegressionEvidence(evidence, bootstrap, shards) { return 0}
+		if verify.RunReleaseJobs(root, evidence, mut jobs, true) && verify.MergeRegressionEvidence(evidence, bootstrap, shards) { return 0}
 		cli.Exit(1)
 		return 1
 	}
-	if ! verify.RunReleaseJobs(root, evidence, jobs, mode != "serial") {
+	if ! verify.RunReleaseJobs(root, evidence, mut jobs, mode != "serial") {
 		cli.Exit(1)
 		return 1
 	}

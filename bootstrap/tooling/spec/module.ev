@@ -66,6 +66,9 @@ fn header(info text, line i64) -> (Example, bool) {
 	if text.HasPrefix(info, "ev run ") && len(info) > 7 {
 		return Example{ Mode: "run", Line: line, Expected: info[7:] + "\n"}, true
 	}
+	if text.HasPrefix(info, "ev stop ") && len(info) > 8 {
+		return Example{ Mode: "stop", Line: line, Expected: info[8:]}, true
+	}
 	let parts, status = text.Split(info, " ", 4)
 	if status != text.EditStatus.Ok || len(parts) != 4 || parts[0] != "ev" || parts[1] != "reject" || ! text.HasPrefix(parts[3], "line=") { return Example{}, false}
 	let code = parts[2]
@@ -88,7 +91,7 @@ fn finish(book mut Book, rule Rule) -> text {
 	for var i = 0; i < len(rule.Cases); i ++ {
 		let ex = rule.Cases[i]
 
-		if ex.Mode == "reject" {
+		if ex.Mode == "reject" || ex.Mode == "stop" {
 
 			if rule.Why == "" || rule.Fix == "" { return where + "missing Why: or Fix:"}
 			negative = true
@@ -314,13 +317,25 @@ fn settle(ex Example, index i64, result process.AsyncPrimitive) -> (Observation,
 	if result.Outcome == 5 { return failure(name + " timed out"), true}
 	if result.Outcome != 3 { return Observation{ Status: "error", Actual: name + " process outcome " + raw.Decimal(result.Outcome)}, true}
 	if ex.Mode == "reject" && result.Status == 1 { return rejection(ex, text(result.Stderr)), true}
+	if ex.Mode == "stop" && index == 2 && result.Status == 2 { return stopped(ex, text(result.Stderr)), true}
 	if ex.Mode == "reject" || result.Status != 0 || (index == 2 && len(result.Stderr) > 0) {
 		return failure(name + " exit " + raw.Decimal(result.Status) + " " + text(result.Stderr)), true
 	}
 	if index < 2 { return Observation{}, false}
 	let output = text(result.Stdout)
+	if ex.Mode == "stop" { return failure("run finished with output " + output), true}
 	if output != ex.Expected{ return failure(output), true}
 	return Observation{ Status: "passed", Actual: output}, true
+}
+
+// A stopped program reports one line. An uncaught exception adds its frames
+// below it, and those depend on the source's layout.
+fn stopped(ex Example, errors text) -> Observation{
+	let end = text.Index(errors, "\n")
+	if end < 0 || ! text.HasPrefix(errors, "runtime: ") { return failure(errors)}
+	let message = errors[9: end]
+	if message != ex.Expected{ return failure(message)}
+	return Observation{ Status: "passed", Actual: message}
 }
 
 fn linked(runner Runner, ex Example) -> Observation{
@@ -429,7 +444,7 @@ fn report(options Options, book Book, runner Runner) -> i64 {
 		for var j = 0; j < len(rule.Cases); j ++ {
 			let ex = rule.Cases[j]
 			if ex.Mode == "run" { corrected = true}
-			if ex.Mode == "reject" { inline = true}
+			if ex.Mode == "reject" || ex.Mode == "stop" { inline = true}
 			if ex.Mode == "run" || ex.Mode == "test-accept" { accept = true} else { reject = true}
 			var result = Observation{ Status: "unchecked"}
 			if ! options.Index{

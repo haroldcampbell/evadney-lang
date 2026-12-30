@@ -85,6 +85,7 @@ On invalid input, check stderr and exit status before parsing stdout.
   compiler's kind, code, hints and primary half-open byte range in that
   example. It is null when unavailable. Lines start at 1. Add `sourceLine`
   to the fence line to find the highlighted line in the chapter.
+- `stop` has the expected runtime error in `expected` and no `code`.
 - `run` carries corrected source and exact expected stdout including LF.
   For `test-accept` and `test-reject`, `expected` is the exact suite test ID.
   An index-only case is `unchecked`. Use a verification report to establish
@@ -102,8 +103,12 @@ on their own lines at column one. Follow the chapter's paired examples.
 2. Write `Why:` and `Fix:` with the cause, preconditions and any risk of the
    fix. Follow with a complete program in an `ev run 7` fence. The verifier
    checks, builds and runs it in fresh storage, with five seconds per command.
-3. For a multi-file test, add `Tests: accept NAME` or `Tests: reject NAME`.
+3. When the program builds and then stops with a runtime error, use a fence
+   headed `ev stop index out of range`: the first line of the error, without
+   `runtime:`. The program must exit with status 2. It needs `Why:`, `Fix:`
+   and a correction, as a rejected program does.
+4. For a multi-file test, add `Tests: accept NAME` or `Tests: reject NAME`.
    Each linked ID belongs to one rule. State `Nothing to reject:` and a
    reason only when no negative assertion applies.
-4. For an open decision use only `Undecided:` with a question and an
+5. For an open decision use only `Undecided:` with a question and an
    observation. Preserve failing assertions for agreed behavior.

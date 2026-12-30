@@ -157,6 +157,23 @@ fn TestM93Case9314ChaptersAreReleaseInputs() {
 	fixture_support.WriteText("checkout/spec/03-types.md", fixture_support.ReadFixtureText("checkout/spec/03-types.md") + "\n")
 	test.Assert(preflightInputs(ev, "after") != before)
 }
+fn TestM93Case9331StopExample() {
+	let ev = installedEv()
+	let fences = [] text { "ev stop division by zero", "ev stop i32 overflow", "ev stop division by zero"}
+	let divisors = [] text { "0", "0", "1"}
+	let expected = [] i32 { 0, 1, 1}
+	let reasons = [] text { "1 passed", "got \"division by zero\"", "run finished with output 6"}
+	for var i = 0; i < len(fences); i ++ {
+		chapter("### types.divide\n\nDividing by zero stops.\n\nWhy: It has no result.\nFix: Check first.\n```" + fences[i] +
+		"\nmodule main\nfn main() -> i32 {\nvar n = " + divisors[i] + "\nreturn 6 / n\n}\n```\n```ev run 3\nmodule main\nfn main() -> i32 { return 6 / 2 }\n```\n")
+		let result = test.RunEvWith(test.Command{ Args: [] text { "verify", "spec"},
+			Environment: [] text { "EV_CAPABILITIES=process.exec", "PATH=" + raw.PathDir(ev)}})
+		fixture_support.Require(result.ExitStatus == expected[i], result.Stdout + result.Stderr)
+		fixture_support.RequireText(result.Stdout + result.Stderr, reasons[i])
+	}
+	chapter("### types.divide\n\nDividing by zero stops.\n```ev stop division by zero\nmodule main\nfn main() -> i32 { return 1 }\n```\n")
+	index(2)
+}
 fn TestM93Case9312PlainResults() {
 	chapter("### types.linked\n\nIt works.\n\nNothing to reject: a link only.\nTests: accept sample/a_test.ev:TestA\n")
 	let logs = [] text { "PASS sample/a_test.ev:TestA\n1 tests, 0 failures\n", "PASS sample/b_test.ev:TestB\n1 tests, 0 failures\n",

@@ -48,7 +48,7 @@ Conventions:
 | `NotFound(result)`, `Interrupted(result)`, `NoProcess(result)`, `NoChildren(result)`, `WouldBlock(result)` | Whether a failed call failed for this reason |
 | `ErrorKind(result)` | The `std.fs` status for a failed call |
 | `Allocate(count)`, `Free(block)` | Zeroed memory, and its release |
-| `Copy(to, from, count)`, `Move(to, from, count)`, `Clear(at, count)` | Copy, copy between overlapping ranges, fill with zeros |
+| `Copy(to, from, count)`, `Move(to, from, count)`, `Fill(at, count, value)`, `Clear(at, count)` | Copy, copy between overlapping ranges, fill with a byte, fill with zeros |
 | `Compare(left, right, count)`, `Equal(left, right, count)` | Byte order: negative, 0 or positive; equality |
 | `Find(at, value, count)` | The address of a byte value, or Null |
 | `Length(value)`, `SameString(left, right)` | C string length and equality |
@@ -138,6 +138,8 @@ every output that way.
 | `UnixMS()`, `SupervisorPID()` | Wall-clock milliseconds and the caller's process number |
 | `SuppressPipeSignal(fd)` | Report a closed reader through the write result while preserving blocking writes |
 | `EventQueue()`, `WatchJob(queue, id, filter, notes)`, `WaitJobEvent(queue, ms)` | Watch the job's directory, output, process exit and volume events; wait until an event or the next deadline |
+| `FileSocketPair(ends)`, `FileReply(file, sending, passing, value)` | A private socket pair between the runner and a helper process; sends or receives one signed word. With `passing`, a value of 0 or more is an open descriptor, which arrives close-on-exec |
+| `IsolateWorker(reader, sender)`, `ExitChild()` | Puts a forked worker in its own process group and closes every descriptor above 2 except its two pipes; ends a forked child at once, without exit handlers |
 | `Wait(process, block, result)` | A child's end: exit status, signal and peak memory |
 | `Children(process, block, capacity)` | A process's children |
 | `SetPoll(list, slot, file)`, `SetPollOutput(list, slot, file)`, `PollFile(list, slot)`, `PollReady(list, slot)`, `Poll(list, count, milliseconds)` | Waits for several streams |

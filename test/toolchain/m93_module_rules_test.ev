@@ -43,6 +43,16 @@ fn TestM93Case9350FolderRefused() {
 	refuses("app/shapes/round/circle.ev:1:1: EV104: module layout mismatch: declared round; expected shapes.round")
 }
 
+// The test's own folder is the program's folder here. The test for a wrong
+// module line, TestM93Case9350StartFolder, waits for bug 074.
+fn TestM93Case9350StartFolderSame() {
+	write("shapes/one.ev", "module shapes\n\nfn Sides() -> i32 { return 4 }\n")
+	fixture_support.WriteText("main.ev", "module main\nuse shapes\n\nfn main() -> i32 { return shapes.Sides() }\n")
+	fixture_support.Run([] text { "check", "main.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "app.evb", "main.ev"}, 0)
+	test.Assert(fixture_support.Run([] text { "run", "app.evb"}, 0).Stdout == "4\n")
+}
+
 fn TestM93Case9350FileName() {
 	write("app/shapes/any_name.ev", "module shapes\n\nfn Sides() -> i32 { return 4 }\n")
 	entry("use shapes", "shapes.Sides()")

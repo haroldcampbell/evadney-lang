@@ -25,6 +25,8 @@ Fix: Correct the `module` line, or move the file.
 
 The names are checked the same way whatever folder `ev` is started in.
 
+Tests: accept moduleRules/m93_module_rules_test.ev:TestM93Case9350StartFolderSame
+
 Tests: reject moduleRules/m93_module_rules_test.ev:TestM93Case9350StartFolder
 
 Why: A program that builds in one place must build in the other.

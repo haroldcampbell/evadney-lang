@@ -136,6 +136,7 @@ fn checkDereference(context mut SemanticContext, operator FrontToken, inner Expr
 			if inner.Demoted && ! hasPrefix(inner.ReadOnly, "*") { result.ReadOnly = inner.ReadOnly}
 		}
 	}
+	if ! optionalPointer(inner.Type) && ! pointerType(inner.Type) && indexTypeKnown(inner) { rejectPointer(mut context, inner, "cannot dereference " + inner.Type + "; a pointer is required")}
 	if result.ReadOnly != "" && writablePointer(result.Type) {
 		result.Type = readOnlyPointer(result.Type)
 		result.Demoted = true

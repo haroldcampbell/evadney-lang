@@ -255,7 +255,15 @@ fn gather(options Options, book Book, runner mut Runner) -> text {
 			if ! ok { return "cannot create scratch directory"}
 			let path = raw.PathJoin(dir, "results.jsonl")
 			var problem = "cannot write test results"
-			if raw.WriteExclusive(path, result.Stdout, 384) { problem = syntaxcoverage.ResultStream(path, mut runner.Tests, true)}
+			if raw.WriteExclusive(path, result.Stdout, 384) {
+				var selected = syntaxcoverage.Results{ Outcomes: make(map[text] text)}
+				problem = syntaxcoverage.ResultStream(path, mut selected, true)
+				let outcome = selected.Outcomes[ex.Expected]
+				if outcome != "" {
+					runner.Tests.Outcomes[ex.Expected] = outcome
+					if outcome == "failed" { runner.Tests.Failures ++}
+				}
+			}
 			if ! raw.RemoveAll(dir) { return "test cleanup failed"}
 			if problem != "" { return problem}
 		}

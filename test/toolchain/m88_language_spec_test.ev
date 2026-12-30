@@ -275,3 +275,50 @@ fn TestM93Case9390Failing() {
 	fixture_support.RequireText(output, "PASS sums/sum_test.ev:TestZLast")
 	fixture_support.RequireText(output, "4 tests, 3 failures")
 }
+
+fn TestM93Case9330CallDepth() {
+	// Exercise the bounded diagnostic first. Older runners fail this shallow
+	// control before they reach the large call stack.
+	testFile("depth_test.ev", "fn step(n i32) { if n > 0 { step(n - 1) } else { test.Assert(false) } }\nfn TestShallow() { step(24) }\n")
+	let control = fixture_support.Run([] text { "test", "depth_test.ev"}, 1)
+	fixture_support.RequireText(control.Stderr + control.Stdout, "...: ")
+	let down = "fn down(n i32) -> i32 { if n == 0 { return 0 }; return down(n - 1) + 1 }"
+	test.Assert(ends(down, "return down(262144)", 2, "") == "runtime: call depth exceeded\n")
+}
+
+fn diagnosticAndCorrection(source text, message text, correction text) {
+	let commands = [] text { "check", "build"}
+	fixture_support.WriteText("bad.ev", source)
+	for var i = 0; i < len(commands); i ++ {
+		fixture_support.RequireText(fixture_support.Run([] text { commands[i], "bad.ev"}, 1).Stderr, message)
+	}
+	fixture_support.WriteText("good.ev", correction)
+	fixture_support.Run([] text { "check", "good.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "good.evb", "good.ev"}, 0)
+	test.Assert(raw.Remove("good.evb"))
+}
+
+fn TestM95EnumBackingDiagnostic() {
+	diagnosticAndCorrection("module main\ntype Flag enum<bool> { On: true }\nfn main() -> i32 { return 0 }",
+	"EV102: enum backing type must be an integer type, text or an empty text enum",
+	"module main\ntype Flag enum<u8> { On: 1 }\ntype Color enum<text> { Blue: \"blue\" }\nfn main() -> i32 { return 0 }")
+}
+
+fn TestM95DereferenceDiagnostic() {
+	diagnosticAndCorrection("module main\nfn main() -> i32 {\nlet x i32 = 1\nreturn *x\n}",
+	"EV102: cannot dereference i32", "module main\nfn main() -> i32 { let x i32 = 1; return x }")
+}
+
+fn TestM95MissingBindingDiagnostic() {
+	diagnosticAndCorrection("module main\n\nfn main() -> i32 {\nlet count\nreturn 4\n}",
+	"bad.ev:4:5: EV102: count needs a type or a value", "module main\nfn main() -> i32 { let count i32; return 4 }")
+}
+
+fn TestM95GenericConversionDiagnostics() {
+	let targets = [] text { "i64", "char", "bool", "interface"}
+	for var index = 0; index < len(targets); index ++ {
+		let target = targets[index]
+		diagnosticAndCorrection("module main\nfn convert<T>(a T) -> " + target + " { return " + target + "(a) }\nfn main() -> i32 { return 0 }",
+		"EV102: cannot convert T to " + target, "module main\nfn convert<T: Integer>(a T) -> i64 { return i64(a) }\nfn main() -> i32 { return 0 }")
+	}
+}

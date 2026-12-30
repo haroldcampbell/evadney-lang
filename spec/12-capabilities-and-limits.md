@@ -292,6 +292,14 @@ fn main() -> i32 {
 }
 ```
 
+### scopes.local-module
+
+Scope checks follow the resolved module. A local module named `path` or `store` can supply a pure function in a memory-only scope group.
+
+Tests: accept moduleRules/m93_module_rules_test.ev:TestM95LocalModuleScopes
+
+Nothing to reject: The existing scope restrictions on standard-library calls are exercised by `scopes.through-calls`.
+
 ### scopes.no-nesting
 
 A group can't stand in another group.

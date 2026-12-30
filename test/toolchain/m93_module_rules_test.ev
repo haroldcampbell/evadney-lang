@@ -43,8 +43,7 @@ fn TestM93Case9350FolderRefused() {
 	refuses("app/shapes/round/circle.ev:1:1: EV104: module layout mismatch: declared round; expected shapes.round")
 }
 
-// The test's own folder is the program's folder here. The test for a wrong
-// module line, TestM93Case9350StartFolder, waits for bug 074.
+// The test's own folder is the program's folder here.
 fn TestM93Case9350StartFolderSame() {
 	write("shapes/one.ev", "module shapes\n\nfn Sides() -> i32 { return 4 }\n")
 	fixture_support.WriteText("main.ev", "module main\nuse shapes\n\nfn main() -> i32 { return shapes.Sides() }\n")
@@ -188,4 +187,31 @@ fn TestM93Case9350SameLastNameRefused() {
 	write("app/right/side/one.ev", "module right.side\n\nfn Value() -> i32 { return 2 }\n")
 	entry("use left.side\nuse right.side", "4")
 	refuses("app/main.ev:3:5: EV103: invalid or duplicate import: side already names left.side; write: right.side as NAME")
+}
+
+fn TestM93Case9350StartFolder() {
+	let main = "module main\nuse shapes\nfn main() -> i32 { return shapes.Sides() }\n"
+	let other = "module other\nfn Sides() -> i32 { return 4 }\n"
+	write("shapes/one.ev", other)
+	fixture_support.WriteText("main.ev", main)
+	write("app/shapes/one.ev", other)
+	write("app/main.ev", main)
+	let commands = [] text { "check", "build"}
+	let paths = [] text { "main.ev", "./main.ev", "app/main.ev"}
+	for var i = 0; i < len(commands); i ++ {
+		for var j = 0; j < len(paths); j ++ {
+			fixture_support.RequireText(fixture_support.Run([] text { commands[i], paths[j]}, 1).Stderr,
+			"shapes/one.ev:1:1: EV104: module layout mismatch: declared other; expected shapes")
+		}
+	}
+}
+
+fn TestM95LocalModuleScopes() {
+	let names = [] text { "path", "store"}
+	for var i = 0; i < len(names); i ++ {
+		let name = names[i]
+		write("app/" + name + "/one.ev", "module " + name + "\nfn Four() -> i32 { return 4 }\n")
+		entry("use " + name + "\n@permitted_scopes(\"memory\") { fn work() -> i32 { return " + name + ".Four() } }", "work()")
+		prints("4")
+	}
 }

@@ -1559,6 +1559,18 @@ fn createIn(e mut Emitter, node frontend.BodyNode, type text, target i64) -> boo
 // readArray replaces an unset fixed array just read into target by its zero:
 // a field of an unset record, an element from make, a missing map key (M79).
 fn readArray(e mut Emitter, node frontend.BodyNode, type text, target i64) -> bool {
+	let prototype i64 = lookup(e, "$zero:" + type)
+	if prototype >= 0 {
+		let present i64 = emit(mut e, 103, target, 0, 0)
+		let frozen i64 = temp(mut e)
+		e.FrozenTarget = true
+		emit(mut e, 123, frozen, 0, 0)
+		let ordinary i64 = emit(mut e, 99, prototype, frozen, 0)
+		move(mut e, target, frozen)
+		patch(mut e, ordinary, here(e))
+		patch(mut e, present, here(e))
+		return true
+	}
 	if hasPrefix(type, "*") {
 		let nonzero i64 = emit(mut e, 103, target, 0, 0)
 		e.FrozenTarget = true
@@ -2040,7 +2052,7 @@ fn throwStatement(e mut Emitter, node frontend.BodyNode) -> bool {
 	}
 	var payload frontend.BodyNode = node.Operands[0]
 	let base i64 = reserve(mut e, 3)
-	if ! into(mut e, payload, base) { return false}
+	if ! storeAs(mut e, payload, known(mut e, payload), base) { return false}
 	emitTarget(mut e, 20, base + 1, textConstant(mut e, node.ExpandedName))
 	let location text = node.StaticName + ":" + text(payload.Checked.Start) + "-" + text(payload.Checked.End)
 	emitTarget(mut e, 20, base + 2, textConstant(mut e, location))
@@ -3791,8 +3803,13 @@ fn builtinCall(e mut Emitter, node frontend.BodyNode, target i64) -> (i64, bool,
 	if name == "append" && len(arguments) >= 2 {
 		let kind text = typeKind(arguments[0].Checked.Type)
 		if kind != "bytes" && kind != "words" || node.Token.Value == "..." { return 0, true, fail(mut e, node.Token.Start, "append to " + arguments[0].Checked.Type)}
-		let array, ok = operand(mut e, arguments[0])
-		if ! ok { return 0, true, false}
+		let array i64 = temp(mut e)
+		if ! into(mut e, arguments[0], array) { return 0, true, false}
+		let present i64 = emit(mut e, 103, array, 0, 0)
+		let zero i64 = temp(mut e)
+		loadInteger(mut e, zero, 0)
+		emit(mut e, 26, array, zero, elementSize(arguments[0].Checked.Type))
+		patch(mut e, present, here(e))
 		let element text = interfaceElements(arguments[0].Checked.Type)
 		for var index = 1; index < len(arguments); index ++ {
 			if arguments[index].Kind == "spread" {
@@ -3848,9 +3865,9 @@ fn builtinCall(e mut Emitter, node frontend.BodyNode, target i64) -> (i64, bool,
 	}
 	if(name == "byte" || name == "u8" || name == "char" || name == "text" || name == "bool") && len(arguments) == 1 {
 		let from text = typeKind(known(mut e, arguments[0]))
-		if name == "bool" && from == "bool" { return 0, true, into(mut e, arguments[0], target)}
+		if name == "bool" && (from == "bool" || lookup(e, "$zero:" + from) >= 0) { return 0, true, into(mut e, arguments[0], target)}
 		// A char holds a byte's value.
-		if(name == "byte" || name == "u8" || name == "char") && typeCode(from) > 0 {
+		if(name == "byte" || name == "u8" || name == "char") && (typeCode(from) > 0 || lookup(e, "$width:" + from) >= 0) {
 			let value, ok = operand(mut e, arguments[0])
 			if ! ok { return 0, true, false}
 			if newKind(from) { return 0, true, convertKind(mut e, node.Token.Start, "byte", from, value, target)}
@@ -4055,6 +4072,7 @@ fn call(e mut Emitter, node frontend.BodyNode) -> (i64, i64, bool) {
 	}
 	var callee frontend.BodyNode = node.Operands[0]
 	let arguments[] frontend.BodyNode = node.Operands[1:]
+	if callee.Kind == "select" && callee.Checked.Assignable{ return valueCall(mut e, node, callee, mut arguments)}
 	if callee.Kind == "select" && len(callee.Operands) == 1 && callee.Operands[0].Kind == "name" &&
 	callee.Operands[0].Token.Value == "native" && len(callee.StaticName) == 0 {
 		return nativeCall(mut e, node, callee.Token.Value, mut arguments)

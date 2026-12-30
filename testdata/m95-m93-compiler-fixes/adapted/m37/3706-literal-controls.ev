@@ -1,0 +1,15 @@
+module main
+// Adapted from testdata/m37: ${wide} with an i64 is advised now (M71).
+use std.cli
+
+fn main() -> i32 {
+	let filename text = "post.html"
+	// "${filename}"
+	cli.Out(`literal ${filename}`)
+	cli.Out("\x24{filename}")
+	cli.Out($"\${filename}")
+	cli.Out("${unknown}")
+	cli.Out("${filename + filename}")
+	cli.Out("${filename} ${unknown}")
+	return 0
+}

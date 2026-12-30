@@ -7865,7 +7865,7 @@ fn vmFunctionAt(vm i64, pc i64) -> i64 {
 }
 
 // vmFailureChain prefixes a failure that is not an exception with the
-// name of each function on the stack, outermost first
+// names of the outermost and innermost functions, outermost first
 // ("TestX: helper: message").
 // pc is the failing frame's next instruction; each call record holds its
 // caller's. VM slot 33 is set only by a deadline failure.
@@ -7883,7 +7883,13 @@ fn vmFailureChain(vm i64, depth i64, pc i64) {
 				vmSet(vm, 33, 0)
 				if level >= 0 { at = vmGet(native.PointerAdd(calls, level * 32), 0) - 1}
 			}
+			let deepest i64 = level
 			for level >= 0 {
+				if level >= 8 && deepest - level == 8 {
+					message = vmConcat(textOf("...: "), message)
+					level = 7
+					at = vmGet(native.PointerAdd(calls, level * 32), 0) - 1
+				}
 				let name i64 = vmShortName(vm, vmFunctionAt(vm, at))
 				if name != native.Null() { message = vmConcat(textWith(name, ": "), message)}
 				level = level - 1
@@ -8135,7 +8141,15 @@ fn vmLimit(type i64, low bool) -> i64 {
 fn vmTypedOp(vm i64, base i64, op i64, a i64, b i64, c i64) -> bool {
 	let operator i64 = (op - 128) / 16
 	var type i64 = (op - 128) - operator * 16
-	if type == 0 { type = vmGet(base, c + 1)}
+	if type == 0 {
+		type = vmGet(base, c + 1)
+		if type == 0 - 1 {
+			let leftText i64 = vmPointer(base, b)
+			let rightText i64 = vmPointer(base, c)
+			if operator == 0 { vmSetPointer(base, a, vmConcat(leftText, rightText)); return true}
+			return vmFail(vm, "invalid text operation") != 0
+		}
+	}
 	let left i64 = vmWord(base, b)
 	var right i64 = native.Null()
 	if operator != 12 && operator != 25 { right = vmWord(base, c)}

@@ -47,7 +47,7 @@ fn TestM77Case7701ArraysAndSlices() { runOutput("7701-arrays-and-slices")}
 // Case 7702: a position outside an array, a slice or text still stops the
 // program, for reads, writes and bounds.
 fn TestM77Case7702ArrayBounds() {
-	fails("number = array[2]", "index out of range")
+	fails("number = array[number + 1]", "index out of range")
 	fails("number = array[number - 2]", "index out of range")
 	fails("array[number + 1] = 5", "index out of range")
 	fails("array[number + 1] += 5", "index out of range")

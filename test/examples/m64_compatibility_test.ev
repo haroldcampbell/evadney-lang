@@ -26,7 +26,7 @@ fn run(args[] text) -> text {
 // its stdout and argument columns still apply.
 fn abf3Digest(fixture text) -> text {
 	if ! test.WorkspaceExists("accepted-abf3.tsv") {
-		test.Assert(test.StageFixture("testdata/m90/portable-abf3.tsv", "accepted-abf3.tsv"))
+		test.Assert(test.StageFixture("testdata/m95-m93-compiler-fixes/portable-abf3.tsv", "accepted-abf3.tsv"))
 	}
 	let table, read = raw.ReadText("accepted-abf3.tsv", 65536)
 	test.Assert(read)

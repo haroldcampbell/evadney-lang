@@ -60,8 +60,8 @@ fn updates(name text, update text, result text) {
 	wanted = wanted + once + "2 10 " + result + " 20\n2 10 " + result + " 20\n" + once
 	// A container that a call returns.
 	source = source + target("var x = [][]i32{[]i32{10}, []i32{20}, []i32{30}}", "list(mut c, mut x)[0]", update, "${x[0][0]} ${x[1][0]} ${x[2][0]}")
-	source = source + target("", "made(mut c).N", update, "made")
-	wanted = wanted + once + "1 made\n"
+	source = source + target("var p = made(mut c)", "p.N", update, "${p.N}")
+	wanted = wanted + once + "1 " + result + "\n"
 	source = source + target("var x = []i64{10, 20, 30}\nlet by i64 = 3", "change(mut x, mut c, by)", "", shown)
 	wanted = wanted + once
 	output(name, source + "return 0 }\n", wanted + "0\n")

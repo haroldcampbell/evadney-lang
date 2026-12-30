@@ -30,7 +30,7 @@ fn TestM37Case3705AdvisoryPreservesArtifacts() {
 }
 
 fn TestM37Case3706LexicalEvidenceAndPackageWatch() {
-	fixture_support.Stage("m71-explicit-integer-widths/adapted/m37/3706-literal-controls.ev", "control.ev")
+	fixture_support.Stage("m95-m93-compiler-fixes/adapted/m37/3706-literal-controls.ev", "control.ev")
 	test.Assert(fixture_support.Run([] text { "build", "-o", "control.evb", "control.ev"}, 0).Stderr == "")
 	fixture_support.Stage("m59/adapted/m33/package", "package")
 	stageHint()

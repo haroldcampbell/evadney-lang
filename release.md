@@ -6,6 +6,34 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M90 · Defaults, early return and server recovery
+
+- **Breaking:** an enum that isn't set has no variant. It used to equal the
+  first one. If a program compares an unset enum with its first variant, set
+  the variant explicitly: write `json.Value{ Kind: json.Kind.Invalid}`, not
+  `json.Value{}`. A `match` or `switch` on an enum that may be unset needs a
+  `default`.
+- **New:** `isNil(x)` tells a value that was never set from an explicit zero.
+  A generic function can declare `var value T` and get the default of its type.
+- **New:** a function without a result can `return` early, as in
+  `if skip { return }`.
+- **New:** `cli.Out` also writes an `i32`.
+- **Changed:** `http.Serve` stops a handler that runs 500 ms past
+  `HandlerTimeoutMS`, even inside a loop, a C call, a SQLite call, a file
+  operation or `time.SleepMS`. The client gets a 504, or the stream closes, and
+  the server takes the next request. Shutdown is bounded in the same way.
+- **Changed:** in a program that uses `http.Serve`, each C library and SQLite
+  database runs in a process of its own. If a handler is stopped inside one,
+  its handles become stale and must be opened again.
+- **Changed:** `ev check` refuses every program that `ev build` refuses.
+- **Changed:** writes to arrays and through pointers are slower, because each
+  records whether its value is set. In a loop of only such writes, arrays took
+  83 ms where they took 21 ms, and pointers 63 ms where they took 19 ms.
+- **Fixed:** `let n i32 = nil` suggests `0`.
+- **Fixed:** `ev verify milestones` accepts tests in a separate code repository
+  (`--code-root`), and `ev verify modules` checks every file of a module that is
+  split over several.
+
 ## M92 · Time, environment and file locks
 
 - **New:** `std.time` has `NowMS` for the current time, `MonotonicMS` for

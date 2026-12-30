@@ -188,3 +188,42 @@ fn TestM93Case9312PlainResults() {
 		fixture_support.Require(result.ExitStatus == expected[i], logs[i] + result.Stdout + result.Stderr)
 	}
 }
+
+// Chapter 14 links these: they check the exit status and output together.
+fn ends(declarations text, statements text, status i32, output text) -> text {
+	fixture_support.WriteText("ends.ev", "module main\nuse std.cli\ntype Failed struct { Code i32 }\ntype Second struct { Code i32 }\nfn say(word text) { cli.Out(word + \"\\n\") }\n" +
+	declarations + "\nfn main() -> i32 {\n" + statements + "\n}\n")
+	if raw.IsRegular("ends.evb") { test.Assert(fs.Remove("ends.evb") == fs.Status.Ok)}
+	fixture_support.Run([] text { "build", "-o", "ends.evb", "ends.ev"}, 0)
+	let result = fixture_support.Run([] text { "run", "ends.evb"}, status)
+	fixture_support.Require(result.Stdout == output, "output was " + result.Stdout)
+	return result.Stderr
+}
+fn TestM93Case9330ExplicitExit() {
+	test.Assert(ends("", "defer say(\"late\")\ntry { say(\"first\"); cli.Exit(3) } finally { say(\"finally\") }\nreturn 4", 3, "first\n") == "")
+	test.Assert(ends("fn leave() { cli.Exit(0) }", "leave()\nreturn 4", 0, "") == "")
+}
+fn TestM93Case9330OutputOrder() {
+	test.Assert(ends("", "say(\"one\")\ncli.Err(\"note\\n\")\ncli.Out(\"two\")\nreturn 4", 0, "one\ntwo4\n") == "note\n")
+	test.Assert(ends("", "say(\"one\")\ncli.Out(\"two\")\ncli.Err(\"note\\n\")\nvar zero = 0\nreturn 4 / zero", 2, "one\ntwo") == "note\nruntime: division by zero\n")
+}
+fn TestM93Case9330RuntimeError() {
+	test.Assert(ends("fn read(items []i32, at i64) -> i32 { return items[at] }", "return read([]i32{4}, 1)", 2, "") == "runtime: index out of range\n")
+}
+fn TestM93Case9330RuntimeErrorIsFinal() {
+	let failed = "runtime: division by zero\n"
+	test.Assert(ends("fn work() -> i32 {\ndefer say(\"deferred\")\nvar zero = 0\ntry { return 4 / zero } catch failure Failed { return 1 } finally { say(\"finally\") }\n}",
+	"defer say(\"late\")\nreturn work()", 2, "") == failed)
+	test.Assert(ends("fn stop() {\nvar zero = 0\nzero = 4 / zero\n}", "defer say(\"late\")\ndefer stop()\nreturn 4", 2, "") == failed)
+}
+fn TestM93Case9330UncaughtException() {
+	let errors = ends("fn work() { throw Failed{Code: 4} }", "work()\nreturn 0", 2, "")
+	fixture_support.Require(text.HasPrefix(errors, "runtime: uncaught exception main.Failed at ends.ev:"), errors)
+	fixture_support.Require(text.HasSuffix(errors, "\n  in main.work\n  in main.main\n"), errors)
+}
+fn TestM93Case9330UncaughtCleanup() {
+	let errors = ends("fn bad() { throw Second{Code: 5} }\nfn work() {\ndefer say(\"deferred\")\ndefer bad()\ntry { throw Failed{Code: 4} } finally { say(\"finally\") }\n}",
+	"defer say(\"late\")\nwork()\nreturn 0", 2, "finally\ndeferred\nlate\n")
+	fixture_support.RequireText(errors, "runtime: uncaught exception main.Failed at ends.ev:")
+	fixture_support.RequireText(errors, "\n  secondary exception main.Second at ends.ev:")
+}

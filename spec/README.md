@@ -8,7 +8,7 @@ the compiler while a chapter is under review.
 
 ## Chapters
 
-Four of 15 chapters are written. Chapter numbers are fixed.
+Five of 15 chapters are written. Chapter numbers are fixed.
 
 | # | Chapter | Covers | Status |
 | ---: | --- | --- | --- |
@@ -25,7 +25,7 @@ Four of 15 chapters are written. Chapter numbers are fixed.
 | 11 | Errors and cleanup | `Result`, `?`, exceptions, `defer` | Not written |
 | 12 | Capabilities and limits | Scopes, work bounds, deadlines, tracing | Not written |
 | 13 | Macros | Quotation and expansion | Not written |
-| 14 | Running a program | Startup, exit status, runtime errors, memory | Not written |
+| 14 | [Running a program](14-running-a-program.md) | Startup, exit status, runtime errors, memory | Written; two rules fail until compiler bugs are fixed |
 | 15 | Interfaces with methods | Methods and receivers, named interfaces, interface values, method constraints, reading a value back | Design in progress |
 
 The spec doesn't cover the standard library (including tasks, channels and actors), the

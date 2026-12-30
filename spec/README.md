@@ -8,7 +8,7 @@ the compiler while a chapter is under review.
 
 ## Chapters
 
-One of 15 chapters is written. Chapter numbers are fixed.
+Two of 15 chapters are written. Chapter numbers are fixed.
 
 | # | Chapter | Covers | Status |
 | ---: | --- | --- | --- |
@@ -19,7 +19,7 @@ One of 15 chapters is written. Chapter numbers are fixed.
 | 5 | Expressions | Operators, evaluation order, overflow, interpolation | Not written |
 | 6 | Statements | `if`, `switch`, loops, unreachable code | Not written |
 | 7 | Functions | Calls, results, `mut` parameters, variadics, closures | Not written |
-| 8 | Records and enums | Copying, equality, enums with data, `match` | Not written |
+| 8 | [Records and enums](08-records-and-enums.md) | Copying, equality, enums with data, `match` | Written; two rules fail until compiler bugs are fixed |
 | 9 | Collections and pointers | Arrays, slices, maps, indexing, `append`, `?*T` | Not written |
 | 10 | Generics | Type parameters, constraints, generic records | Not written |
 | 11 | Errors and cleanup | `Result`, `?`, exceptions, `defer` | Not written |

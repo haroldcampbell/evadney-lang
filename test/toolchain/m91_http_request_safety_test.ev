@@ -1,4 +1,5 @@
 module m91HTTP
+use std.hash
 use std.test
 use std.text
 use fixture_support
@@ -55,5 +56,88 @@ fn TestM91Case9108ExceptionBoundary() {
 		fixture_support.RequireText(rejected.Stderr, "catch and translate it inside the callback")
 		fixture_support.WriteText("good.ev", prefix + "return http.Response{Status: 200}" + suffix)
 		fixture_support.Run([] text { "build", "-o", "good" + raw.Decimal(i) + ".evb", "good.ev"}, 0)
+	}
+}
+
+fn secretCase(mode text) {
+	fixture_support.Stage("m91-http-request-safety/secret.ev", "secret.ev")
+	fixture_support.Stage("m91-http-request-safety/secrets.py", "probe.py")
+	fixture_support.Stage("m87-long-jobs/driver.ev", "driver.ev")
+	fixture_support.Run([] text { "build", "-o", "secret.evb", "secret.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "driver.evb", "driver.ev"}, 0)
+	let result = test.RunEvWith(test.Command{ Args: [] text { "run", "driver.evb", "--", raw.TestFixtureRoot("."), mode},
+		Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	fixture_support.Require(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == 0, mode + ": " + result.Stderr)
+}
+
+fn TestM91Case9120WireValues() { secretCase("9120")}
+fn TestM91Case9121ProcessPrivacy() { secretCase("9121")}
+fn TestM91Case9122TransportRules() { secretCase("9122")}
+fn TestM91Case9123SecretBody() { secretCase("9123")}
+fn TestM91Case9124HeaderRules() { secretCase("9124")}
+fn TestM91Case9125Authorization() { secretCase("9125")}
+fn TestM91Case9126PublicRequest() { secretCase("9126")}
+
+fn repeated(value byte, count i64) -> [] byte {
+	var data[] byte = make([] byte, count)
+	for var i = 0; i < count; i ++ { data[i] = value}
+	return data
+}
+
+fn vector(key[] byte, message[] byte, expected text) {
+	let digest, ok = hash.HMAC256(key, message)
+	let actual, valid = hash.LowerHex(digest)
+	fixture_support.Require(ok && valid && actual == expected, "HMAC vector mismatch")
+}
+
+fn TestM91Case9130HMAC256() {
+	// RFC 4231 section 4.2, case 1
+	vector(repeated(11, 20), [] byte("Hi There"), "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
+	// RFC 4231 section 4.3, case 2
+	vector([] byte("Jefe"), [] byte("what do ya want for nothing?"), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+	// RFC 4231 section 4.4, case 3
+	vector(repeated(170, 20), repeated(221, 50), "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe")
+	// RFC 4231 section 4.5, case 4
+	var key[] byte = make([] byte, 25)
+	for var i = 0; i < 25; i ++ { key[i] = byte(i + 1)}
+	vector(key, repeated(205, 50), "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b")
+	// RFC 4231 section 4.7, case 6
+	vector(repeated(170, 131), [] byte("Test Using Larger Than Block-Size Key - Hash Key First"),
+	"60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
+	// RFC 4231 section 4.8, case 7
+	vector(repeated(170, 131), [] byte("This is a test using a larger than block-size key and a larger than block-size data. " +
+	"The key needs to be hashed before being used by the HMAC algorithm."), "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2")
+	vector([] byte {}, [] byte {}, "b613679a0814d9ec772f95d778c35fc5ff1697c493715653c6c712144292c5ad")
+	let oversized[] byte = make([] byte, 1048577)
+	let keyDigest, keyOK = hash.HMAC256(oversized, [] byte {})
+	let messageDigest, messageOK = hash.HMAC256([] byte {}, oversized[: 1048576 - 63])
+	fixture_support.Require(!keyOK && ! messageOK, "Sum256 input limit")
+}
+
+fn TestM91Case9131Equal() {
+	let left = hash.Digest{ Bytes: repeated(127, 32)}
+	var right = hash.Digest{ Bytes: repeated(127, 32)}
+	fixture_support.Require(hash.Equal(left, right), "equal digests")
+	for var i = 0; i < 32; i ++ {
+		right.Bytes[i] = 255
+		fixture_support.Require(!hash.Equal(left, right), "unequal byte")
+		right.Bytes[i] = 127
+	}
+	for var size = 31; size <= 33; size += 2 {
+		let bad = hash.Digest{ Bytes: repeated(127, size)}
+		fixture_support.Require(!hash.Equal(bad, bad) && ! hash.Equal(bad, left) && ! hash.Equal(left, bad), "malformed digest")
+	}
+}
+
+fn TestM91Case9132ParseHex() {
+	let mixed text = "0123456789AbCdEf0123456789AbCdEf0123456789AbCdEf0123456789AbCdEf"
+	let digest, ok = hash.ParseHex(mixed)
+	let actual, valid = hash.LowerHex(digest)
+	let expected, lowerOK = text.LowerASCII(mixed)
+	fixture_support.Require(ok && valid && lowerOK && actual == expected, "hex decoding")
+	let invalid[] text = [] text { "", mixed[1:], mixed + "0", "g" + mixed[1:], mixed[: 63] + " ", mixed[: 62] + "é"}
+	for var i = 0; i < len(invalid); i ++ {
+		let bad, parsed = hash.ParseHex(invalid[i])
+		fixture_support.Require(!parsed, "invalid hex accepted")
 	}
 }

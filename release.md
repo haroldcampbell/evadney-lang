@@ -6,6 +6,17 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M91 · Safer HTTP requests, and bug 035
+
+- **New:** `http.SameSiteOnly` wraps a handler and refuses requests that another
+  website made, or that used a host name you didn't list.
+- **New:** `ClientRequest.SecretHeaders` sends a secret in a header such as
+  `X-API-Key` without showing it in the process list.
+- **New:** `hash.HMAC256` signs bytes with a shared secret, `hash.Equal` compares
+  signatures safely, and `hash.ParseHex` reads one from text.
+- **Fixed:** `ev qualify` accepts up to 999 test files. It refused the 100th.
+  Job names have three digits, such as `regression-suite-007`.
+
 ## M90 · Defaults, early return and server recovery
 
 - **Breaking:** an enum that isn't set has no variant. It used to equal the

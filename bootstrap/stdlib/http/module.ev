@@ -601,9 +601,8 @@ type ClientOutcome enum {
 
 // ClientRequest describes one Fetch. URL is an absolute HTTP or HTTPS URL.
 // Method is GET, HEAD, OPTIONS, POST, PUT, PATCH or DELETE.
-// Authorization is the complete credential value. It requires HTTPS or a
-// loopback host and zero redirects. Only Authorization is hidden from the
-// process list. Never put secrets such as an X-API-Key in Headers.
+// Authorization and SecretHeaders travel through stdin. Both require HTTPS
+// or a loopback host and zero redirects.
 // Headers holds up to 32 request fields. Header.Name is an HTTP token and
 // Header.Value is the field value (up to 1024 UTF-8 bytes, nonblank).
 // Body holds the outgoing bytes, empty for GET and HEAD.
@@ -621,6 +620,7 @@ type ClientRequest struct {
 	TimeoutMS i64
 	MaxRedirects i64
 	MaxResponseBytes i64
+	SecretHeaders[] Header
 }
 
 // Outcome reports completion or the reason Fetch failed. On completion,
@@ -674,6 +674,28 @@ fn loopbackHost(address text) -> bool {
 	return ok && (host == "127.0.0.1" || host == "localhost" || host == "[::1]")
 }
 
+fn privateClientRequest(request ClientRequest) -> bool {
+	return request.Authorization != "" || len(request.SecretHeaders) > 0
+}
+
+fn validSecretValue(value text) -> bool {
+	if value == "" || len(value) > 4096 || ! text.ValidUTF8(value) { return false}
+	if value[0] == ' ' || value[len(value) - 1] == ' ' { return false}
+	for var i = 0; i < len(value); i ++ {
+		if value[i] < 32 || value[i] == 127 { return false}
+	}
+	return true
+}
+
+fn validClientHeaderName(value text, redirects i64) -> bool {
+	if ! validHeaderName(value) { return false}
+	let name, ok = text.LowerASCII(value)
+	if ! ok || name == "host" || name == "content-length" || name == "transfer-encoding" ||
+	name == "connection" || name == "expect" || name == "authorization" ||
+	name == "proxy-authorization" || name == "cookie" { return false}
+	return redirects == 0 || name == "accept" || name == "content-type"
+}
+
 fn validClientRequest(request ClientRequest) -> bool {
 	if ! clientText(request.URL) || len(request.URL) > 4096 || ! supportedMethod(request.Method) { return false}
 	if ! text.HasPrefix(request.URL, "https://") && ! text.HasPrefix(request.URL, "http://") { return false}
@@ -683,15 +705,10 @@ fn validClientRequest(request ClientRequest) -> bool {
 	for end < len(address) && address[end] != '/' && address[end] != '?' && address[end] != '#' { end ++}
 	let host text = address[: end]
 	if host == "" || text.Index(host, "@") >= 0 { return false}
-	if request.Authorization != "" {
-		if request.MaxRedirects != 0 || len(request.Authorization) > 4096 ||
-		! text.ValidUTF8(request.Authorization) || len(request.Body) > 32768 { return false}
+	if privateClientRequest(request) {
+		if request.MaxRedirects != 0 || len(request.Body) > 32768 { return false}
 		if text.HasPrefix(request.URL, "http://") && ! loopbackHost(host) { return false}
-		// curl drops a blank header, which would send the request unsigned.
-		if request.Authorization[0] == ' ' || request.Authorization[len(request.Authorization) - 1] == ' ' { return false}
-		for var i = 0; i < len(request.Authorization); i ++ {
-			if request.Authorization[i] < 32 || request.Authorization[i] == 127 { return false}
-		}
+		if request.Authorization != "" && ! validSecretValue(request.Authorization) { return false}
 		for var i = 0; i < len(request.Body); i ++ { if request.Body[i] == 0 { return false}}
 	}
 	if request.TimeoutMS <= 0 || request.TimeoutMS > 300000 ||
@@ -701,16 +718,18 @@ fn validClientRequest(request ClientRequest) -> bool {
 	if ! mayFollow && request.MaxRedirects != 0 { return false}
 	if mayFollow && len(request.Body) != 0 { return false}
 	if len(request.Body) > 1048576 || request.MaxResponseBytes < 0 ||
-	request.MaxResponseBytes > 1048573 || len(request.Headers) > 32 { return false}
+	request.MaxResponseBytes > 1048573 || len(request.Headers) > 32 - len(request.SecretHeaders) { return false}
 	for var i = 0; i < len(request.Headers); i ++ {
 		let header Header = request.Headers[i]
-		if ! validHeaderName(header.Name) || len(header.Value) > 1024 || ! clientText(header.Value) ||
+		if ! validClientHeaderName(header.Name, request.MaxRedirects) || len(header.Value) > 1024 || ! clientText(header.Value) ||
 		trimHeaderWhitespace(header.Value) == "" { return false}
-		let name, ok = text.LowerASCII(header.Name)
-		if ! ok || name == "host" || name == "content-length" || name == "transfer-encoding" ||
-		name == "connection" || name == "expect" || name == "authorization" ||
-		name == "proxy-authorization" || name == "cookie" { return false}
-		if request.MaxRedirects > 0 && name != "accept" && name != "content-type" { return false}
+	}
+	for var i = 0; i < len(request.SecretHeaders); i ++ {
+		let header Header = request.SecretHeaders[i]
+		if ! validClientHeaderName(header.Name, request.MaxRedirects) || ! validSecretValue(header.Value) { return false}
+		for var j = 0; j < len(request.Headers); j ++ {
+			if equalHeaderName(request.Headers[j].Name, header.Name) { return false}
+		}
 	}
 	return true
 }
@@ -730,7 +749,7 @@ fn clientArguments(request ClientRequest) -> [] text {
 		"--noproxy", "*", "--proto", "=http,https", "--proto-redir", redirectProtocols,
 		"--request", request.Method, "--connect-timeout", seconds(request.ConnectMS),
 		"--max-time", seconds(request.TimeoutMS)}
-	if request.Authorization == "" {
+	if ! privateClientRequest(request) {
 		items = append(items, "--location")
 		items = append(items, "--max-redirs")
 		items = append(items, text.FormatInt(request.MaxRedirects))
@@ -751,7 +770,7 @@ fn clientArguments(request ClientRequest) -> [] text {
 		items = append(items, "--header")
 		items = append(items, header.Name + ": " + header.Value)
 	}
-	if request.Authorization == "" && len(request.Body) > 0 {
+	if ! privateClientRequest(request) && len(request.Body) > 0 {
 		items = append(items, "--data-binary")
 		items = append(items, "@-")
 	}
@@ -776,9 +795,18 @@ fn configValue(prefix mut []byte, value[] byte) -> [] byte {
 }
 
 fn clientInput(request ClientRequest) -> [] byte {
-	if request.Authorization == "" { return request.Body}
-	var output[] byte = [] byte("header = \"Authorization: ")
-	output = configValue(mut output, [] byte(request.Authorization))
+	if ! privateClientRequest(request) { return request.Body}
+	var output[] byte = [] byte {}
+	if request.Authorization != "" {
+		output = [] byte("header = \"Authorization: ")
+		output = configValue(mut output, [] byte(request.Authorization))
+	}
+	for var i = 0; i < len(request.SecretHeaders); i ++ {
+		let header Header = request.SecretHeaders[i]
+		let prefix text = "header = \"" + header.Name + ": "
+		for var j = 0; j < len(prefix); j ++ { output = append(output, prefix[j])}
+		output = configValue(mut output, [] byte(header.Value))
+	}
 	if len(request.Body) > 0 {
 		let prefix text = "data-raw = \""
 		for var i = 0; i < len(prefix); i ++ { output = append(output, prefix[i])}

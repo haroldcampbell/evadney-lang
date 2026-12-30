@@ -69,3 +69,23 @@ fn TestM88Case8810NilJSON() {
 	fixture_support.Run([] text { "check", "fixed.ev"}, 0)
 	fixture_support.Run([] text { "build", "-o", "fixed.evb", "fixed.ev"}, 0)
 }
+
+// M93 chapters link these, because an example in a chapter can't show a
+// program that stops with a runtime error.
+fn stops(declarations text, statements text, message text) {
+	fixture_support.WriteText("stops.ev", "module main\n" + declarations + "\nfn main() -> i32 {\n" + statements + "\nreturn 0\n}\n")
+	fixture_support.Run([] text { "build", "-o", "stops.evb", "stops.ev"}, 0)
+	fixture_support.RequireText(fixture_support.Run([] text { "run", "stops.evb"}, 2).Stderr, message)
+	test.Assert(fs.Remove("stops.evb") == fs.Status.Ok)
+}
+fn TestM93Case9320UnsetMap() {
+	stops("", "var m map[text]i32\nlet n = m[\"a\"]", "runtime: value is not indexable")
+	stops("", "var m map[text]i32\nlet n, found = m[\"a\"]", "runtime: value is not indexable")
+	stops("", "var m map[text]i32\nm[\"a\"] = 1", "runtime: value is not indexable")
+}
+fn TestM93Case9320NegativeLength() {
+	stops("", "let n i64 = -1\nlet items = make([]i32, n)", "runtime: negative length")
+}
+fn TestM93Case9320GenericNilPointer() {
+	stops("fn first<T>() -> T {\nlet items = make([]T, 1)\nreturn items[0]\n}", "let p = first<*i32>()\nlet n = *p", "runtime: cannot dereference value")
+}

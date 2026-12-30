@@ -1,0 +1,184 @@
+module m89ClearNames
+use std.fs
+use std.test
+use std.text
+use fixture_support
+
+// M89: a name means one thing. Catalog: specs/milestones-planned/m89-clear-names.
+
+fn typeNames() -> [] text {
+	return[] text { "i8", "i16", "i32", "i64", "u8", "byte", "u16", "u32", "u64", "bool", "text", "char", "interface", "Integer"}
+}
+
+fn onlyMain() -> text { return "fn main() -> i32 { return 0 }\n"}
+
+// refusedAt requires check and build of target to report one error, the same
+// for both (case 8912), at this place (NAME-07).
+fn refusedAt(target text, wanted text) {
+	let commands[] text = [] text { "check", "build"}
+	for var index = 0; index < len(commands); index ++ {
+		let result test.CommandResult = test.RunEv([] text { commands[index], target})
+		fixture_support.Require(result.ExitStatus == 1, commands[index] + " accepted; wanted " + wanted)
+		fixture_support.Require(text.HasSuffix(result.Stderr, wanted + "\n") && ! raw.TextContains(result.Stderr[: len(result.Stderr) - 1], "\n"), "wanted " + wanted + "\ngot " + result.Stderr)
+	}
+}
+
+// refused checks one file. place is LINE:COLUMN of the refused name.
+fn refused(source text, place text, message text) {
+	fixture_support.WriteText("refused.ev", "module main\n" + source)
+	refusedAt("refused.ev", "refused.ev:" + place + ": EV102: " + message)
+}
+
+fn prints(target text, wanted text) {
+	fixture_support.Run([] text { "check", target}, 0)
+	fixture_support.Run([] text { "build", "-o", "prints.evb", target}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", "prints.evb"}, 0)
+	fixture_support.Require(ran.Stdout == wanted + "\n0\n", target + ":\n" + ran.Stdout)
+	test.Assert(raw.Remove("prints.evb"))
+}
+
+fn printsSource(source text, wanted text) {
+	fixture_support.WriteText("prints.ev", "module main\n" + source)
+	prints("prints.ev", wanted)
+}
+
+fn builtInType(name text) -> text { return name + " is a built-in type; choose another name"}
+fn builtInParameter(name text) -> text { return name + " is a built-in type; a type parameter needs a new name, such as T"}
+fn takenParameter(name text) -> text { return name + " is already a type in this package; a type parameter needs a new name, such as T"}
+fn builtInFunction(name text) -> text { return name + " is a built-in function; choose another name"}
+fn genericResult() -> text { return "Result<T, E> is built in; a type named Result can't have type parameters"}
+
+fn TestM89Case8901RecordNames() {
+	let names[] text = typeNames()
+	for var index = 0; index < len(names); index ++ {
+		refused("type " + names[index] + " struct { A i64 }\n" + onlyMain(), "2:6", builtInType(names[index]))
+	}
+}
+
+fn TestM89Case8902ParameterNames() {
+	let names[] text = [] text { typeNames()..., "Result"}
+	for var index = 0; index < len(names); index ++ {
+		refused("type Box<" + names[index] + "> struct { V " + names[index] + " }\n" + onlyMain(), "2:10", builtInParameter(names[index]))
+	}
+}
+
+fn TestM89Case8903OtherDeclarations() {
+	refused("alias type text = []i64\n" + onlyMain(), "2:12", builtInType("text"))
+	refused("type text i64\n" + onlyMain(), "2:6", builtInType("text"))
+	refused("constraint bool = i64 | text\n" + onlyMain(), "2:12", builtInType("bool"))
+	refused("type bool enum { Yes No }\n" + onlyMain(), "2:6", builtInType("bool"))
+	refused("type i64 enum { Some(n u8) No }\n" + onlyMain(), "2:6", builtInType("i64"))
+	refused("constraint Result = i64 | text\n" + onlyMain(), "2:12", builtInType("Result"))
+}
+
+fn TestM89Case8904PackageTypeParameters() {
+	let post text = "type Post struct { Id i64 }\n"
+	refused(post + "type Box<Post> struct { V Post }\n" + onlyMain(), "3:10", takenParameter("Post"))
+	refused(post + "type E<Post> enum { Some(v Post) No }\n" + onlyMain(), "3:8", takenParameter("Post"))
+	refused(post + "fn same<Post>(x Post) -> Post { return x }\n" + onlyMain(), "3:9", takenParameter("Post"))
+	refused(post + "alias type List<Post> = []Post\n" + onlyMain(), "3:17", takenParameter("Post"))
+	refused("type Kind enum { A B }\nfn same<Kind>(x Kind) -> Kind { return x }\n" + onlyMain(), "3:9", takenParameter("Kind"))
+	refused("type Id i64\nfn same<T, Id>(x T, y Id) -> T { return x }\n" + onlyMain(), "3:12", takenParameter("Id"))
+}
+
+fn TestM89Case8905ConstraintAndOwnName() {
+	refused("constraint Num = i64 | u8\ntype Box<Num> struct { V Num }\n" + onlyMain(), "3:10", takenParameter("Num"))
+	refused("type Box<Box> struct { V Box }\n" + onlyMain(), "2:10", takenParameter("Box"))
+}
+
+// Case 8906: the type and the parameter are in different files, and the file
+// that is read first changes.
+fn TestM89Case8906EitherFileOrder() {
+	test.Assert(fs.MakeDirectories("parameterFirst/shapes") == fs.Status.Ok)
+	test.Assert(fs.MakeDirectories("typeFirst/shapes") == fs.Status.Ok)
+	let parameter text = "module shapes\nfn F<T>(x T) -> T { return x }\n"
+	let declared text = "module shapes\ntype T struct { A i64 }\n"
+	let user text = "module main\nuse shapes\nfn main() -> i32 { return 0 }\n"
+	fixture_support.WriteText("parameterFirst/shapes/a.ev", parameter)
+	fixture_support.WriteText("parameterFirst/shapes/b.ev", declared)
+	fixture_support.WriteText("parameterFirst/main.ev", user)
+	fixture_support.WriteText("typeFirst/shapes/a.ev", declared)
+	fixture_support.WriteText("typeFirst/shapes/b.ev", parameter)
+	fixture_support.WriteText("typeFirst/main.ev", user)
+	refusedAt("parameterFirst/main.ev", "parameterFirst/shapes/a.ev:2:6: EV102: " + takenParameter("T"))
+	refusedAt("typeFirst/main.ev", "typeFirst/shapes/b.ev:2:6: EV102: " + takenParameter("T"))
+}
+
+fn TestM89Case8907MacroParameter() {
+	refused("macro M<i64>(x i64) -> i64 { return x }\n" + onlyMain(), "2:9", builtInParameter("i64"))
+}
+
+fn TestM89Case8908OwnResult() {
+	printsSource("use std.cli\ntype Result struct { Code i64 }\n" +
+	"fn parse() -> Result<i64, text> { return Ok(2) }\n" +
+	"fn main() -> i32 { let own = Result{Code: 1}\nvar v i64 = 0\nmatch parse() {\nOk(n) { v = n }\nErr(m) { cli.Out(m) }\ndefault {}\n}\ncli.Out($\"${own.Code} ${v}\\n\")\nreturn 0 }\n", "1 2")
+	printsSource("use std.cli\ntype Result i64\nfn main() -> i32 { cli.Out($\"${Result(3)}\\n\")\nreturn 0 }\n", "3")
+}
+
+fn TestM89Case8909ResultWithParameters() {
+	refused("type Result<A, B> struct { X A Y B }\n" + onlyMain(), "2:6", genericResult())
+	refused("type Result<A> enum { Some(v A) No }\n" + onlyMain(), "2:6", genericResult())
+	refused("alias type Result<A> = []A\n" + onlyMain(), "2:12", genericResult())
+}
+
+fn TestM89Case8910ImportedNames() {
+	test.Assert(fs.MakeDirectories("imported/geo") == fs.Status.Ok)
+	fixture_support.WriteText("imported/geo/geo.ev", "module geo\ntype Circle struct { R i64 }\n")
+	fixture_support.WriteText("imported/main.ev", "module main\nuse std.cli\nuse geo\ntype Box<Circle> struct { V Circle }\n" +
+	"fn main() -> i32 { let b = Box<i64>{V: geo.Circle{R: 4}.R}\ncli.Out($\"${b.V}\\n\")\nreturn 0 }\n")
+	prints("imported/main.ev", "4")
+}
+
+fn TestM89Case8911OtherNames() {
+	printsSource("use std.cli\ntype Circle struct { R i64 }\ntype Shape enum { Circle(c Circle) Dot }\n" +
+	"type Row struct { text text }\n" +
+	"fn main() -> i32 { let text = \"a\"\nlet s = Shape.Circle(Circle{R: 1})\nlet r = Row{text: text}\ncli.Out(r.text + \"\\n\")\nreturn 0 }\n", "a")
+}
+
+// Case 8912: check and build agree, over two files of one package as well.
+fn TestM89Case8912CheckAndBuildAgree() {
+	test.Assert(fs.MakeDirectories("agree/shapes") == fs.Status.Ok)
+	fixture_support.WriteText("agree/shapes/a.ev", "module shapes\nfn len(n i64) -> i64 { return n }\n")
+	fixture_support.WriteText("agree/main.ev", "module main\nuse shapes\nfn main() -> i32 { return 0 }\n")
+	refusedAt("agree/main.ev", "agree/shapes/a.ev:2:4: EV102: " + builtInFunction("len"))
+}
+
+fn withFunction(name text) -> text {
+	return "use std.cli\nfn " + name + "(n i64) -> i64 { return n + 100 }\nfn main() -> i32 { cli.Out($\"${" + name + "(1)}\\n\")\nreturn 0 }\n"
+}
+
+fn TestM89Case8913FunctionNamedAsType() {
+	let names[] text = [] text { typeNames()..., "Result"}
+	for var index = 0; index < len(names); index ++ {
+		if names[index] == "interface" { continue}
+		refused(withFunction(names[index]), "3:4", builtInType(names[index]))
+	}
+	refused("macro i64(x i64) -> i64 { return x }\n" + onlyMain(), "2:7", builtInType("i64"))
+}
+
+// The program has no std.cli, whose Err is found without cli until S02.
+fn returnsFromOwn(name text) {
+	fixture_support.WriteText("own.ev", "module main\nfn " + name + "(n i64) -> i64 { return n + 100 }\nfn main() -> i32 { return i32(" + name + "(1)) }\n")
+	fixture_support.Run([] text { "check", "own.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "own.evb", "own.ev"}, 0)
+	let ran test.CommandResult = fixture_support.Run([] text { "run", "own.evb"}, 0)
+	test.Assert(raw.Remove("own.evb"))
+	fixture_support.Require(ran.Stdout == "101\n", name + ":\n" + ran.Stdout)
+}
+
+fn TestM89Case8914BuiltInFunctions() {
+	let names[] text = [] text { "cap", "copy", "delete", "new", "splice"}
+	for var index = 0; index < len(names); index ++ {
+		refused(withFunction(names[index]), "3:4", builtInFunction(names[index]))
+	}
+	returnsFromOwn("Ok")
+	returnsFromOwn("Err")
+}
+
+fn TestM89Case8915CallsThatFailed() {
+	let names[] text = [] text { "len", "make", "append", "typeName"}
+	for var index = 0; index < len(names); index ++ {
+		refused(withFunction(names[index]), "3:4", builtInFunction(names[index]))
+	}
+	refused("macro len(x i64) -> i64 { return x }\n" + onlyMain(), "2:7", builtInFunction("len"))
+}

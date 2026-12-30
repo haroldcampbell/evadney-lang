@@ -175,12 +175,13 @@ fn TestM78Case7832Dependents() {
 }
 
 // Case 7850: Result keeps its own rules, and a program may still declare
-// the names itself.
+// the name itself, without type parameters (M89).
 fn TestM78Case7850Result() {
 	body("let r Result<i32, text> = Ok(1)\nmatch r { Ok(_) {} }", "EV102: match must handle both Ok and Err")
 	body("let r Result<i32, text> = Ok(1)\nmatch r { Ok {} Err(_) {} }", "EV102: Ok carries one value; write Ok(name) or Ok(_)")
-	fixture_support.WriteText("own.ev", "module main\ntype Result<T> enum { None Some(value T) }\nfn main() -> i32 { let r = Result.Some(4) match r { Some(v) { return v } None { return 0 } } }\n")
+	fixture_support.WriteText("own.ev", "module main\ntype Result enum { None Some(value i32) }\nfn main() -> i32 { let r = Result.Some(4) match r { Some(v) { return v } None { return 0 } } }\n")
 	fixture_support.Run([] text { "check", "own.ev"}, 0)
+	declares("type Result<T> enum { None Some(value T) }", "EV102: Result<T, E> is built in; a type named Result can't have type parameters")
 }
 
 // Case 7833: snapshots show type parameters and constraints, and json-v1

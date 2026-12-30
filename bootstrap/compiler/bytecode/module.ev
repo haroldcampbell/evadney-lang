@@ -2762,7 +2762,7 @@ fn convertInteger(e mut Emitter, start i64, width i64, source text, value i64, t
 }
 
 fn convertKind(e mut Emitter, start i64, wanted text, source text, value i64, target i64) -> bool {
-	if wanted == source || frontend.Widens(typeName(wanted), typeName(source)) {
+	if wanted == source || frontend.Widens(kindTypeName(wanted), kindTypeName(source)) {
 		if value != target { emit(mut e, 3, target, value, 0)}
 		return true
 	}
@@ -2773,8 +2773,8 @@ fn convertKind(e mut Emitter, start i64, wanted text, source text, value i64, ta
 	return true
 }
 
-// typeName is an integer kind's type.
-fn typeName(kind text) -> text {
+// kindTypeName is an integer kind's type.
+fn kindTypeName(kind text) -> text {
 	if kind == "int" { return "i64"}
 	return kind
 }

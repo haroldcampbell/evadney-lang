@@ -197,7 +197,7 @@ fn TestM70Case7023ElementPlaces() {
 }
 
 fn TestM70Case7024StoredRecords() {
-	expectValues("fn copy(c Counter) -> Counter { return c }\nfn main() -> i32 { var a = Counter{N: 3}; var b = a; var s = State{Inner: a}; var list = [] Counter{a}; list = append(list, a); var d = copy(a); b.N ++; s.Inner.N ++; list[0].N ++; list[1].N ++; d.N ++; if a.N != 3 { return 1 }; return i32(b.N + s.Inner.N + list[0].N + list[1].N + d.N - 20) }")
+	expectValues("fn same(c Counter) -> Counter { return c }\nfn main() -> i32 { var a = Counter{N: 3}; var b = a; var s = State{Inner: a}; var list = [] Counter{a}; list = append(list, a); var d = same(a); b.N ++; s.Inner.N ++; list[0].N ++; list[1].N ++; d.N ++; if a.N != 3 { return 1 }; return i32(b.N + s.Inner.N + list[0].N + list[1].N + d.N - 20) }")
 }
 
 fn TestM70Case7025SharedCollections() {

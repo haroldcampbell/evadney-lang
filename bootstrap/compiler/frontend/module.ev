@@ -2904,6 +2904,7 @@ fn declarationFailure(program FrontProgram, quiet bool) -> i64 {
 }
 
 fn checkDeclarationsWith(program mut FrontProgram, requireEntry bool, testing bool, quiet bool) -> i64 {
+	if ! checkDeclaredNames(mut program) { return declarationFailure(program, quiet)}
 	var declarations map[text] bool = make(map[text] bool)
 	for var unitIndex = 0; unitIndex < len(program.Units); unitIndex ++ {
 		let unit UnitInfo = program.Units[unitIndex]

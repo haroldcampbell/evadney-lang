@@ -1,0 +1,108 @@
+module compiler.frontend
+
+// A new type, type parameter or function can't reuse a built-in name, and a
+// type parameter can't reuse the name of a type in its package (M89 S01). The
+// check runs once every file is loaded, so the order of the files doesn't
+// matter.
+fn checkDeclaredNames(program mut FrontProgram) -> bool {
+	let types map[text] bool = declaredTypeNames(mut program)
+	for var index = 0; index < len(program.Units) && ! program.Failed; index ++ {
+		let unit UnitInfo = program.Units[index]
+		checkTypeNames(mut program, unit, types)
+		checkFunctionNames(mut program, unit, types)
+	}
+	return !program.Failed
+}
+
+// declaredTypeNames holds the type, alias and constraint names of every
+// package, keyed by NominalTypeKey.
+fn declaredTypeNames(program mut FrontProgram) -> map[text] bool {
+	let names map[text] bool = make(map[text] bool)
+	for var unitIndex = 0; unitIndex < len(program.Units); unitIndex ++ {
+		let unit UnitInfo = program.Units[unitIndex]
+		for var index = 0; index < len(unit.Records); index ++ {
+			names[NominalTypeKey(mut program, unit.Records[index].Path, unit.Records[index].Module, unit.Records[index].Name)] = true
+		}
+		for var index = 0; index < len(unit.Enums); index ++ {
+			names[NominalTypeKey(mut program, unit.Enums[index].Path, unit.Enums[index].Module, unit.Enums[index].Name)] = true
+		}
+		for var index = 0; index < len(unit.Aliases); index ++ {
+			names[NominalTypeKey(mut program, unit.Aliases[index].Path, unit.Aliases[index].Module, unit.Aliases[index].Name)] = true
+		}
+		for var index = 0; index < len(unit.Constraints); index ++ {
+			names[NominalTypeKey(mut program, unit.Constraints[index].Path, unit.Constraints[index].Module, unit.Constraints[index].Name)] = true
+		}
+	}
+	return names
+}
+
+fn builtInTypeName(name text) -> bool {
+	return textMember([] text { "i8", "i16", "i32", "i64", "u8", "byte", "u16", "u32", "u64", "bool", "text", "char", "interface", "Integer", "Result"}, name)
+}
+
+fn builtInFunctionName(name text) -> bool {
+	return textMember([] text { "len", "cap", "make", "append", "copy", "delete", "new", "typeName", "splice"}, name)
+}
+
+fn checkTypeNames(program mut FrontProgram, unit UnitInfo, types map[text] bool) {
+	for var index = 0; index < len(unit.Records); index ++ {
+		let declared RecordInfo = unit.Records[index]
+		checkTypeName(mut program, unit, declared.Name, declared.NameStart, declared.NameEnd, declared.Parameters)
+		checkParameterNames(mut program, unit, declared.Module, declared.Parameters, types)
+	}
+	for var index = 0; index < len(unit.Enums); index ++ {
+		let declared EnumInfo = unit.Enums[index]
+		checkTypeName(mut program, unit, declared.Name, declared.NameStart, declared.NameEnd, declared.Parameters)
+	}
+	for var index = 0; index < len(unit.Aliases); index ++ {
+		let declared AliasInfo = unit.Aliases[index]
+		checkTypeName(mut program, unit, declared.Name, declared.NameStart, declared.NameEnd, declared.Parameters)
+		checkParameterNames(mut program, unit, declared.Module, declared.Parameters, types)
+	}
+	for var index = 0; index < len(unit.Constraints); index ++ {
+		let declared ConstraintInfo = unit.Constraints[index]
+		if builtInTypeName(declared.Name) {
+			reject(mut program, unit.Path, unit.Source, declared.NameStart, declared.NameEnd, "EV102", declared.Name + " is a built-in type; choose another name", "resolver")
+		}
+	}
+}
+
+// A package may have its own Result, without type parameters.
+fn checkTypeName(program mut FrontProgram, unit UnitInfo, name text, start i64, end i64, parameters[] TypeParameterInfo) {
+	if ! builtInTypeName(name) || (name == "Result" && len(parameters) == 0) { return}
+	var message text = name + " is a built-in type; choose another name"
+	if name == "Result" { message = "Result<T, E> is built in; a type named Result can't have type parameters"}
+	reject(mut program, unit.Path, unit.Source, start, end, "EV102", message, "resolver")
+}
+
+fn checkParameterNames(program mut FrontProgram, unit UnitInfo, module text, parameters[] TypeParameterInfo, types map[text] bool) {
+	for var index = 0; index < len(parameters); index ++ {
+		let name text = parameters[index].Name
+		var message text = ""
+		if builtInTypeName(name) {
+			message = name + " is a built-in type"
+		} else if types[NominalTypeKey(mut program, unit.Path, module, name)]{
+			message = name + " is already a type in this package"
+		}
+		if message == "" { continue}
+		let start i64 = parameters[index].Start
+		reject(mut program, unit.Path, unit.Source, start, start + len(name), "EV102", message + "; a type parameter needs a new name, such as T", "resolver")
+	}
+}
+
+// A package may have its own Ok and Err, which callers write with its name.
+fn checkFunctionNames(program mut FrontProgram, unit UnitInfo, types map[text] bool) {
+	for var index = 0; index < len(unit.Functions); index ++ {
+		let declared FunctionInfo = unit.Functions[index]
+		var message text = ""
+		if builtInTypeName(declared.Name) {
+			message = declared.Name + " is a built-in type; choose another name"
+		} else if builtInFunctionName(declared.Name) {
+			message = declared.Name + " is a built-in function; choose another name"
+		}
+		if message != "" {
+			reject(mut program, unit.Path, unit.Source, declared.NameStart, declared.NameEnd, "EV102", message, "resolver")
+		}
+		checkParameterNames(mut program, unit, declared.Module, declared.TypeParameters, types)
+	}
+}

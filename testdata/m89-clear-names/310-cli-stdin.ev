@@ -3,7 +3,7 @@ use std.cli
 
 fn main() -> i32 {
 	let data, ok = cli.In(4)
-	if !ok {
+	if ! ok {
 		if len(data) != 0 {
 			cli.Err("stdin returned partial data\n")
 			cli.Exit(2)

@@ -1,5 +1,5 @@
 module main
 use second
 
-fn Value() -> i32 { return 41 }
-fn main() -> i32 { return main.Value() }
+fn Value() -> i32 { return 41}
+fn main() -> i32 { return main.Value()}

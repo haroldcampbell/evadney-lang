@@ -2,4 +2,4 @@ module main
 use first
 use second
 
-fn main() -> i32 { return second.Value() }
+fn main() -> i32 { return second.Value()}

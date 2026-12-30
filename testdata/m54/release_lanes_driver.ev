@@ -1,10 +1,14 @@
 module main
 use stdlib.cli
+use stdlib.authority
+use stdlib.process
+use stdlib.trace
 use tooling.localrunner
 use tooling.verify
 
 // M54 S03 driver. Build it against the toolchain sources and run it with
 // process.exec granted:
+//   limits ROOT PREFIX EMPTY_EVIDENCE DRIVER_ARTIFACT
 //   plan
 //   lanes ROOT PREFIX EVIDENCE SUITE LANES ISOLATED_CSV|-
 
@@ -21,7 +25,7 @@ fn job(id text) -> localrunner.Job{
 }
 
 fn accepts(slots i64) -> bool {
-	let plan, problem = localrunner.PlanJobs([] localrunner.Job{ job("only")}, slots)
+	let plan, problem = localrunner.PlanJobs(mut []localrunner.Job{ job("only")}, slots)
 	return problem == "" && plan.Slots == slots
 }
 
@@ -30,6 +34,18 @@ fn planChecks() -> bool {
 	passed = check("plan-caps-reject-0-65", !accepts(0) && ! accepts(65)) && passed
 	passed = check("auto-lanes", localrunner.AutoLanes(12) == 8 && localrunner.AutoLanes(4) == 2 &&
 	localrunner.AutoLanes(2) == 1 && localrunner.AutoLanes(1) == 1 && localrunner.AutoLanes(64) == 8) && passed
+	var jobs[] localrunner.Job = [] localrunner.Job{}
+	for var index = 0; index < 999; index ++ { jobs = append(jobs, job("job-" + raw.Decimal(index)))}
+	let start i64 = raw.MonotonicMillis()
+	let large, largeProblem = localrunner.PlanJobs(mut jobs, 1)
+	cli.Out("plan-999 elapsedMs=" + raw.Decimal(raw.MonotonicMillis() - start) + "\n")
+	passed = check("plan-999", largeProblem == "" && len(large.Jobs) == 999) && passed
+	for var index = 999; index < 1024; index ++ { jobs = append(jobs, job("job-" + raw.Decimal(index)))}
+	let full, fullProblem = localrunner.PlanJobs(mut jobs, 1)
+	passed = check("plan-1024", fullProblem == "" && len(full.Jobs) == 1024) && passed
+	jobs = append(jobs, job("extra"))
+	let _, over = localrunner.PlanJobs(mut jobs, 1)
+	passed = check("plan-refuses-1025", over == "plan must contain between 1 and 1024 jobs") && passed
 	let durations map[text] i64 = make(map[text] i64)
 	let recorded map[text] bool = make(map[text] bool)
 	let none[] text = localrunner.OrderByDuration([] text { "c_test.ev", "a_test.ev", "b_test.ev"}, durations, recorded)
@@ -53,8 +69,51 @@ fn count(value text) -> i64 {
 	return parsed
 }
 
+// Exercise the same file split, runner and merge used by qualification.
+fn fileLimits(root text, prefix text, evidencePath text, driver text) -> bool {
+	let target text = evidencePath + "/target"
+	if ! raw.Mkdir(target) { return false}
+	let suite verify.ReleaseJob = verify.ReleaseJob{ Name: "regression-suite", Executable: prefix + "/bin/ev",
+		Arguments: [] text { "test", target}, TimeoutMS: 60000}
+	let evidence verify.Evidence = verify.Evidence{ Root: evidencePath, Lanes: 1, MemoryFloor: 1}
+	var expected text = ""
+	for var index = 1; index <= 1000; index ++ {
+		let digits text = raw.Decimal(index + 10000)[1:]
+		let name text = "sample" + digits + "_test.ev"
+		if ! raw.AtomicWrite(target + "/" + name, [] byte("module sample\nuse std.test\nfn TestSmall() { test.Assert(true)}\n")) { return false}
+		if index == 100 {
+			let split, planned = verify.RegressionFileJobs(suite, evidencePath, [] text {}, "")
+			if ! planned || len(split.ByPath) != 100 || split.ByPath[98].Name != "regression-suite-099" ||
+			split.ByPath[99].Name != "regression-suite-100" { return false}
+			if ! verify.RunReleaseJobs(root, evidence, mut split.Schedule, false) ||
+			! verify.MergeRegressionEvidence(evidence, suite, split.ByPath) { return false}
+		}
+		if index <= 100 { expected += "PASS sample/" + name + ":TestSmall\n"}
+	}
+	let merged, read = raw.ReadText(evidencePath + "/regression-suite.stdout", 1048576)
+	if ! check("100-merged-in-path-order", read && merged == expected + "100 tests, 0 failures\n") { return false}
+	let grant, granted = authority.Request(trace.SystemScope.ProcessExec)
+	if ! granted { return false}
+	let refused process.Result = process.Run(grant, process.Request{ Executable: suite.Executable, Directory: root,
+		Args: [] text { "run", driver, "--", "over-limit", target, evidencePath}, TimeoutMS: 10000,
+		Stderr: process.StreamMode.Capture, StderrBytes: 4096})
+	return check("1000-files-refused", refused.Outcome == process.Outcome.Exited && refused.ExitCode == 1 &&
+	text(refused.Stderr) == "verify: regression target must hold between 1 and 999 test files\n")
+}
+
 fn main() -> i32 {
 	let args[] text = cli.Args()
+	if len(args) == 3 && args[0] == "over-limit" {
+		let _, prepared = verify.RegressionFileJobs(verify.ReleaseJob{ Arguments: [] text { args[1]}}, args[2], [] text {}, "")
+		if prepared { return 0}
+		cli.Exit(1)
+		return 1
+	}
+	if len(args) == 5 && args[0] == "limits" {
+		if fileLimits(args[1], args[2], args[3], args[4]) { return 0}
+		cli.Exit(1)
+		return 1
+	}
 	if len(args) == 1 && args[0] == "plan" {
 		if planChecks() { return 0}
 		cli.Exit(1)
@@ -82,7 +141,7 @@ fn main() -> i32 {
 		Arguments: [] text { "test", "--fixtures", root + "/testdata", args[4]}}
 	let files, prepared = verify.RegressionFileJobs(suite, args[3] + "/scratch", isolated, evidence.Durations)
 	if ! prepared { return 1}
-	if ! verify.RunReleaseJobs(root, evidence, files.Schedule, true) ||
+	if ! verify.RunReleaseJobs(root, evidence, mut files.Schedule, true) ||
 	! verify.MergeRegressionEvidence(evidence, suite, files.ByPath) || ! verify.RecordDurations(evidence, files) {
 		cli.Exit(1)
 		return 1

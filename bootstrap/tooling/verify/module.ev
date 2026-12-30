@@ -555,8 +555,9 @@ fn readDurations(path text) -> (map[text] i64, map[text] bool) {
 	return durations, recorded
 }
 
-fn twoDigits(value i64) -> text {
-	if value < 10 { return "0" + raw.Decimal(value)}
+fn threeDigits(value i64) -> text {
+	if value < 10 { return "00" + raw.Decimal(value)}
+	if value < 100 { return "0" + raw.Decimal(value)}
 	return raw.Decimal(value)
 }
 
@@ -566,12 +567,12 @@ fn RegressionFileJobs(job ReleaseJob, scratch text, isolated[] text, durationsPa
 	var result FileJobs = FileJobs{ ByPath: [] ReleaseJob{}, Files: [] text {}, Schedule: [] ReleaseJob{}}
 	let target text = job.Arguments[len(job.Arguments) - 1]
 	let found[] text = raw.SortText(common.SourceFiles(target, "_test"))
-	if len(found) == 0 || len(found) > 99 { return result, failure("regression target must hold between 1 and 99 test files")}
+	if len(found) == 0 || len(found) > 999 { return result, failure("regression target must hold between 1 and 999 test files")}
 	let byFile map[text] ReleaseJob = make(map[text] ReleaseJob)
 	for var index = 0; index < len(found); index ++ {
 		let relative, within = raw.PathRelative(target, found[index])
 		if ! within { return result, failure("test file " + found[index] + " is outside " + target)}
-		let name text = job.Name + "-" + twoDigits(index + 1)
+		let name text = job.Name + "-" + threeDigits(index + 1)
 		let lane text = scratch + "/lanes/" + name
 		if ! raw.MkdirAll(lane + "/home", 448) || ! raw.MkdirAll(lane + "/tmp", 448) { return result, failure("could not create lane scratch for " + relative)}
 		var arguments[] text = copyEnvironment(job.Arguments[: len(job.Arguments) - 1])

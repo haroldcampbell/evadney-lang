@@ -11,8 +11,9 @@ See [Install and use](README.md#install-and-use) for the current setup.
 - **Breaking:** an enum that isn't set has no variant. It used to equal the
   first one. If a program compares an unset enum with its first variant, set
   the variant explicitly: write `json.Value{ Kind: json.Kind.Invalid}`, not
-  `json.Value{}`. A `match` or `switch` on an enum that may be unset needs a
-  `default`.
+  `json.Value{}`. A `match` on an enum or `Result` that may be unset is `EV102`
+  without a `nil` or `default` arm, and a `switch` without a `default`. You can
+  also check `isNil` first.
 - **New:** `isNil(x)` tells a value that was never set from an explicit zero.
   A generic function can declare `var value T` and get the default of its type.
 - **New:** a function without a result can `return` early, as in

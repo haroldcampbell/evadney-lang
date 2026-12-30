@@ -21,7 +21,7 @@ Four of 15 chapters are written. Chapter numbers are fixed.
 | 7 | Functions | Calls, results, `mut` parameters, variadics, closures | Not written |
 | 8 | [Records and enums](08-records-and-enums.md) | Copying, equality, enums with data, `match` | Written; five rules fail until compiler bugs are fixed |
 | 9 | [Collections and pointers](09-collections-and-pointers.md) | Arrays, slices, maps, indexing, `append`, `?*T` | Written; twelve rules fail until compiler bugs are fixed |
-| 10 | [Generics](10-generics.md) | Aliases, type parameters, constraints, generic records | Written; ten rules fail until compiler bugs are fixed |
+| 10 | [Generics](10-generics.md) | Aliases, type parameters, constraints, generic records | Written; eleven rules fail until compiler bugs are fixed |
 | 11 | Errors and cleanup | `Result`, `?`, exceptions, `defer` | Not written |
 | 12 | Capabilities and limits | Scopes, work bounds, deadlines, tracing | Not written |
 | 13 | Macros | Quotation and expansion | Not written |

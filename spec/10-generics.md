@@ -1277,7 +1277,41 @@ fn main() -> i32 {
 
 ### constraints.overlap
 
-Undecided: Should two named constraints that share a type be allowed together? Today `First | Second` is accepted when both contain `i32`, and `i32` counts once.
+Named constraints that share a type can be combined. The shared type counts once.
+
+```ev reject EV102 line=11
+module main
+
+constraint Key = i32 | text
+
+constraint Flag = i32 | bool
+
+fn same<T: Key | Flag>(a T) -> T { return a }
+
+fn main() -> i32 {
+    let a i64 = 4
+    return i32(same(a))
+}
+```
+
+Why: Neither constraint contains `i64`.
+
+Fix: Convert the value, or add its type to a constraint.
+
+```ev run 4
+module main
+
+constraint Key = i32 | text
+
+constraint Flag = i32 | bool
+
+fn same<T: Key | Flag>(a T) -> T { return a }
+
+fn main() -> i32 {
+    if !same(true) || same("a") != "a" { return 0 }
+    return same(4)
+}
+```
 
 ### constraints.operations
 
@@ -1322,7 +1356,42 @@ fn main() -> i32 {
 
 ### constraints.different-operations
 
-Undecided: May a generic function use an operator that every member has with another meaning? Today `a + b` is refused for `T: i32 | text`, although both types have `+`.
+An operator that every allowed type has can be used, also when it means something else for each. With `T: i32 | text`, `+` adds numbers and joins text.
+
+```ev reject EV102 line=3
+module main
+
+fn subtract<T: i32 | text>(a T, b T) -> T { return a - b }
+
+fn main() -> i32 {
+    return 0
+}
+```
+
+Why: Text has no `-`.
+
+Fix: Use an operator that every type has, or leave out the types without it.
+
+```ev run 42
+module main
+
+fn add<T: i32 | text>(a T, b T) -> T { return a + b }
+
+fn twice<T: i32 | text>(a T) -> T {
+    var total = a
+    total += a
+    return total
+}
+
+fn less<T: i32 | text>(a T, b T) -> bool { return a < b }
+
+fn main() -> i32 {
+    if add<text>("hello ", "world") != "hello world" { return 0 }
+    if twice("ab") != "abab" || twice(4) != 8 { return 0 }
+    if !less("a", "b") || less(2, 1) { return 0 }
+    return add<i32>(40, 2)
+}
+```
 
 ### constraints.forwarding
 

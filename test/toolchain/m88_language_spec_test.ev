@@ -324,7 +324,11 @@ fn TestM95GenericConversionDiagnostics() {
 }
 
 fn memoryProgram(body text, limit text, status i32, output text) {
-	fixture_support.WriteText("memory.ev", "module main\nfn main() -> i32 {\n" + body + "\n}")
+	memorySource("module main\nfn main() -> i32 {\n" + body + "\n}", limit, status, output)
+}
+
+fn memorySource(source text, limit text, status i32, output text) {
+	fixture_support.WriteText("memory.ev", source)
 	fixture_support.Run([] text { "build", "-o", "memory.evb", "memory.ev"}, 0)
 	let result = test.RunEvWith(test.Command{ Args: [] text { "run", "memory.evb"}, Environment: [] text { "EV_MEMORY_LIMIT=" + limit}})
 	test.Assert(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == status)
@@ -342,4 +346,78 @@ fn TestM93Case9330MemoryLimit() {
 	memoryProgram(table, "1MiB", 2, "runtime: out of memory\n")
 	// The bounded check above fails on runners without a budget.
 	memoryProgram("var n i64 = 1000000000000\nlet a = make([]i64, n)\nreturn i32(len(a))", "1MiB", 2, "runtime: out of memory\n")
+}
+
+fn TestM95MemoryCollection() {
+	let program = "module main\ntype Node struct { Data []i64 }\n" +
+	"fn build() -> []Node { var nodes = []Node{}; for var i = 0; i < 40; i++ { nodes = append(nodes, Node{Data: make([]i64, 8192)}) }; return nodes }\n" +
+	"fn main() -> i32 { let kept = build(); var total i64 = 0; for var i = 0; i < 125; i++ { let waste = make([]i64, 8192); total += len(waste) }; return i32(total + len(kept)) }"
+	memorySource(program, "4MiB", 0, "1024040\n")
+	memorySource("module main\nfn waste() { let a = make([]byte, 1200000) }\nfn main() -> i32 { waste(); let b = make([]byte, 3200000); return i32(len(b)) }", "4MiB", 0, "3200000\n")
+}
+
+fn reviewProgram(source text, output text) {
+	fixture_support.WriteText("program.ev", source)
+	fixture_support.Run([] text { "check", "program.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "program.evb", "program.ev"}, 0)
+	test.Assert(fixture_support.Run([] text { "run", "program.evb"}, 0).Stdout == output)
+}
+
+fn TestM95ParenthesizedEnum() {
+	reviewProgram("module main\n" +
+	"type C enum<text> { Red: \"red\" Blue: \"blue\" }\n" +
+	"type R struct { Color C }\n" +
+	"type Box enum { Has(color C) }\n" +
+	"fn blue(c C) -> bool { return c == C.Blue }\n" +
+	"fn get() -> C { return (\"blue\") }\n" +
+	"fn result() -> Result<C, text> { return Ok((\"blue\")) }\n" +
+	"fn main() -> i32 {\n" +
+	" var c C = (\"blue\")\n" +
+	" if !blue(c) { return 1 }; c = (\"blue\")\n" +
+	" var p = []C{((\"blue\"))}\n" +
+	" if !blue(p[0]) { return 1 }; p[0] = (\"blue\"); p = append(p, (\"blue\"))\n" +
+	" var m = map[C]C{(\"blue\"): (\"blue\")}\n" +
+	" if !blue(m[C.Blue]) { return 1 }; m[C.Red] = (\"blue\")\n" +
+	" let r = R{Color: (\"blue\")}\n" +
+	" let f = fn(x C) -> bool { return blue(x) }\n" +
+	" if !blue(c) || !blue((\"blue\")) || !f((\"blue\")) || !blue(get()) || !blue(p[0]) || !blue(p[1]) || !blue(m[C.Red]) || !blue(r.Color) { return 1 }\n" +
+	" match Box.Has((\"blue\")) { Has(x) { if !blue(x) { return 1 } } }\n" +
+	" match result() { Ok(x) { if blue(x) { return 4 } } Err(e) { return 1 } nil { return 1 } }\n" +
+	" return 1\n" +
+	"}\n", "4\n")
+}
+
+fn TestM95GenericWidths() {
+	reviewProgram("module main\n" +
+	"fn d<T: i32 | byte>(x T, y i64) -> bool { return x < y }\n" +
+	"fn sum<T: i32 | byte>(xs []T, y i64) -> i64 { var n i64 = y; for var i = 0; i < len(xs); i++ { n = n + xs[i] }; return xs[0] + n }\n" +
+	"fn wide<T: i64 | i32>(x T, b byte) -> T { return b + x }\n" +
+	"fn below<T: byte | u32>(x T, y u64) -> bool { return x < y }\n" +
+	"fn main() -> i32 { let b byte = 3; let high u64 = 18446744073709551615; if below(b, high) && d(b, 4) && d(3, 4) && sum([]byte{3}, 5) == 11 && wide(1, b) == 4 { return 4 }; return 1 }\n", "4\n")
+}
+
+fn TestM95GenericWidthRejections() {
+	let good = "module main\nfn ok<T: byte | i32>(x T, y i64) -> i64 { return x + y }\nfn main() -> i32 { return 0 }"
+	diagnosticAndCorrection("module main\nfn bad<T: byte | u64>(x T, y i64) -> bool { return x < y }\nfn main() -> i32 { return 0 }", "EV102:", good)
+	diagnosticAndCorrection("module main\nfn bad<T: byte | i32>(x T, y i64) -> T { return x + y }\nfn main() -> i32 { return 0 }", "EV102:", good)
+}
+
+fn TestM95ConvertibleMembers() {
+	reviewProgram("module main\n" +
+	"type Id i64\n" +
+	"fn a<T: char | i32>(x T) -> i64 { return i64(x) }\n" +
+	"fn c<T: char>(x T) -> i64 { return i64(x) }\n" +
+	"fn id<T: Id | i32>(x T) -> i64 { return i64(x) }\n" +
+	"fn main() -> i32 { if id(Id(4)) != 4 || id(1) != 1 || c('a') != 97 { return 0 }; return i32(a('a')) + i32(a(1)) }\n", "98\n")
+}
+
+fn TestM95NonNumericConversionMember() {
+	diagnosticAndCorrection("module main\ntype Label text\nfn bad<T: Label | char>(x T) -> i64 { return i64(x) }\nfn main() -> i32 { return 0 }",
+	"EV102: cannot convert T to i64", "module main\nfn ok<T: char>(x T) -> i64 { return i64(x) }\nfn main() -> i32 { return 0 }")
+}
+
+fn TestM95RepeatedMemberIdentity() {
+	let good = "module main\ntype Id i64\nconstraint Ids = Id | i64\nfn main() -> i32 { return 0 }"
+	diagnosticAndCorrection("module main\nconstraint Bytes = byte | u8\nfn main() -> i32 { return 0 }", "EV102: repeated constraint member u8", good)
+	diagnosticAndCorrection("module main\nfn f<T: u8 | byte>(x T) -> T { return x }\nfn main() -> i32 { return 0 }", "EV102: repeated constraint member byte", good)
 }

@@ -215,3 +215,17 @@ fn TestM95LocalModuleScopes() {
 		prints("4")
 	}
 }
+
+fn TestM95NewTypeVisibility() {
+	write("app/shapes/one.ev", "module shapes\ntype point struct { X i32 }\ntype Point struct { X i32 }\n" +
+	"type color enum { Red }\ntype Color enum { Red }\ntype id i64\ntype Id i64\n" +
+	"fn Local() -> i32 { let a = new(point); let b = new(color); let c = new(id); return 4 }")
+	write("app/main.ev", "module main\nuse shapes\nfn main() -> i32 { let a = new(shapes.Point); let b = new(shapes.Color); let c = new(shapes.Id); return shapes.Local() }")
+	prints("4")
+	let names = [] text { "point", "color", "id"}
+	let messages = [] text { "private type", "private enum", "inaccessible type"}
+	for var i = 0; i < len(names); i ++ {
+		write("app/main.ev", "module main\nuse shapes\nfn main() -> i32 { let p = new(shapes." + names[i] + "); return 4 }")
+		refuses("app/main.ev:3:32: EV102: " + messages[i] + " shapes." + names[i])
+	}
+}

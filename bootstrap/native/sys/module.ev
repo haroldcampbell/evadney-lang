@@ -109,6 +109,18 @@ fn Unreserve(region i64, count i64) { native.Call2(function(11, "munmap"), regio
 // Reclaim lets the system take back the memory of a range no longer used.
 fn Reclaim(at i64, count i64) { native.Call3(function(12, "madvise"), at, native.Untag(count), native.Untag(5))}
 
+// PhysicalMemory returns the installed memory in bytes.
+fn PhysicalMemory() -> i64 {
+	let block i64 = Allocate(16)
+	let size i64 = word(block, 1)
+	native.StoreU64(size, 8)
+	let status i64 = number(native.Call5(function(123, "sysctlbyname"), "hw.memsize", block, size, native.Null(), native.Null()))
+	let bytes i64 = native.LoadU64(block)
+	Free(block)
+	if status != 0 { return 0}
+	return bytes
+}
+
 // PeakMemory is this process's peak resident size in bytes.
 fn PeakMemory() -> i64 {
 	let usage i64 = Allocate(160)

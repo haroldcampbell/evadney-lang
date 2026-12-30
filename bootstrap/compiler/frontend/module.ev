@@ -3303,6 +3303,16 @@ fn constraintMembersFor(context mut SemanticContext, spelling text, start i64, e
 	return constraintMembers(mut context.Program, context.Unit, spelling, make(map[text] bool), start, end)
 }
 
+// Only explicitly listed arms must be distinct. Named sets may overlap.
+fn repeatedMember(program mut FrontProgram, unit UnitInfo, listed map[text] bool, identity text, arm text, start i64, end i64) -> bool {
+	if listed[identity]{
+		reject(mut program, unit.Path, unit.Source, start, end, "EV102", "repeated constraint member " + arm, "checker")
+		return true
+	}
+	listed[identity] = true
+	return false
+}
+
 fn constraintMembers(program mut FrontProgram, unit UnitInfo, spelling text, visiting map[text] bool, start i64, end i64) -> [] text {
 	var result[] text = [] text {}
 	var arms[] text = [] text {}
@@ -3313,23 +3323,24 @@ fn constraintMembers(program mut FrontProgram, unit UnitInfo, spelling text, vis
 			armStart = index + 1
 		}
 	}
+	let listed map[text] bool = make(map[text] bool)
 	for var armIndex = 0; armIndex < len(arms) && ! program.Failed; armIndex ++ {
 		let arm text = arms[armIndex]
-		for var prior = 0; prior < armIndex; prior ++ {
-			if arms[prior] == arm { reject(mut program, unit.Path, unit.Source, start, end, "EV102", "repeated constraint member " + arm, "checker"); return result}
-		}
 		if arm == "Integer" {
+			if repeatedMember(mut program, unit, listed, arm, arm, start, end) { return result}
 			let types[] text = integerTypes()
 			for var type = 0; type < len(types); type ++ { result = appendConstraintMember(mut result, types[type])}
 			continue
 		}
 		if primitive(arm) {
+			if repeatedMember(mut program, unit, listed, normalizeType(arm), arm, start, end) { return result}
 			result = appendConstraintMember(mut result, expandDeclaredType(mut program, unit, normalizeType(arm), [] TypeParameterInfo{}, start, end))
 			continue
 		}
 		let declared ConstraintInfo = constraintLookup(mut program, unit, arm)
 		if declared.Name != "" {
 			let key text = NominalTypeKey(mut program, declared.Path, declared.Module, declared.Name)
+			if repeatedMember(mut program, unit, listed, key, arm, start, end) { return result}
 			if visiting[key]{
 				reject(mut program, unit.Path, unit.Source, start, end, "EV102", "constraint cycle through " + declared.Name, "resolver")
 				return result
@@ -3356,6 +3367,7 @@ fn constraintMembers(program mut FrontProgram, unit UnitInfo, spelling text, vis
 		let expanded text = expandDeclaredType(mut program, unit, arm, [] TypeParameterInfo{}, start, end)
 		let enumeration text = resolveEnumType(mut program, unit, expanded, start, end)
 		if primitive(enumeration) || newType(enumeration) || hasPrefix(enumeration, "enum:") || typeKey(mut program, unit, enumeration) != "" && program.Records[typeKey(mut program, unit, enumeration)]{
+			if repeatedMember(mut program, unit, listed, enumeration, arm, start, end) { return result}
 			result = appendConstraintMember(mut result, enumeration)
 		} else {
 			var message text = removedType(arm)
@@ -5594,20 +5606,24 @@ fn checkAssignment(context mut SemanticContext, wanted text, nodes mut []BodyNod
 	if ! hasPrefix(wanted, "enum:") || index >= len(nodes) { return false}
 	let declared EnumInfo = context.Program.Enums[wanted]
 	if declared.Backing == "" { return false}
-	var node BodyNode = nodes[index]
 	var value text = ""
 	var ok bool = false
-	value, ok = backingLiteral(node, declared.Backing)
+	value, ok = backingLiteral(nodes[index], declared.Backing)
 	if ! ok { return false}
 	for var variantIndex = 0; variantIndex < len(declared.Variants); variantIndex ++ {
 		if declared.Variants[variantIndex].Value == value {
-			node.Checked.EnumTag = raw.Decimal(variantIndex)
-			node.Checked.Type = wanted
-			nodes[index] = node
+			setBackingVariant(mut nodes[index], wanted, raw.Decimal(variantIndex))
 			return true
 		}
 	}
 	return false
+}
+
+// Parentheses are transparent to operand emission and type lookup.
+fn setBackingVariant(node mut BodyNode, wanted text, tag text) {
+	node.Checked.EnumTag = tag
+	node.Checked.Type = wanted
+	if node.Kind == "parentheses" { setBackingVariant(mut node.Operands[0], wanted, tag)}
 }
 
 fn signedDecimal(node BodyNode) -> text {
@@ -6171,13 +6187,17 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 				constant, known = i32ConstantOperation(mut context, operator, result, constant, rightConstant)
 				if known { width = 0}
 			} else { known = false}
-			node.FixedOperations = append(node.FixedOperations, width)
 			var parameter text = ""
 			if context.IntegerTypes[result.Type] || operator.Value == "+" && integerOrTextParameter(context, result.Type) { parameter = result.Type}
 			if result.Type == "bool" {
 				if context.IntegerTypes[leftType] || (operator.Value == "+" && integerOrTextParameter(context, leftType)) || (operator.Value == "<" || operator.Value == ">" || operator.Value == "<=" || operator.Value == ">=") && len(context.TypeSets[leftType]) > 0 && ordered(context, leftType) { parameter = leftType}
 				if context.IntegerTypes[right.Type]{ parameter = right.Type}
+				if parameter != "" && leftType != right.Type && (concreteInteger(leftType) || context.IntegerTypes[leftType]) && (concreteInteger(right.Type) || context.IntegerTypes[right.Type]) {
+					parameter = widerInteger(context, leftType, right.Type)
+					if concreteInteger(parameter) { width = fixedWidth(parameter); parameter = ""}
+				}
 			}
+			node.FixedOperations = append(node.FixedOperations, width)
 			node.GenericOperations = append(node.GenericOperations, parameter)
 		}
 		context.Flow = outside
@@ -6986,9 +7006,7 @@ fn resolveDeclaration(context mut SemanticContext, name text, start i64, end i64
 	let recordKey text = typeKey(mut context.Program, context.Unit, name)
 	if recordKey != "" && context.Program.Records[recordKey]{
 		let declared RecordInfo = context.Program.RecordDecls[recordKey]
-		if ! packageDeclarationVisible(context.Program, context.Unit.Path, declared.Path, declared.Module + "." + declared.Name) {
-			rejectPackageView(mut context.Program, context.Unit, declared.Path, declared.Module + "." + declared.Name, start, end)
-		}
+		checkTypeVisible(mut context.Program, context.Unit, declared, start, end)
 		return ExpressionInfo{ Type: "type:" + recordKey, Name: name, Start: start, End: end}
 	}
 	var matches[] FunctionInfo = functionMatches(context.Program, context.Unit, name)
@@ -7637,7 +7655,7 @@ fn binaryExpression(context mut SemanticContext, left ExpressionInfo, operator F
 		var resultType text = left.Type
 		if resultType == "number" { resultType = right.Type}
 		if resultType == "number" { resultType = "i32"}
-		if operator.Value != "<<" && operator.Value != ">>" { resultType = widerInteger(resultType, right.Type)}
+		if ! shiftOperator(operator.Value) { resultType = widerInteger(context, resultType, right.Type)}
 		return ExpressionInfo{ Type: resultType, Start: start, End: end}
 	}
 	if left.Type != "(unknown)" && right.Type != "(unknown)" {
@@ -8208,7 +8226,13 @@ fn arrayLengthsDiffer(wanted text, got text) -> bool {
 fn invalidParameterConversion(context SemanticContext, target text, source text) -> bool {
 	if target == "interface" { return true}
 	if mentionedParameter(context.Function, source) != source { return false}
-	if concreteInteger(target) || target == "char" { return !context.IntegerTypes[source]}
+	if concreteInteger(target) || target == "char" {
+		let members[] text = context.TypeSets[source]
+		for var index = 0; index < len(members); index ++ {
+			if ! numeric(newTypeBase(members[index])) { return true}
+		}
+		return len(members) == 0
+	}
 	if target == "bool" {
 		let members[] text = context.TypeSets[source]
 		return len(members) != 1 || members[0] != "bool"
@@ -8255,7 +8279,20 @@ fn unrelatedIntegers(context SemanticContext, left text, right text) -> bool {
 		// A comparison with another type has no other check.
 		return(newInteger(left) && ! mixesWithI64(context, right)) || (newInteger(right) && ! mixesWithI64(context, left))
 	}
-	return concreteInteger(left) || concreteInteger(right) || context.IntegerTypes[left] && context.IntegerTypes[right]
+	if ! (concreteInteger(left) || context.IntegerTypes[left]) || ! (concreteInteger(right) || context.IntegerTypes[right]) { return false}
+	return !holdsIntegerSet(context, left, right) && ! holdsIntegerSet(context, right, left)
+}
+
+fn holdsIntegerSet(context SemanticContext, wanted text, got text) -> bool {
+	if concreteInteger(wanted) && concreteInteger(got) { return wanted == got || Widens(wanted, got)}
+	var members[] text = context.TypeSets[wanted]
+	if concreteInteger(wanted) { members = context.TypeSets[got]}
+	for var index = 0; index < len(members); index ++ {
+		if concreteInteger(wanted) {
+			if ! holdsIntegerSet(context, wanted, members[index]) { return false}
+		} else if ! holdsIntegerSet(context, members[index], got) { return false}
+	}
+	return len(members) > 0
 }
 
 fn newInteger(value text) -> bool { return concreteInteger(value) && value != "i32" && value != "i64" && value != "byte"}
@@ -8266,7 +8303,8 @@ fn mixesWithI64(context SemanticContext, value text) -> bool { return value == "
 
 // widerInteger is the type of an operation on two integers: the operand
 // that holds every value of the other (M71-TY-11).
-fn widerInteger(left text, right text) -> text {
+fn widerInteger(context SemanticContext, left text, right text) -> text {
+	if left != right && (context.IntegerTypes[left] || context.IntegerTypes[right]) && holdsIntegerSet(context, right, left) { return right}
 	if Widens(right, normalizeType(left)) || left == "char" && Widens(right, "byte") { return right}
 	return left
 }

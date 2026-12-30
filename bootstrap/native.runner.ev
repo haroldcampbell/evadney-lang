@@ -6560,7 +6560,7 @@ fn vmMinimumThreshold() -> i64 { return 8388608}
 fn vmHeapInit(vm i64) {
 	vmSetPointer(vm, 61, vmHeap())
 	vmSetPointer(vm, 36, vmPageHeap())
-	vmSet(vm, 40, vmMinimumThreshold())
+	vmSet(vm, 40, vmCollectionThreshold(vmPointer(vm, 36), 0))
 	vmSetPointer(vm, 49, vmAllocate(256 * 40))
 	vmSetPointer(vm, 54, vmAllocate(18 * 8))
 	vmSetPointer(vm, 56, vmAllocate(4096 * 8))
@@ -6590,7 +6590,12 @@ fn vmRegionBytes() -> i64 { return 34359738368}
 // Parse the budget before allocating the program heap.
 fn vmMemoryLimit() -> i64 {
 	let env i64 = sys.Getenv("EV_MEMORY_LIMIT")
-	if env == native.Null() { return 536870912}
+	if env == native.Null() {
+		let budget i64 = sys.PhysicalMemory() / 2
+		if budget <= 0 { writeCString(2, "runtime: cannot determine physical memory\n"); sys.Exit(2)}
+		if budget > vmRegionBytes() { return vmRegionBytes()}
+		return budget
+	}
 	let end i64 = sys.Length(env)
 	var at i64 = 0
 	var value i64 = 0
@@ -7119,10 +7124,7 @@ fn vmCollect(vm i64, base i64, pc i64, depth i64) {
 	// Doubling is a little faster, but compiling the toolchain then passes
 	// its 450 MB limit. Keep the initial floor and the explicit stress and
 	// disabled modes.
-	let live i64 = vmGet(vm, 45)
-	var threshold i64 = live / 4 * 3
-	if threshold < vmMinimumThreshold() { threshold = vmMinimumThreshold()}
-	if vmGet(vm, 43) == 0 { vmSet(vm, 40, threshold)}
+	if vmGet(vm, 43) == 0 { vmSet(vm, 40, vmCollectionThreshold(heap, vmGet(vm, 45)))}
 	vmSet(vm, 39, 0)
 	vmSet(vm, 51, 0)
 	vmSet(vm, 41, vmGet(vm, 41) + 1)
@@ -7146,6 +7148,15 @@ fn vmCollect(vm i64, base i64, pc i64, depth i64) {
 		vmWriteDecimal(sys.PeakMemory() / 1048576)
 		writeCString(2, "\n")
 	}
+}
+
+// Leave room to reach the next safepoint even under a small budget.
+fn vmCollectionThreshold(heap i64, live i64) -> i64 {
+	var threshold i64 = live / 4 * 3
+	if threshold < vmMinimumThreshold() { threshold = vmMinimumThreshold()}
+	let headroom i64 = (vmGet(heap, 395) - vmGet(heap, 396)) / 2
+	if threshold > headroom { return headroom}
+	return threshold
 }
 
 // vmSweep frees every unmarked object, unmarks the others and records the
@@ -9453,6 +9464,13 @@ fn vmExecuteLoop(vm i64, closure i64, parameters i64) -> i64 {
 				vmSet(base, a, vmTextEqual(vmPointer(base, b), vmPointer(base, c)))
 				continue
 			} else if op == 26 {
+				// A single MAKE can cross the budget before the next periodic collection.
+				let heap i64 = vmPointer(vm, 36)
+				let length i64 = vmGet(base, b)
+				let width i64 = vmElementBytes(c)
+				if vmGet(vm, 43) != 2 && length >= 0 && length <= vmRegionBytes() && length * width + vmFlagBytes(length) + 65536 + 24 > vmGet(heap, 395) - vmGet(heap, 396) {
+					vmSafepoint(vm, base, pc - 1, depth)
+				}
 				if ! vmMake(vm, base, a, b, c) { status = 2; mode = 0
 				} else if shadow != native.Null() { let array i64 = vmPointer(base, a); sys.Fill(vmArrayFlags(array), vmFlagBytes(vmLength(array)), 255)}
 			} else if op == 30 {

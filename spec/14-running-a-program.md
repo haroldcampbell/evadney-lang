@@ -663,7 +663,7 @@ Tests: reject languageSpec/m88_language_spec_test.ev:TestM93Case9330CallDepth
 
 ### errors.memory
 
-A program has one heap budget for records, text, slices and maps together. An allocation that exceeds the budget stops the program with `runtime: out of memory` and exit status 2. The default is 512 MiB. Set `EV_MEMORY_LIMIT` to a positive byte count, or use a binary suffix such as `512MiB`. The largest supported budget is 32 GiB.
+A program has one heap budget for records, text, slices and maps together. An allocation that exceeds the budget stops the program with `runtime: out of memory` and exit status 2. The default is half the computer’s physical memory, up to 32 GiB. Set `EV_MEMORY_LIMIT` to a positive byte count, or use a binary suffix such as `512MiB`. The largest supported budget is 32 GiB.
 
 ```ev run 1000
 module main

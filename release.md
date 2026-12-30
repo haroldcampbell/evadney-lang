@@ -6,6 +6,18 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M92 · Time, environment and file locks
+
+- **New:** `std.time` has `NowMS` for the current time, `MonotonicMS` for
+  measuring how long something takes, and `SleepMS` to wait.
+- **New:** `cli.Env` reads an environment variable and tells an empty one from
+  one that isn't set.
+- **New:** `fs.TryLock` and `fs.Unlock` hold a lock on a file, so that only one
+  copy of a program runs. macOS releases the lock when the program ends.
+- **New:** `fs.ReadRange` reads part of a file, such as the end of a large log.
+- **New:** `fs.ListDirectory` lists one folder without following links.
+  `fs.ListTree` refuses a folder that contains a link.
+
 ## Bug 028 · Server timeouts
 
 - **Fixed:** `http.Wait` returns `false` when the handler reaches

@@ -23,7 +23,10 @@ type Disposition struct {
 	Broken bool
 }
 
+// Command is deprecated: the language chapters own the rules. Remove it, and
+// keep ResultStream for ev verify spec, in the release after M93.
 fn Command(args[] text) -> i64 {
+	cli.Err("verify syntax: deprecated and removed in the next release; use ev verify spec\n")
 	var options Options = Options{ Inventory: "", InventoryRevision: "", ToolchainRevision: "", Results: [] text {}}
 	for var index = 0; index + 1 < len(args); index += 2 {
 		let key text = args[index]

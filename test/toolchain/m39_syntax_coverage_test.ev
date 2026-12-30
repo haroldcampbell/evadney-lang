@@ -59,3 +59,13 @@ fn TestM39Case3903ExplicitGapsAndInvalidMapping() {
 	fixture_support.WriteText("inventory.json", intro + rule + "]}")
 	fixture_support.RequireText(evaluate(evidence("TestAccept", "pass"), 2).Stderr, "result stream has no summary")
 }
+
+fn TestM93Case9391DeprecationNotice() {
+	fixture_support.Stage("m39/inventory.json", "inventory.json")
+	let accepted test.CommandResult = evaluate(evidence("TestAccept", "pass") + evidence("TestReject", "pass") + summary(2, 0), 0)
+	fixture_support.RequireText(accepted.Stderr, "verify syntax: deprecated and removed in the next release; use ev verify spec")
+	test.Assert(text.Index(accepted.Stdout, "deprecated") < 0)
+	let help text = fixture_support.Run([] text { "verify", "syntax", "--help"}, 0).Stdout
+	fixture_support.RequireText(help, "Deprecated")
+	fixture_support.RequireText(help, "ev verify spec")
+}

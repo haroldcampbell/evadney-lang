@@ -708,3 +708,31 @@ Unlike a runtime error, an uncaught exception runs the `finally` blocks and defe
 Tests: accept languageSpec/m88_language_spec_test.ev:TestM93Case9330UncaughtCleanup
 
 Nothing to reject: This is an order of events, not a restriction.
+
+### tests.found
+
+`ev test` runs each top-level function whose name starts with `Test` and goes on after it, in files whose name ends in `_test.ev`. A folder is searched with the folders inside it.
+
+Tests: accept languageSpec/m88_language_spec_test.ev:TestM93Case9390Discovery
+
+Tests: reject languageSpec/m88_language_spec_test.ev:TestM93Case9390DiscoveryRefused
+
+### tests.signature
+
+A test function takes no parameters and returns nothing.
+
+Tests: accept languageSpec/m88_language_spec_test.ev:TestM93Case9390Signature
+
+Tests: reject languageSpec/m88_language_spec_test.ev:TestM93Case9390SignatureRefused
+
+### tests.failure
+
+A test fails when an assertion fails, at a runtime error, or when nothing catches an exception. The rest of that test is skipped, the other tests still run, and `ev test` ends with exit status 1.
+
+Tests: accept languageSpec/m88_language_spec_test.ev:TestM93Case9390Passing
+
+Tests: reject languageSpec/m88_language_spec_test.ev:TestM93Case9390Failing
+
+### tests.import
+
+Undecided: Is a `_test.ev` file that has test functions but no `use std.test` an error? Today `ev test` skips such a file, reports `0 tests, 0 failures` and ends with exit status 0, so its tests never run and nothing says so.

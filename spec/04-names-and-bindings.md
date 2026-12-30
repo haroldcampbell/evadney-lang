@@ -257,7 +257,7 @@ fn main() -> i32 {
 
 ### bindings.spelling
 
-The name comes before the type. `let` or `var` starts every declaration.
+The name comes before the type, for a parameter and a field too. `let` or `var` starts the declaration of a value.
 
 ```ev reject EV102 line=4
 module main
@@ -268,12 +268,41 @@ fn main() -> i32 {
 }
 ```
 
+```ev reject EV102 line=4
+module main
+
+fn main() -> i32 {
+    i32 count = 4
+    return count
+}
+```
+
 ```ev reject EV101 line=4
 module main
 
 fn main() -> i32 {
     count := 4
     return count
+}
+```
+
+```ev reject EV102 line=3
+module main
+
+fn same(i32 value) -> i32 { return value }
+
+fn main() -> i32 {
+    return same(4)
+}
+```
+
+```ev reject EV102 line=3
+module main
+
+type Point struct { i32 X }
+
+fn main() -> i32 {
+    return 0
 }
 ```
 

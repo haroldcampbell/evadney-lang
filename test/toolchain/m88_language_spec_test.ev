@@ -227,3 +227,51 @@ fn TestM93Case9330UncaughtCleanup() {
 	fixture_support.RequireText(errors, "runtime: uncaught exception main.Failed at ends.ev:")
 	fixture_support.RequireText(errors, "\n  secondary exception main.Second at ends.ev:")
 }
+fn testFile(name text, body text) {
+	fixture_support.WriteText(name, "module sums\nuse std.test\n\n" + body)
+}
+fn TestM93Case9390Discovery() {
+	testFile("sum_test.ev", "fn helper() { test.Assert(false) }\nfn testLower() { test.Assert(false) }\nfn Test() { test.Assert(false) }\nfn TestSum() { }\nfn Testing() { }\n")
+	let found = fixture_support.Run([] text { "test", "sum_test.ev"}, 0).Stdout
+	fixture_support.RequireText(found, "PASS sums/sum_test.ev:TestSum")
+	fixture_support.RequireText(found, "PASS sums/sum_test.ev:Testing")
+	fixture_support.RequireText(found, "2 tests, 0 failures")
+	test.Assert(fs.MakeDirectories("inner/deep") == fs.Status.Ok)
+	testFile("inner/deep/more_test.ev", "fn TestMore() { }\n")
+	fixture_support.RequireText(fixture_support.Run([] text { "test", "."}, 0).Stdout, "3 tests, 0 failures")
+}
+fn TestM93Case9390DiscoveryRefused() {
+	testFile("sum.ev", "fn TestSum() { }\n")
+	fixture_support.RequireText(fixture_support.Run([] text { "test", "sum.ev"}, 2).Stderr, "an existing _test.ev file")
+	fixture_support.RequireText(fixture_support.Run([] text { "test", "."}, 0).Stdout, "0 tests, 0 failures")
+}
+fn TestM93Case9390Signature() {
+	testFile("sum_test.ev", "fn TestSum() { }\n")
+	fixture_support.RequireText(fixture_support.Run([] text { "test", "sum_test.ev"}, 0).Stdout, "1 tests, 0 failures")
+}
+fn TestM93Case9390SignatureRefused() {
+	let forms = [] text { "fn TestSum(value i32) { }\n", "fn TestSum() -> i32 { return 1 }\n"}
+	for var i = 0; i < len(forms); i ++ {
+		testFile("sum_test.ev", forms[i])
+		fixture_support.RequireText(fixture_support.Run([] text { "test", "sum_test.ev"}, 2).Stderr,
+		"sum_test.ev:4:4: EV102: a test must take no parameters and return no results")
+	}
+}
+fn TestM93Case9390Passing() {
+	testFile("sum_test.ev", "fn TestSum() { test.Assert(2 + 2 == 4) }\n")
+	fixture_support.RequireText(fixture_support.Run([] text { "test", "sum_test.ev"}, 0).Stdout, "PASS sums/sum_test.ev:TestSum")
+}
+fn TestM93Case9390Failing() {
+	testFile("sum_test.ev", "use std.cli\ntype Bad struct { X i32 }\n" +
+	"fn TestAssert() {\n\ttest.Assert(2 + 2 == 5)\n\tcli.Out(\"went on\")\n}\n" +
+	"fn TestError() { var zero = 0\n\tlet value = 1 / zero }\nfn TestThrow() { throw Bad{ X: 1} }\nfn TestZLast() { }\n")
+	let result = fixture_support.Run([] text { "test", "sum_test.ev"}, 1)
+	let output = result.Stdout + result.Stderr
+	fixture_support.RequireText(output, "FAIL sums/sum_test.ev:TestAssert")
+	fixture_support.RequireText(output, "sum_test.ev:7: TestAssert: Assert: assertion failed: expected true, got false")
+	test.Assert(text.Index(output, "went on") < 0)
+	fixture_support.RequireText(output, "FAIL sums/sum_test.ev:TestError")
+	fixture_support.RequireText(output, "FAIL sums/sum_test.ev:TestThrow")
+	fixture_support.RequireText(output, "PASS sums/sum_test.ev:TestZLast")
+	fixture_support.RequireText(output, "4 tests, 3 failures")
+}

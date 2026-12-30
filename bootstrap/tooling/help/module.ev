@@ -386,7 +386,7 @@ fn verifyHelp(route[] text) -> text {
 			help.Row("release", "Qualify and retain evidence for a release from its source checkout."),
 			help.Row("modules", "Audit active Evadney sources against directory-owned module identity."),
 			help.Row("spec", "Verify executable language chapters or read their rule inventory."),
-			help.Row("syntax", "Check installed test evidence against a syntax inventory."),
+			help.Row("syntax", "Deprecated: check test evidence against a syntax inventory. Use spec."),
 			help.Row("milestones", "Inventory milestone evidence and validate an exact release ledger."),
 		})
 	}
@@ -441,7 +441,7 @@ fn verifyHelp(route[] text) -> text {
 	}
 	return help.Page("ev verify syntax --inventory FILE --inventory-revision REV\n" +
 	"       --toolchain-revision REV --results JSONL [--results JSONL ...]",
-	"Match syntax inventory rules to installed test results and report coverage as JSON.", [] help.Detail{
+	"Deprecated and removed in the next release. Use ev verify spec, which checks the rules in the language chapters. Matches syntax inventory rules to installed test results and reports coverage as JSON.", [] help.Detail{
 		help.Row("--inventory FILE", "Versioned JSON syntax inventory with stable rule IDs and mapped test names."),
 		help.Row("--inventory-revision REV", "Source revision identifying the inventory."),
 		help.Row("--toolchain-revision REV", "Source revision of the installed toolchain used to run the tests."),

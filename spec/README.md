@@ -8,16 +8,16 @@ the compiler while a chapter is under review.
 
 ## Chapters
 
-Five of 15 chapters are written. Chapter numbers are fixed.
+Seven of 15 chapters are written. Chapter numbers are fixed.
 
 | # | Chapter | Covers | Status |
 | ---: | --- | --- | --- |
 | 1 | Source text | Tokens, comments, names, statement separators | Not written |
 | 2 | Modules | Imports, visibility, packages | Not written |
 | 3 | [Types and assignment](03-types-and-assignment.md) | Built-in types, literals, which value fits where, `nil` | Written; one rule fails until a compiler bug is fixed |
-| 4 | Names and bindings | `let`, `var`, scope, shadowing, unused names | Not written |
+| 4 | [Names and bindings](04-names-and-bindings.md) | `let`, `var`, scope, shadowing, unused names | Written; one rule fails until a compiler bug is fixed |
 | 5 | Expressions | Operators, evaluation order, overflow, interpolation | Not written |
-| 6 | Statements | `if`, `switch`, loops, unreachable code | Not written |
+| 6 | [Statements](06-statements.md) | `if`, `switch`, loops, unreachable code | Written; three rules fail until compiler bugs are fixed |
 | 7 | Functions | Calls, results, `mut` parameters, variadics, closures | Not written |
 | 8 | [Records and enums](08-records-and-enums.md) | Copying, equality, enums with data, `match` | Written; five rules fail until compiler bugs are fixed |
 | 9 | [Collections and pointers](09-collections-and-pointers.md) | Arrays, slices, maps, indexing, `append`, `?*T` | Written; thirteen rules fail until compiler bugs are fixed |

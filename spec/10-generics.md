@@ -896,7 +896,29 @@ Nothing to reject: The copy follows the concrete type, as it does outside generi
 
 ### generics.zero
 
-Undecided: What does `var x T` hold, and may generic code write `new(T)`? Today `var x T` passes `ev check` and fails in `ev build`, and `new(T)` is refused. M90 decides this.
+`var x T` holds the zero value of the type that `T` stands for.
+
+```ev run 4
+module main
+
+type Color enum { Red Blue }
+
+fn zero<T>() -> T {
+    var x T
+    return x
+}
+
+fn main() -> i32 {
+    if zero<text>() != "" || !isNil(zero<Color>()) || *zero<*i32>() != 0 { return 0 }
+    return zero<i32>() + 4
+}
+```
+
+Nothing to reject: Every type has a zero value.
+
+### generics.new
+
+Undecided: May generic code write `new(T)`? Today it is refused with `unresolved name T`, although `make([]T, 1)` and `var x T` work. It could also run an initializer, if types get one.
 
 ### constraints.integer
 
@@ -1803,6 +1825,7 @@ fn wrap<T>(a T) -> Opt<T> { return Opt.Some(a) }
 
 fn read<T>(a Opt<T>, other T) -> T {
     match a {
+        nil { return other }
         None { return other }
         Some(v) { return v }
     }

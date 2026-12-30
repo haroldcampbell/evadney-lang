@@ -142,38 +142,14 @@ fn main() -> i32 {
 
 ### records.omitted-field
 
-A field that a keyed literal leaves out holds its type's zero value: `0`, `false`, `""`, or `nil` for a slice, map, record or `?*T`. A fixed array holds zeros. A `*T` or `*mut T` has no zero value, so the literal must set it.
-
-```ev reject EV102 line=6
-module main
-
-type Link struct { N i32 To *i32 }
-
-fn main() -> i32 {
-    let link = Link{N: 1}
-    return link.N
-}
-```
-
-```ev reject EV102 line=6
-module main
-
-type Link struct { N i32 To *mut i32 }
-
-fn main() -> i32 {
-    let link = Link{N: 1}
-    return link.N
-}
-```
-
-Why: A plain pointer always points to a value, and the literal gives none.
-
-Fix: Set the field, or declare it `?*T` if it may be missing.
+A field that a keyed literal leaves out holds its type's zero value: `0`, `false`, `""`, or `nil` for a slice, map, record or `?*T`. An enum holds no variant, a fixed array holds zeros, and a plain pointer points to a zero that can't be written.
 
 ```ev run 0
 module main
 
 type Inner struct { N i32 }
+
+type State enum { Waiting Ready }
 
 type All struct {
     Number i32
@@ -183,16 +159,21 @@ type All struct {
     Index map[text]i32
     Part Inner
     Pair [2]i32
-    To ?*i32
+    Maybe ?*i32
+    To *i32
+    Now State
 }
 
 fn main() -> i32 {
     let a = All{}
     if a.Number != 0 || a.Flag || a.Word != "" { return 1 }
-    if a.Items != nil || a.Index != nil || a.Part != nil || a.To != nil { return 2 }
+    if a.Items != nil || a.Index != nil || a.Part != nil || a.Maybe != nil { return 2 }
+    if !isNil(a.Now) || *a.To != 0 { return 3 }
     return a.Pair[0] + a.Pair[1]
 }
 ```
+
+Nothing to reject: Every type has a zero value, so any field can be left out.
 
 ### records.select
 
@@ -1230,7 +1211,7 @@ fn main() -> i32 {
 
 ### enums.zero
 
-The first variant is the enum's zero value, whatever its backing value is. `nil` is not an enum value.
+An enum that never received a value holds no variant, not even the first one. `isNil` recognizes it. `nil` itself can't be assigned to an enum or compared with it.
 
 ```ev reject EV102 line=6
 module main
@@ -1243,19 +1224,33 @@ fn main() -> i32 {
 }
 ```
 
-Why: An enum always holds one of its variants.
+```ev reject EV102 line=7
+module main
 
-Fix: Declare a variant for the missing case and put it first.
+type State enum { Waiting Ready }
+
+fn main() -> i32 {
+    var s State
+    if s == nil { return 1 }
+    return 0
+}
+```
+
+Why: `nil` belongs to slices, maps, functions, records and `?*T`.
+
+Fix: Leave out the value to get an enum without a variant, and ask with `isNil(s)`.
 
 ```ev run 1
 module main
 
-type Size enum<i32> { Small: 4 Large: 9 }
+type Size enum<i32> { Small: 0 Large: 9 }
 
 fn main() -> i32 {
     var s Size
-    if s == Size.Small { return 1 }
-    return 0
+    if s == Size.Small || !isNil(s) { return 0 }
+    s = Size.Small
+    if isNil(s) { return 0 }
+    return 1
 }
 ```
 
@@ -2244,42 +2239,9 @@ fn main() -> i32 {
 
 ### enums.data-default
 
-An enum with data has a zero value only when its first variant carries none. Otherwise a `var` without a value, `make` with a length, `new`, an omitted field and a one-result map lookup are refused. The same goes for a record or fixed array that contains the enum.
+An enum with data also starts without a variant, whether or not its first variant has data. This holds for `var`, `make`, `new`, an omitted field, a fixed array and a missing map entry.
 
-```ev reject EV102 line=6
-module main
-
-type Game enum { Won(points i32) Pending }
-
-fn main() -> i32 {
-    var g Game
-    return 0
-}
-```
-
-```ev reject EV102 line=6
-module main
-
-type Game enum { Won(points i32) Pending }
-
-fn main() -> i32 {
-    let games = make([]Game, 1)
-    return 0
-}
-```
-
-```ev reject EV102 line=6
-module main
-
-type Game enum { Won(points i32) Pending }
-
-fn main() -> i32 {
-    let g = new(Game)
-    return 0
-}
-```
-
-```ev reject EV102 line=8
+```ev run 4
 module main
 
 type Game enum { Won(points i32) Pending }
@@ -2287,66 +2249,45 @@ type Game enum { Won(points i32) Pending }
 type Match struct { ID i32 Result Game }
 
 fn main() -> i32 {
+    var g Game
+    let made = make([]Game, 1)
+    let fresh = new(Game)
     let m = Match{ID: 1}
-    return m.ID
+    var pair [2]Game
+    let games = map[text]Game{}
+    if !isNil(g) || !isNil(made[0]) || !isNil(*fresh) { return 1 }
+    if !isNil(m.Result) || !isNil(pair[1]) || !isNil(games["a"]) { return 2 }
+    g = Game.Won(0)
+    if isNil(g) { return 3 }
+    return 4
 }
 ```
 
-```ev reject EV102 line=7
-module main
-
-type Game enum { Won(points i32) Pending }
-
-fn main() -> i32 {
-    let games = map[text]Game{"a": Game.Pending}
-    let g = games["a"]
-    return 0
-}
-```
-
-```ev reject EV102 line=8
-module main
-
-type Game enum { Won(points i32) Pending }
-
-type Match struct { ID i32 Result Game }
-
-fn main() -> i32 {
-    var m Match
-    return 0
-}
-```
-
-```ev reject EV102 line=6
-module main
-
-type Game enum { Won(points i32) Pending }
-
-fn main() -> i32 {
-    var games [2]Game
-    return 0
-}
-```
-
-Why: The first variant needs data, and nothing supplies it.
-
-Fix: Put a variant without data first, or give a value.
-
-```ev run 1
-module main
-
-type Game enum { Pending Won(points i32) }
-
-fn main() -> i32 {
-    var g Game
-    if g == Game.Pending { return 1 }
-    return 0
-}
-```
+Nothing to reject: Every enum can start without a variant. `match` asks for the missing case where it matters.
 
 ### enums.data-lookup
 
-A two-result map lookup works for every enum with data. When the enum has no zero value and the key is missing, a `match` on the value stops the program.
+The value of a two-result map lookup may hold no variant, also after a check that the key was found.
+
+```ev reject EV102 line=9
+module main
+
+type Game enum { Won(points i32) Pending }
+
+fn main() -> i32 {
+    let games = map[text]Game{"a": Game.Won(7)}
+    let g, found = games["a"]
+    if !found { return 0 }
+    match g {
+        Won(points) { return points }
+        Pending { return 0 }
+    }
+}
+```
+
+Why: The map can store an enum that never received a value.
+
+Fix: Add a `nil` arm.
 
 ```ev run 7
 module main
@@ -2358,6 +2299,7 @@ fn main() -> i32 {
     let g, found = games["a"]
     if !found { return 0 }
     match g {
+        nil { return 1 }
         Won(points) { return points }
         Pending { return 0 }
     }
@@ -2511,6 +2453,7 @@ type Game enum { Pending Tied(home i32, away i32) }
 
 fn label(g Game) -> text {
     match g {
+        nil { return "" }
         Pending { return "pending" }
         Tied(home, away) { return $"${home}-${away}" }
     }
@@ -2586,51 +2529,34 @@ fn main() -> i32 {
 
 Nothing to reject: A copy is always allowed.
 
-### enums.data-finite
+### enums.data-recursive
 
-An enum with data can't contain itself directly or through a record. A slice, map or pointer breaks the cycle.
+An enum with data can contain itself, directly, through a record or through a pointer, slice or map.
 
-```ev reject EV102 line=3
+```ev run 6
 module main
 
-type Expr enum { Num(n i32) Neg(e Expr) }
+type Pair struct { Left Expr Right Expr }
 
-fn main() -> i32 {
-    return 0
-}
-```
+type Expr enum { Num(n i32) Neg(e Expr) Add(p Pair) Sum(items []Expr) }
 
-```ev reject EV102 line=3
-module main
-
-type Pair struct { Left Expr }
-
-type Expr enum { Num(n i32) Add(p Pair) }
-
-fn main() -> i32 {
-    return 0
-}
-```
-
-Why: Variant fields are stored in place, so the value would never end.
-
-Fix: Hold the inner values in a slice, a map or behind a pointer.
-
-```ev run 2
-module main
-
-type Expr enum { Num(n i32) Neg(e *Expr) Sum(items []Expr) Named(items map[text]Expr) }
-
-fn main() -> i32 {
-    let e = Expr.Sum([]Expr{Expr.Num(3), Expr.Neg(&Expr.Num(4))})
+fn value(e Expr) -> i32 {
     match e {
+        nil { return 0 }
         Num(n) { return n }
-        Neg(_) { return 0 }
-        Sum(items) { return i32(len(items)) }
-        Named(_) { return 0 }
+        Neg(inner) { return -value(inner) }
+        Add(p) { return value(p.Left) + value(p.Right) }
+        Sum(items) { return value(items[0]) }
     }
 }
+
+fn main() -> i32 {
+    let three = Expr.Num(3)
+    return value(Expr.Add(Pair{Left: Expr.Neg(Expr.Neg(three)), Right: Expr.Sum([]Expr{three})}))
+}
 ```
+
+Nothing to reject: A value without a variant ends the chain, so the type has no endless value.
 
 ### match.exhaustive
 
@@ -2701,6 +2627,75 @@ fn main() -> i32 {
         Waiting { return 1 }
         Ready { return 7 }
     }
+}
+```
+
+### match.absent
+
+A `match` on a value that may hold no variant also needs a `nil` or `default` arm, or an `isNil` check before it. That is every parameter, field, element, lookup and call result, and every `var`. A `nil` arm wins over `default`.
+
+```ev reject EV102 line=6
+module main
+
+type Game enum { Pending Tied(home i32, away i32) }
+
+fn points(g Game) -> i32 {
+    match g {
+        Pending { return 0 }
+        Tied(home, _) { return home }
+    }
+}
+
+fn main() -> i32 {
+    return points(Game.Pending)
+}
+```
+
+```ev reject EV102 line=8
+module main
+
+type Game enum { Pending Tied(home i32, away i32) }
+
+fn first() -> Game { return Game.Pending }
+
+fn main() -> i32 {
+    match first() {
+        Pending { return 0 }
+        Tied(home, _) { return home }
+    }
+}
+```
+
+Why: The value may never have been set, and then no arm runs.
+
+Fix: Add a `nil` arm, or return early with `if isNil(g)`.
+
+```ev run 5612
+module main
+
+type Game enum { Pending Tied(home i32, away i32) }
+
+fn points(g Game) -> i32 {
+    match g {
+        nil { return 5 }
+        Tied(home, _) { return home }
+        default { return 0 }
+    }
+}
+
+fn away(g Game) -> i32 {
+    if isNil(g) { return 6 }
+    match g {
+        Pending { return 0 }
+        Tied(_, away) { return away }
+    }
+}
+
+fn main() -> i32 {
+    var g Game
+    let unset = points(g) * 10 + away(g)
+    g = Game.Tied(1, 2)
+    return unset * 100 + points(g) * 10 + away(g)
 }
 ```
 
@@ -2925,6 +2920,7 @@ fn main() -> i32 {
         Stay {}
         Step(to) {
             match to {
+                nil {}
                 Left(steps) { if steps > 0 { n = steps } }
                 Right {}
             }

@@ -790,7 +790,7 @@ fn main() -> i32 {
 
 ### maps.lookup
 
-`m[key]` gives the value, or the value type's zero value when the key is missing. A type without a zero value needs the two-result lookup.
+`m[key]` gives the value, or the value type's zero value when the key is missing. The key has the map's key type.
 
 ```ev reject EV102 line=5
 module main
@@ -806,15 +806,14 @@ fn main() -> i32 {
 module main
 
 fn main() -> i32 {
-    let m = map[text]*i32{}
-    let p = m["a"]
-    return *p
+    let m = map[text]i32{"a": 1}
+    return m[1]
 }
 ```
 
-Why: The result has the value type, and a plain pointer has nothing to give for a missing key.
+Why: The result has the value type, and no entry of this map has a number as its key.
 
-Fix: Use the value type. Write `let value, found = m[key]` when there is no zero value.
+Fix: Use the types of the map. Write `let value, found = m[key]` to know whether the key exists.
 
 ```ev run 5
 module main
@@ -823,7 +822,8 @@ fn main() -> i32 {
     let m = map[text]i32{"a": 5}
     let words = map[text]text{}
     let lists = map[text][]i32{}
-    if words["x"] != "" || lists["x"] != nil { return 1 }
+    let links = map[text]*i32{}
+    if words["x"] != "" || lists["x"] != nil || *links["x"] != 0 { return 1 }
     return m["a"] + m["b"]
 }
 ```
@@ -941,7 +941,7 @@ Nothing to reject: Sharing is always allowed.
 
 ### maps.unset
 
-A map needs a literal or `make` before use. Looking up or adding a key in a map that is `nil` stops the program with `value is not indexable`.
+Adding an entry to a map that never received a value stops the program with `value is not indexable`.
 
 ```ev run 7
 module main
@@ -955,6 +955,10 @@ fn main() -> i32 {
 ```
 
 Tests: reject languageSpec/m88_language_spec_test.ev:TestM93Case9320UnsetMap
+
+### maps.unset-read
+
+Undecided: Should reading a map that never received a value stop the program? Today `m["a"]` gives the zero value and `delete` does nothing, although slicing or indexing an unset slice stops.
 
 ### collections.len
 
@@ -1021,16 +1025,7 @@ fn main() -> i32 {
 
 ### collections.make
 
-`make` takes a type and creates a slice of a given length filled with zero values, or an empty map. A capacity after the length has no effect. The element type must have a zero value. A negative length stops the program.
-
-```ev reject EV102 line=4
-module main
-
-fn main() -> i32 {
-    let items = make([]*i32, 1)
-    return i32(len(items))
-}
-```
+`make` takes a type and creates a slice of a given length filled with zero values, or an empty map. A capacity after the length has no effect. A negative length stops the program.
 
 ```ev reject EV102 line=4
 module main
@@ -1041,9 +1036,9 @@ fn main() -> i32 {
 }
 ```
 
-Why: A plain pointer has no zero value to fill the slice with, and `5` is not a type.
+Why: `5` is not a type.
 
-Fix: Name the type first. For pointers, start with an empty slice and append, or use `?*T`.
+Fix: Name the type first.
 
 ```ev run 301
 module main
@@ -1385,7 +1380,7 @@ fn main() -> i32 {
 
 ### collections.new
 
-`new(T)` gives a `*mut T` to a new variable that holds the zero value of `T`. It takes a type, and the type must have a zero value.
+`new(T)` gives a `*mut T` to a new variable that holds the zero value of `T`. It takes a type.
 
 ```ev reject EV102 line=4
 module main
@@ -1396,20 +1391,9 @@ fn main() -> i32 {
 }
 ```
 
-```ev reject EV102 line=6
-module main
+Why: `5` is a value, not a type.
 
-type Link struct { To *i32 }
-
-fn main() -> i32 {
-    let p = new(Link)
-    return 0
-}
-```
-
-Why: There is no type, or nothing to put in the variable.
-
-Fix: Name a type with a zero value, or use `&mut T{...}`.
+Fix: Name a type, and assign the value through the pointer.
 
 ```ev run 7
 module main
@@ -1662,6 +1646,24 @@ fn main() -> i32 {
 }
 ```
 
+### pointers.default
+
+A plain pointer that never received a value points to a shared zero value. Reading it gives zero. Writing through it stops the program with `cannot write through a pointer to a frozen zero value`.
+
+```ev run 4
+module main
+
+fn main() -> i32 {
+    var p *mut i32
+    if !isNil(p) || *p != 0 { return 0 }
+    p = new(i32)
+    *p = 4
+    return *p
+}
+```
+
+Tests: reject incremental/m17/incremental_test.ev:TestM90Case9004FrozenTargets
+
 ### pointers.spelling
 
 A pointer type is written with `*`. `&` only takes an address.
@@ -1723,6 +1725,7 @@ fn main() -> i32 {
     let items = &[]i32{1, 2}
     let mark = &Mark.At(3)
     match *mark {
+        nil { return 0 }
         None { return 0 }
         At(x) { return p.X * 100 + (*items)[1] * 10 + x }
     }
@@ -2235,19 +2238,23 @@ fn main() -> i32 {
 
 Nothing to reject: Returning a pointer to a local variable is allowed.
 
-### pointers.generic-nil
+### pointers.generic-default
 
-In generic code, `make([]T, n)` can create a plain pointer that is `nil`. Reading through it stops the program with `cannot dereference value`.
+Generic code gives a plain pointer the same default as other code, also from `make` and a missing map entry.
 
-```ev run 7
+```ev run 4
 module main
 
-fn wrap<T>(value T) -> []T { return []T{value} }
+fn first<T>() -> T {
+    let items = make([]T, 1)
+    return items[0]
+}
+
+fn get<T>(m map[text]T) -> T { return m["a"] }
 
 fn main() -> i32 {
-    var x i32 = 7
-    return *wrap(&x)[0]
+    return *first<*i32>() + *get(map[text]*i32{}) + 4
 }
 ```
 
-Tests: reject languageSpec/m88_language_spec_test.ev:TestM93Case9320GenericNilPointer
+Nothing to reject: Every type has a zero value, so generic code can always make one.

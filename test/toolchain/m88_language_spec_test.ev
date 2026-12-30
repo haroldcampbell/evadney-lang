@@ -79,15 +79,10 @@ fn stops(declarations text, statements text, message text) {
 	test.Assert(fs.Remove("stops.evb") == fs.Status.Ok)
 }
 fn TestM93Case9320UnsetMap() {
-	stops("", "var m map[text]i32\nlet n = m[\"a\"]", "runtime: value is not indexable")
-	stops("", "var m map[text]i32\nlet n, found = m[\"a\"]", "runtime: value is not indexable")
 	stops("", "var m map[text]i32\nm[\"a\"] = 1", "runtime: value is not indexable")
 }
 fn TestM93Case9320NegativeLength() {
 	stops("", "let n i64 = -1\nlet items = make([]i32, n)", "runtime: negative length")
-}
-fn TestM93Case9320GenericNilPointer() {
-	stops("fn first<T>() -> T {\nlet items = make([]T, 1)\nreturn items[0]\n}", "let p = first<*i32>()\nlet n = *p", "runtime: cannot dereference value")
 }
 fn TestM93Case9320NilSlice() {
 	stops("", "var items []i32\nlet part = items[:]", "runtime: value is not sliceable")

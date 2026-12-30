@@ -202,13 +202,20 @@ def vm_stat():
 
 
 def memory():
-    before = vm_stat()
-    result = subprocess.check_output(runner + ["memory"], timeout=3, env=dict(os.environ, EV_CAPABILITIES=""))
-    observed = int(result)
-    after = vm_stat()
-    assert observed > 0
-    assert min(abs(observed - n) for n in (before, after)) <= max(after // 10, 512 << 20), (before, observed, after)
-    return observed
+    # Other programs can move a gigabyte between the readings (bug 095), so
+    # take them again. A wrong value disagrees every time.
+    readings = []
+    for _ in range(5):
+        before = vm_stat()
+        result = subprocess.check_output(runner + ["memory"], timeout=3, env=dict(os.environ, EV_CAPABILITIES=""))
+        observed = int(result)
+        after = vm_stat()
+        assert observed > 0
+        if min(abs(observed - n) for n in (before, after)) <= max(after // 10, 512 << 20):
+            return observed
+        readings.append((before, observed, after))
+        time.sleep(.2)
+    raise AssertionError(readings)
 
 
 def hold_memory():

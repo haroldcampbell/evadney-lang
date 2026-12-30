@@ -172,11 +172,63 @@ fn main() -> i32 {
 
 ### aliases.simple-argument
 
-Undecided: Should an alias be able to stand for a simple type through its parameter? Today `alias type Same<T> = T` is accepted, and `Same<i32>` is then `i32`.
+An alias can't stand for a simple type through its parameter either.
+
+```ev reject EV102 line=6
+module main
+
+alias type Same<T> = T
+
+fn main() -> i32 {
+    let a Same<i32> = 4
+    return a
+}
+```
+
+Why: `Same<i32>` is another name for `i32`, which [aliases.simple](#aliasessimple) refuses.
+
+Fix: Write `i32`, or declare a new type.
+
+```ev run 45
+module main
+
+type Id i32
+
+alias type Items<T> = []T
+
+fn main() -> i32 {
+    let a = Id(4)
+    let b Items<i32> = []i32{5}
+    return i32(a) * 10 + b[0]
+}
+```
 
 ### aliases.construct
 
-Undecided: Should the alias of a record, enum or slice also make values? Today `Place{X: 1}`, `Color.Red` and `Items{1, 2}` are refused when the name before them is an alias.
+The alias of a record, enum or slice makes values as the type itself does.
+
+```ev run 46
+module main
+
+type Point struct { X i32 }
+
+type Color enum { Red Blue }
+
+alias type Place = Point
+
+alias type Paint = Color
+
+alias type Items = []i32
+
+fn main() -> i32 {
+    let p = Place{X: 4}
+    let items = Items{5, 6}
+    if Paint.Blue != Color.Blue { return 0 }
+    return p.X * 10 + items[1]
+}
+```
+
+Nothing to reject: An alias is the same type, so whatever the type refuses is refused by that type's own rules.
 
 ### aliases.parameters
 
@@ -1185,7 +1237,47 @@ fn main() -> i32 {
 
 ### constraints.repeated-member
 
-Undecided: Should repeating a member be an error? Today `i32 | i32` is accepted and means `i32`. The M44 spec asks for that, and the reference calls it an error.
+A constraint lists each type once.
+
+```ev reject EV102 line=3
+module main
+
+constraint Small = i32 | i32
+
+fn main() -> i32 {
+    return 0
+}
+```
+
+```ev reject EV102 line=3
+module main
+
+fn same<T: text | text>(a T) -> T { return a }
+
+fn main() -> i32 {
+    return 0
+}
+```
+
+Why: The second one adds nothing, so it is probably a mistake for another type.
+
+Fix: Remove it, or write the type that you meant.
+
+```ev run 4
+module main
+
+constraint Small = i32 | text
+
+fn same<T: Small>(a T) -> T { return a }
+
+fn main() -> i32 {
+    return same(4)
+}
+```
+
+### constraints.overlap
+
+Undecided: Should two named constraints that share a type be allowed together? Today `First | Second` is accepted when both contain `i32`, and `i32` counts once.
 
 ### constraints.operations
 

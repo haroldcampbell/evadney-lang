@@ -89,3 +89,7 @@ fn TestM93Case9320NegativeLength() {
 fn TestM93Case9320GenericNilPointer() {
 	stops("fn first<T>() -> T {\nlet items = make([]T, 1)\nreturn items[0]\n}", "let p = first<*i32>()\nlet n = *p", "runtime: cannot dereference value")
 }
+fn TestM93Case9320NilSlice() {
+	stops("", "var items []i32\nlet part = items[:]", "runtime: value is not sliceable")
+	stops("", "var items []i32\nlet part = items[0:0]", "runtime: value is not sliceable")
+}

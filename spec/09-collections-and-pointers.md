@@ -421,7 +421,20 @@ Tests: reject m77IndexTypes/m77_index_types_test.ev:TestM77Case7702SliceBounds
 
 ### slices.nil-bounds
 
-Undecided: Should slicing a `nil` slice give an empty slice? Today `items[:]` stops the program with `value is not sliceable`, although `len(items)` is 0.
+Slicing a slice that is `nil` stops the program with `value is not sliceable`.
+
+```ev run 5
+module main
+
+fn main() -> i32 {
+    var items []i32
+    if items == nil { items = []i32{4, 5} }
+    let part = items[:]
+    return part[1]
+}
+```
+
+Tests: reject languageSpec/m88_language_spec_test.ev:TestM93Case9320NilSlice
 
 ### collections.index
 
@@ -742,7 +755,38 @@ fn main() -> i32 {
 
 ### maps.repeated-key
 
-Undecided: Should a map literal be allowed to repeat a constant key? Today `map[text]i32{"a": 1, "a": 2}` builds and keeps the last value.
+A map literal gives each constant key once.
+
+```ev reject EV102 line=4
+module main
+
+fn main() -> i32 {
+    let m = map[text]i32{"a": 1, "a": 2}
+    return m["a"]
+}
+```
+
+```ev reject EV102 line=4
+module main
+
+fn main() -> i32 {
+    let m = map[i32]i32{1: 1, 1: 2}
+    return m[1]
+}
+```
+
+Why: One of the two values would be lost.
+
+Fix: Remove one entry, or use the key that you meant.
+
+```ev run 12
+module main
+
+fn main() -> i32 {
+    let m = map[text]i32{"a": 1, "b": 2}
+    return m["a"] * 10 + m["b"]
+}
+```
 
 ### maps.lookup
 
@@ -1231,7 +1275,21 @@ fn main() -> i32 {
 
 ### collections.append-nil
 
-Undecided: Should `append` accept a `nil` slice, such as `var items []i32` or a missing map entry? Today it builds and stops the program with `append expects a slice`.
+`append` to a slice that is `nil` starts a new slice. A missing map entry works the same way.
+
+```ev run 45
+module main
+
+fn main() -> i32 {
+    var items []i32
+    items = append(items, 4)
+    let lists = map[text][]i32{}
+    lists["a"] = append(lists["a"], 5)
+    return items[0] * 10 + lists["a"][0]
+}
+```
+
+Nothing to reject: A `nil` slice has length 0, so there is nothing that the new element could disagree with.
 
 ### collections.copy
 

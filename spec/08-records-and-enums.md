@@ -568,15 +568,106 @@ fn main() -> i32 {
 
 ### records.repeated-field
 
-Undecided: Should a literal be allowed to set a field twice? Today `Point{X: 1, X: 2}` builds and keeps the last value.
+A literal sets each field once.
+
+```ev reject EV102 line=6
+module main
+
+type Point struct { X i32 Y i32 }
+
+fn main() -> i32 {
+    let p = Point{X: 1, X: 2}
+    return p.X
+}
+```
+
+Why: One of the two values would be lost.
+
+Fix: Remove one value, or use the name of the field that you meant.
+
+```ev run 12
+module main
+
+type Point struct { X i32 Y i32 }
+
+fn main() -> i32 {
+    let p = Point{X: 1, Y: 2}
+    return p.X * 10 + p.Y
+}
+```
 
 ### records.mixed-literal
 
-Undecided: Should a literal be allowed to mix named and unnamed values? Today it builds, and an unnamed value goes to the field at its position in the list. `Point{Y: 1, 2}` sets `Y` twice and loses the `1`.
+A literal names all of its values or none of them.
+
+```ev reject EV102 line=6
+module main
+
+type Point struct { X i32 Y i32 }
+
+fn main() -> i32 {
+    let p = Point{1, Y: 2}
+    return p.X
+}
+```
+
+```ev reject EV102 line=6
+module main
+
+type Point struct { X i32 Y i32 }
+
+fn main() -> i32 {
+    let p = Point{Y: 1, 2}
+    return p.X
+}
+```
+
+Why: It isn't clear which field an unnamed value belongs to.
+
+Fix: Name every value.
+
+```ev run 21
+module main
+
+type Point struct { X i32 Y i32 }
+
+fn main() -> i32 {
+    let p = Point{Y: 1, X: 2}
+    let q = Point{1, 2}
+    return p.X * 10 + q.X
+}
+```
 
 ### records.short-literal
 
-Undecided: Should a literal without field names have to list every field? Today `Point{1}` builds and leaves `Y` zero.
+A literal without field names lists a value for every field.
+
+```ev reject EV102 line=6
+module main
+
+type Point struct { X i32 Y i32 }
+
+fn main() -> i32 {
+    let p = Point{1}
+    return p.X
+}
+```
+
+Why: A forgotten value would silently become zero.
+
+Fix: List every value, or name the ones you set.
+
+```ev run 103
+module main
+
+type Point struct { X i32 Y i32 }
+
+fn main() -> i32 {
+    let p = Point{X: 1}
+    let q = Point{2, 3}
+    return p.X * 100 + p.Y * 10 + q.Y
+}
+```
 
 ### equality.records
 

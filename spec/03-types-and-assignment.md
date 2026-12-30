@@ -1058,7 +1058,37 @@ fn main() -> i32 {
 
 Tests: reject m82NilAndInterface/m82_nil_interface_test.ev:TestM82Case8232GenericBodies
 
-
 ### types.unknown-escape
 
-Undecided: Should an unknown escape in double-quoted text be rejected? Today `"\q"` builds as one byte and loses the backslash.
+Double-quoted text takes only the listed escapes: `\n`, `\r`, `\t`, `\\`, `\"`, `\'` and `\xNN` with two hexadecimal digits.
+
+```ev reject EV101 line=4
+module main
+
+fn main() -> i32 {
+    let word = "\q"
+    return i32(len(word))
+}
+```
+
+```ev reject EV101 line=4
+module main
+
+fn main() -> i32 {
+    let word = "\xZZ"
+    return i32(len(word))
+}
+```
+
+Why: The backslash would disappear, and the text would not be what you wrote. Interpolated text already refuses it.
+
+Fix: Write `\\` for a backslash, or use raw text in backquotes.
+
+```ev run 2
+module main
+
+fn main() -> i32 {
+    let word = "\\q"
+    return i32(len(word))
+}
+```

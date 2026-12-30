@@ -994,7 +994,7 @@ fn main() -> i32 {
 
 ### equality.parameter
 
-Values of a type parameter have `==` when every type its constraint allows is an integer, `text`, `bool`, `char` or a new type. They have an order only when every allowed type is an integer.
+Values of a type parameter have `==` when every type its constraint allows is an integer, `text`, `bool`, `char` or a new type. They have an order when every allowed type supports ordering. Each instantiation uses the order of its actual type.
 
 ```ev reject EV102 line=3
 module main
@@ -1018,10 +1018,12 @@ fn main() -> i32 {
 }
 ```
 
-```ev reject EV102 line=3
+```ev reject EV102 line=5
 module main
 
-fn less<T: i32 | text>(a T, b T) -> bool { return a < b }
+type Point struct { X i32 }
+
+fn less<T: i32 | Point>(a T, b T) -> bool { return a < b }
 
 fn main() -> i32 {
     return 0
@@ -1030,7 +1032,7 @@ fn main() -> i32 {
 
 Why: The body must work for every type the constraint allows.
 
-Fix: Add a constraint that lists only types from this rule, or use `Integer` for an order.
+Fix: Add a constraint that lists only types from this rule, and use ordered members for an order.
 
 ```ev run 1
 module main

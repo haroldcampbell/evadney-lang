@@ -42,7 +42,14 @@ fn pointedAt(type text) -> text {
 	return type
 }
 
-fn ordered(context SemanticContext, type text) -> bool { return countable(context, type) || simpleType(type)}
+fn ordered(context SemanticContext, type text) -> bool { if countable(context, type) || simpleType(type) { return true}
+	let members[] text = context.TypeSets[type]
+	for var index = 0; index < len(members); index ++ {
+		let member text = members[index]
+		if ! simpleType(newTypeBase(member)) || newType(member) && newTypeBase(member) == "bool" { return false}
+	}
+	return len(members) > 0
+}
 
 // comparisonProblem is why values of a type cannot be compared, or "".
 fn comparisonProblem(context mut SemanticContext, type text, operator text) -> text {

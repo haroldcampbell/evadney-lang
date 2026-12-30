@@ -6175,7 +6175,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 			var parameter text = ""
 			if context.IntegerTypes[result.Type] || operator.Value == "+" && integerOrTextParameter(context, result.Type) { parameter = result.Type}
 			if result.Type == "bool" {
-				if context.IntegerTypes[leftType] || (operator.Value == "+" && integerOrTextParameter(context, leftType)) { parameter = leftType}
+				if context.IntegerTypes[leftType] || (operator.Value == "+" && integerOrTextParameter(context, leftType)) || (operator.Value == "<" || operator.Value == ">" || operator.Value == "<=" || operator.Value == ">=") && len(context.TypeSets[leftType]) > 0 && ordered(context, leftType) { parameter = leftType}
 				if context.IntegerTypes[right.Type]{ parameter = right.Type}
 			}
 			node.GenericOperations = append(node.GenericOperations, parameter)

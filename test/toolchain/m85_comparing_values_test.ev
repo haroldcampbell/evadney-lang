@@ -77,7 +77,13 @@ fn TestM85Case8504Order() {
 	refusedIn("let r = P{} < P{}", "EV102: cannot order P with <")
 	refusedIn("let a = [1]i64{1}\nlet r = a >= a", "EV102: cannot order [1]i64 with >=")
 	refusedIn("let xs = []i64{1}\nlet r = xs > xs", "EV102: cannot order []i64 with >")
-	refused("fn less<T: Key>(a T, b T) -> bool { return a < b }\nfn main() -> i32 { return 0 }", "EV102: cannot order T with <")
+	refused("fn less<T: i32 | P>(a T, b T) -> bool { return a < b }\nfn main() -> i32 { return 0 }", "EV102: cannot order T with <")
+	prints("fn less<T: Key>(a T, b T) -> bool { return a < b }\nfn main() -> i32 { cli.Out($\"${less<i64>(1, 2)} ${less(\"b\", \"a\")}\\n\"); return 0 }", "true false")
+	prints("fn le<T: bool | char | text | u64 | UserId>(a T, b T) -> bool { return a <= b }\n" +
+	"fn main() -> i32 { let big u64 = 18446744073709551615; let small u64 = 2\n" +
+	"if le(true, false) || le('b', 'a') || le(big, small) || le(UserId(2), UserId(1)) { return 1 }\n" +
+	"if !le(false, true) || !le('a', 'a') || !le(small, big) || !le(UserId(1), UserId(2)) { return 2 }\n" +
+	"cli.Out(\"ordered\\n\"); return 0 }", "ordered")
 }
 
 // Case 8505: a generic function compares its type parameter by value, and

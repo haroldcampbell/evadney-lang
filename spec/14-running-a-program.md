@@ -663,7 +663,17 @@ Tests: reject languageSpec/m88_language_spec_test.ev:TestM93Case9330CallDepth
 
 ### errors.memory
 
-Undecided: How much memory can a program use, and what happens beyond that? Today records and text may take 32 GiB, and then the program stops with `runtime: out of memory`. Slices and maps have no limit: `make([]i64, n)` with a very large `n` fills the memory of the computer.
+A program has one heap budget for records, text, slices and maps together. An allocation that exceeds the budget stops the program with `runtime: out of memory` and exit status 2. The default is 512 MiB. Set `EV_MEMORY_LIMIT` to a positive byte count, or use a binary suffix such as `512MiB`. The largest supported budget is 32 GiB.
+
+```ev run 1000
+module main
+
+fn main() -> i32 {
+    return i32(len(make([]i64, 1000)))
+}
+```
+
+Tests: reject languageSpec/m88_language_spec_test.ev:TestM93Case9330MemoryLimit
 
 ### exceptions.uncaught
 

@@ -6584,9 +6584,41 @@ fn vmHeapInit(vm i64) {
 	vmSetHeap(vm)
 }
 
-// vmRegionBytes is the address space a heap reserves (32 GB); pages hold
-// memory only once they are used.
+// Largest supported program heap budget. Only touched pages use physical memory.
 fn vmRegionBytes() -> i64 { return 34359738368}
+
+// Parse the budget before allocating the program heap.
+fn vmMemoryLimit() -> i64 {
+	let env i64 = sys.Getenv("EV_MEMORY_LIMIT")
+	if env == native.Null() { return 536870912}
+	let end i64 = sys.Length(env)
+	var at i64 = 0
+	var value i64 = 0
+	for at < end {
+		let digit i64 = native.LoadU8(native.PointerAdd(env, at)) - 48
+		if digit < 0 || digit > 9 { break}
+		if value >(vmRegionBytes() - digit) / 10 { break}
+		value = value * 10 + digit
+		at ++
+	}
+	let suffix i64 = native.PointerAdd(env, at)
+	var unit i64 = 0
+	if at == end { unit = 1
+	} else if sys.SameString(suffix, "KiB") { unit = 1024
+	} else if sys.SameString(suffix, "MiB") { unit = 1048576
+	} else if sys.SameString(suffix, "GiB") { unit = 1073741824}
+	if value == 0 || unit == 0 || value > vmRegionBytes() / unit {
+		writeCString(2, "runtime: invalid EV_MEMORY_LIMIT (use bytes, KiB, MiB or GiB, up to 32 GiB)\n")
+		sys.Exit(2)
+	}
+	return value * unit
+}
+
+fn vmClaim(heap i64, bytes i64) {
+	let used i64 = vmGet(heap, 396)
+	if bytes < 0 || bytes > vmGet(heap, 395) - used { vmOutOfMemory()}
+	vmSet(heap, 396, used + bytes)
+}
 
 // vmPageHeap reserves a heap's region and makes its page state: [0] the
 // region's address (a number), [1] pages in use from its start, [2] pages
@@ -6595,13 +6627,17 @@ fn vmRegionBytes() -> i64 { return 34359738368}
 // each slot size s (16 to 2048 bytes, index s / 16): [8 + index] its free
 // list, [137 + index] the next unused slot of its current page and
 // [266 + index] that page's end (numbers).
+// Slots 395 and 396 hold the program budget and the bytes charged to it.
 fn vmPageHeap() -> i64 {
-	let heap i64 = vmAllocate(395 * 8)
-	let base i64 = sys.Reserve(vmRegionBytes())
+	let heap i64 = vmAllocate(397 * 8)
+	let budget i64 = vmMemoryLimit()
+	vmSet(heap, 395, budget)
+	let pages i64 = (budget + 65535) / 65536
+	let base i64 = sys.Reserve(pages * 65536)
 	if base == native.Null() { vmOutOfMemory()}
 	vmSet(heap, 0, native.Tag(base))
-	vmSet(heap, 2, vmRegionBytes() / 65536)
-	vmSetPointer(heap, 3, vmAllocate(vmRegionBytes() / 65536 * 8))
+	vmSet(heap, 2, pages)
+	vmSetPointer(heap, 3, vmAllocate(pages * 8))
 	vmSetPointer(heap, 4, vmAllocate(256 * 16))
 	vmSet(heap, 6, 256)
 	return heap
@@ -6627,6 +6663,8 @@ fn vmPageAddress(heap i64, page i64) -> i64 { return native.Untag(vmGet(heap, 0)
 // vmTakePages returns the first of count free pages in a row, zeroed: a
 // freed run (first fit) or pages past those in use, which are zero already.
 fn vmTakePages(heap i64, count i64) -> i64 {
+	if count > vmGet(heap, 2) { vmOutOfMemory()}
+	vmClaim(heap, count * 65536)
 	let runs i64 = vmPointer(heap, 4)
 	for var index = 0; index < vmGet(heap, 5); index ++ {
 		let first i64 = vmGet(runs, index * 2)
@@ -6654,6 +6692,7 @@ fn vmTakePages(heap i64, count i64) -> i64 {
 // vmFreePages returns count pages from first to the free runs, joined with
 // the runs next to them, and lets the system reclaim their memory.
 fn vmFreePages(heap i64, first i64, count i64) {
+	vmSet(heap, 396, vmGet(heap, 396) - count * 65536)
 	let table i64 = vmPointer(heap, 3)
 	for var page = first; page < first + count; page ++ { vmSet(table, page, 0)}
 	sys.Reclaim(vmPageAddress(heap, first), count * 65536)
@@ -6759,11 +6798,26 @@ fn vmTracksPresence() -> bool {
 // vmBuffer allocates an owned element or slot buffer and counts it.
 fn vmBuffer(bytes i64) -> i64 {
 	let vm i64 = vmHeap()
+	var heap i64 = native.Null()
 	if vm != native.Null() {
+		heap = vmPointer(vm, 36)
+		vmClaim(heap, bytes + 24)
 		if vmGet(vm, 59) != 0 { vmCountObject(vm, 0, bytes)}
 		vmHeapCharge(vm, bytes)
 	}
-	return vmAllocate(bytes)
+	let block i64 = vmAllocate(bytes + 16)
+	if block == native.Null() { vmOutOfMemory()}
+	vmSetPointer(block, 0, heap)
+	vmSet(block, 1, bytes + 24)
+	return native.PointerAdd(block, 16)
+}
+
+fn vmFreeBuffer(data i64) {
+	if data == native.Null() { return}
+	let block i64 = native.PointerAdd(data, 0 - 16)
+	let heap i64 = vmPointer(block, 0)
+	if heap != native.Null() { vmSet(heap, 396, vmGet(heap, 396) - vmGet(block, 1))}
+	vmFree(block)
 }
 
 fn vmHeapCharge(vm i64, bytes i64) {
@@ -7133,7 +7187,7 @@ fn vmSweep(vm i64, release bool) {
 						if kind == 3 { live = live + native.LoadU64(native.PointerAdd(object, 8)) * 24}
 					} else {
 						if flags & 32 != 0 { vmSet(stats, 15, vmGet(stats, 15) + 1)}
-						if kind == 2 || kind == 3 { vmFree(native.Untag(native.LoadU64(native.PointerAdd(object, 24))))}
+						if kind == 2 || kind == 3 { vmFreeBuffer(native.Untag(native.LoadU64(native.PointerAdd(object, 24))))}
 						freed = freed + 1
 						if ! release {
 							if size > 65536 { vmFreePages(heap, page, step)
@@ -7160,7 +7214,7 @@ fn vmSweep(vm i64, release bool) {
 fn vmHeapFree(vm i64) {
 	vmSweep(vm, true)
 	let heap i64 = vmPointer(vm, 36)
-	sys.Unreserve(vmPageAddress(heap, 0), vmRegionBytes())
+	sys.Unreserve(vmPageAddress(heap, 0), vmGet(heap, 2) * 65536)
 	vmFree(vmPointer(heap, 3))
 	vmFree(vmPointer(heap, 4))
 	vmFree(heap)
@@ -7249,6 +7303,7 @@ fn vmCopyFlags(destination i64, source i64, low i64, count i64) {
 }
 
 fn vmArrayBuffer(capacity i64, bytes i64) -> i64 {
+	if capacity < 0 || capacity > vmRegionBytes() / bytes { vmOutOfMemory()}
 	if vmTracksPresence() { return vmBuffer(capacity * bytes + vmFlagBytes(capacity))}
 	return vmBuffer(capacity * bytes)
 }
@@ -7283,7 +7338,7 @@ fn vmAppendWord(array i64, word i64) {
 		if vmTracksPresence() { sys.Copy(native.PointerAdd(data, capacity * bytes), vmArrayFlags(array), vmFlagBytes(length))}
 		let old i64 = vmPointer(array, 3)
 		sys.Copy(data, old, length * bytes)
-		vmFree(old)
+		vmFreeBuffer(old)
 		vmSetPointer(array, 3, data)
 		vmSet(array, 1, capacity)
 	}
@@ -7420,7 +7475,7 @@ fn vmMapGrow(table i64) {
 			}
 		}
 	}
-	vmFree(slots)
+	vmFreeBuffer(slots)
 }
 
 fn vmMapSet(table i64, key i64, value i64) {
@@ -7511,6 +7566,7 @@ fn vmLoadPayload(payload i64, length i64) -> i64 {
 		let size i64 = vmU32(native.PointerAdd(payload, at))
 		if at + 4 + size > textEnd { return rejectArtifact("truncated ABF v3 text table")}
 		// Literal texts live as long as the VM, outside the heap.
+		vmClaim(vmPointer(vm, 36), size + 8)
 		let object i64 = vmAllocate(size + 8)
 		vmSet(object, 0, size)
 		sys.Copy(native.PointerAdd(object, 8), native.PointerAdd(payload, at + 4), size)
@@ -7690,8 +7746,10 @@ fn vmTrace(pc i64, op i64) {
 // vmMake runs MAKE (26) outside vmExecuteLoop: a slice of b's length
 // with c-byte elements into a.
 fn vmMake(vm i64, base i64, a i64, b i64, c i64) -> bool {
+	let word i64 = vmWord(base, b)
+	if native.RawLess(native.Untag(vmRegionBytes()), word) { vmOutOfMemory()}
 	let length i64 = vmGet(base, b)
-	if length < 0 {
+	if native.RawLess(word, native.Null()) {
 		vmFail(vm, "make: negative length")
 		return false
 	}
@@ -8147,6 +8205,8 @@ fn vmTypedOp(vm i64, base i64, op i64, a i64, b i64, c i64) -> bool {
 			let leftText i64 = vmPointer(base, b)
 			let rightText i64 = vmPointer(base, c)
 			if operator == 0 { vmSetPointer(base, a, vmConcat(leftText, rightText)); return true}
+			if operator == 10 { vmSet(base, a, vmTextLess(leftText, rightText)); return true}
+			if operator == 11 { vmSet(base, a, 1 - vmTextLess(rightText, leftText)); return true}
 			return vmFail(vm, "invalid text operation") != 0
 		}
 	}

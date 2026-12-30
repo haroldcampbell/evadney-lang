@@ -4619,7 +4619,7 @@ fn emitWidth(e mut Emitter, function frontend.FunctionInfo, parameter text, call
 	let bindings[] frontend.TypeBinding = callee.Checked.TypeBindings
 	for var index = 0; index < len(bindings); index ++ {
 		let bound text = bindings[index].Type
-		let decided bool = typeCode(typeKind(bound)) > 0 || typeKind(bound) == "text" || lookup(e, "$width:" + bound) >= 0
+		let decided bool = typeCode(typeKind(bound)) > 0 || typeKind(bound) == "text" || typeKind(bound) == "bool" || lookup(e, "$width:" + bound) >= 0
 		if bindings[index].Parameter == parameter && decided { return loadWidth(mut e, bound, register)}
 	}
 	for var index = 0; index < len(function.TypeParameters); index ++ {
@@ -4639,7 +4639,8 @@ fn emitWidth(e mut Emitter, function frontend.FunctionInfo, parameter text, call
 
 fn loadWidth(e mut Emitter, type text, register i64) -> bool {
 	let kind text = typeKind(type)
-	if typeCode(kind) > 0 { loadInteger(mut e, register, typeCode(kind))
+	if kind == "bool" { loadInteger(mut e, register, typeCode("byte"))
+	} else if typeCode(kind) > 0 { loadInteger(mut e, register, typeCode(kind))
 	} else if kind == "text" { loadInteger(mut e, register,-1)
 	} else {
 		let known i64 = lookup(e, "$width:" + type)

@@ -322,3 +322,24 @@ fn TestM95GenericConversionDiagnostics() {
 		"EV102: cannot convert T to " + target, "module main\nfn convert<T: Integer>(a T) -> i64 { return i64(a) }\nfn main() -> i32 { return 0 }")
 	}
 }
+
+fn memoryProgram(body text, limit text, status i32, output text) {
+	fixture_support.WriteText("memory.ev", "module main\nfn main() -> i32 {\n" + body + "\n}")
+	fixture_support.Run([] text { "build", "-o", "memory.evb", "memory.ev"}, 0)
+	let result = test.RunEvWith(test.Command{ Args: [] text { "run", "memory.evb"}, Environment: [] text { "EV_MEMORY_LIMIT=" + limit}})
+	test.Assert(result.Outcome == test.CommandOutcome.Exited && result.ExitStatus == status)
+	if status == 0 { test.Assert(result.Stdout == output)} else { test.Assert(result.Stderr == output)}
+	test.Assert(raw.Remove("memory.evb"))
+}
+
+fn TestM93Case9330MemoryLimit() {
+	let both = "let a = make([]byte, 600000)\nlet b = make([]byte, 600000)\nreturn i32(len(a) + len(b))"
+	memoryProgram(both, "2MiB", 0, "1200000\n")
+	memoryProgram(both, "1MiB", 2, "runtime: out of memory\n")
+	let mixed = "let a = make([]byte, 600000)\nlet t = text(a)\nreturn i32(len(t) + len(a))"
+	memoryProgram(mixed, "1MiB", 2, "runtime: out of memory\n")
+	let table = "var m = make(map[i64]i64)\nfor var i i64 = 0; i < 40000; i++ { m[i] = i }\nreturn i32(len(m))"
+	memoryProgram(table, "1MiB", 2, "runtime: out of memory\n")
+	// The bounded check above fails on runners without a budget.
+	memoryProgram("var n i64 = 1000000000000\nlet a = make([]i64, n)\nreturn i32(len(a))", "1MiB", 2, "runtime: out of memory\n")
+}

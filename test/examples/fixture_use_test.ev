@@ -1,0 +1,137 @@
+module fixtureUse
+use std.test
+use std.fs
+use std.text
+
+// Every file in testdata is used (M89-GUARD-05, case 8955). A file is used
+// when a test names it or a folder above it, or a table that a test reads
+// does. Run with the repository root as the fixture root:
+//
+//	ev test --fixtures . test/examples/fixture_use_test.ev
+
+// The files that no test named when the check was added. This list may only
+// get shorter: use a file or delete it, then remove its line.
+fn knownPath() -> text { return "testdata/m89-clear-names/unused-fixtures.txt"}
+
+fn knownLimit() -> i64 { return 108}
+
+fn read(path text) -> text {
+	let contents, loaded = raw.ReadText(path, 16777216)
+	if ! loaded { raw.TestFail("cannot read " + path)}
+	return contents
+}
+
+fn tree(root text) -> [] text {
+	let files, listed = raw.ListTree(root)
+	if ! listed { raw.TestFail("cannot list " + root)}
+	return files
+}
+
+// name records token, as a path under testdata.
+fn name(named map[text] bool, token text) {
+	var path text = token
+	if text.HasPrefix(path, "testdata/") { path = path[9:]}
+	for len(path) > 0 && path[len(path) - 1] == '/' { path = path[: len(path) - 1]}
+	if len(path) > 0 { named[path] = true}
+}
+
+// literals records each string literal of a program.
+fn literals(named map[text] bool, source text) {
+	var at i64 = 0
+	for at < len(source) {
+		let quote byte = source[at]
+		at ++
+		if quote != '"' && quote != '\'' { continue}
+		var end i64 = at
+		for end < len(source) && source[end] != quote && source[end] != '\n' {
+			if source[end] == '\\' { end ++}
+			end ++
+		}
+		if end >= len(source) || source[end] != quote { continue}
+		if quote == '"' { name(named, source[at: end])}
+		at = end + 1
+	}
+}
+
+// words records each word of a table.
+fn words(named map[text] bool, table text) {
+	var start i64 = 0
+	for var at = 0; at <= len(table); at ++ {
+		if at < len(table) && ! separates(table[at]) { continue}
+		if at > start { name(named, table[start: at])}
+		start = at + 1
+	}
+}
+
+fn separates(value byte) -> bool {
+	return value == ' ' || value == '\t' || value == '\r' || value == '\n' || value == '|' || value == ',' || value == '"' || value == ':' || value == '[' || value == ']' || value == '{' || value == '}'
+}
+
+fn isTable(path text) -> bool {
+	return text.HasSuffix(path, ".txt") || text.HasSuffix(path, ".tsv") || text.HasSuffix(path, ".json") || text.HasSuffix(path, ".yml")
+}
+
+fn used(named map[text] bool, path text) -> bool {
+	if named[path]{ return true}
+	for var at = 0; at < len(path); at ++ {
+		if path[at] == '/' && named[path[: at]]{ return true}
+	}
+	return false
+}
+
+fn TestM89Case8955EveryFixtureIsUsed() {
+	test.Assert(test.StageFixture("test", "tests"))
+	test.Assert(test.StageFixture("testdata", "testdata"))
+	test.Assert(test.StageFixture("toolchain/qualification.yml", "qualification.yml"))
+	let named map[text] bool = make(map[text] bool)
+	words(named, read("qualification.yml"))
+	let tests[] text = tree("tests")
+	for var index = 0; index < len(tests); index ++ {
+		if text.HasSuffix(tests[index], ".ev") { literals(named, read("tests/" + tests[index]))}
+	}
+	// The release recipe names its inputs by their paths.
+	test.Assert(test.StageFixture("bootstrap/tooling/qualificationrecipe/module.ev", "recipe.ev"))
+	literals(named, read("recipe.ev"))
+	let files[] text = tree("testdata")
+	for var index = 0; index < len(files); index ++ {
+		if text.HasSuffix(files[index], "_test.ev") { literals(named, read("testdata/" + files[index]))}
+	}
+	// A table that is used may name further files, some of them tables.
+	let scanned map[text] bool = make(map[text] bool)
+	var more bool = true
+	for more {
+		more = false
+		for var index = 0; index < len(files); index ++ {
+			let path text = files[index]
+			if scanned[path] || ! isTable(path) || "testdata/" + path == knownPath() || ! used(named, path) { continue}
+			scanned[path] = true
+			more = true
+			words(named, read("testdata/" + path))
+		}
+	}
+	let listed map[text] bool = make(map[text] bool)
+	let known text = read(knownPath())
+	var count i64 = 0
+	var start i64 = 0
+	for var at = 0; at < len(known); at ++ {
+		if known[at] != '\n' { continue}
+		listed[known[start: at]] = true
+		count ++
+		start = at + 1
+	}
+	var problems text = ""
+	var stillListed i64 = 0
+	for var index = 0; index < len(files); index ++ {
+		let path text = files[index]
+		if text.HasSuffix(path, "README.md") || "testdata/" + path == knownPath() { continue}
+		if listed[path]{
+			stillListed ++
+			if used(named, path) { problems += "\ntestdata/" + path + " is used now; remove it from " + knownPath()}
+		} else if ! used(named, path) {
+			problems += "\nno test uses testdata/" + path + "; use it or delete it"
+		}
+	}
+	if stillListed != count { problems += "\n" + knownPath() + " names a file that is gone; remove its line"}
+	if count > knownLimit() { problems += "\n" + knownPath() + " may only get shorter"}
+	if problems != "" { raw.TestFail(problems)}
+}

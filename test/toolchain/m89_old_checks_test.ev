@@ -57,6 +57,9 @@ fn TestM89Case8954Characters() {
 		fixture_support.WriteText("char.ev", "module main\nfn main() -> i32 { let n " + values[index] + "\nreturn 0 }\n")
 		buildFails("char.ev", "EV102: cannot use text as [")
 	}
+	// The error points at the value.
+	fixture_support.WriteText("char.ev", "module main\nfn main() -> i32 { let n [3]char = \"Sammy\"\nreturn 0 }\n")
+	buildFails("char.ev", "char.ev:2:36: EV102")
 	fixture_support.WriteText("char.ev", "module main\nfn main() -> i32 { let s = \"a\"\nlet c char = s\nreturn 0 }\n")
 	buildFails("char.ev", "EV102: cannot use text as char")
 }

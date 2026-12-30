@@ -22,7 +22,8 @@ fn forms() -> [] text {
 		"fn f(a Int) {}|EV102|unknown type Int",
 		"fn f(a any) {}|EV102|any was removed; use an enum with data, a type parameter or interface",
 		"fn f() { x := 1 }|EV101|",
-		"type X = Y|EV102|write alias type X = Y for another name for the same type"}
+		"type X = Y|EV102|write alias type X = Y for another name for the same type",
+		"alias type X = Text|EV102|Text was removed; use text"}
 }
 
 fn check(line text) -> test.CommandResult{

@@ -169,7 +169,7 @@ fn main() -> i32 { return 0 }", "EV102: write alias type X = []text for another 
 fn main() -> i32 { return 0 }", "EV102: write alias type X<T> = []T for another name for the same type")
 	refused("alias type X = i64
 fn main() -> i32 { return 0 }", "EV102: an alias can't name i64; write type X i64 to make a new type")
-	refused("alias type X = Text
+	refused("alias type X = text
 fn main() -> i32 { return 0 }", "EV102: an alias can't name text; write type X text to make a new type")
 	refused("type X Pet
 fn main() -> i32 { return 0 }", "EV102: a new type's base is an integer type, text, bool or char, not Pet")

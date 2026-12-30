@@ -56,7 +56,8 @@ def refused():
             return False
     except ConnectionRefusedError:
         return True
-    except socket.timeout:
+    except (socket.timeout, ConnectionResetError):
+        # macOS resets a connection still queued when the listener closes.
         return False
 
 

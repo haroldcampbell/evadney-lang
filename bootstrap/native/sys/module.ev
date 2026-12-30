@@ -406,6 +406,59 @@ fn Pipe(block i64) -> i64 {
 	return status
 }
 
+// A private Unix socket transports one syscall result. SCM_RIGHTS moves
+// a successful open's descriptor into the requesting process.
+fn FileSocketPair(ends i64) -> bool {
+	let pair i64 = Allocate(8)
+	let ok bool = checked(native.Call4(function(120, "socketpair"), native.Untag(1), native.Untag(1), native.Null(), pair)) == 0
+	if ok {
+		native.StoreU64(ends, load32(pair))
+		native.StoreU64(word(ends, 1), load32(native.PointerAdd(pair, 4)))
+	}
+	Free(pair)
+	return ok
+}
+
+fn FileReply(fd i64, sending bool, passing bool, value i64) -> i64 {
+	// Darwin msghdr, iovec, cmsghdr + int, and one signed payload word.
+	let msg i64 = Allocate(88)
+	let vec i64 = word(msg, 6)
+	let control i64 = word(msg, 8)
+	let data i64 = word(msg, 10)
+	native.StoreWord(word(msg, 2), vec)
+	native.StoreU32(word(msg, 3), 1)
+	native.StoreWord(vec, data)
+	native.StoreU64(word(vec, 1), 8)
+	native.StoreU64(data, value)
+	if passing && (!sending || value >= 0) {
+		native.StoreWord(word(msg, 4), control)
+		native.StoreU32(word(msg, 5), 16)
+		native.StoreU32(control, 16)
+		native.StoreU32(native.PointerAdd(control, 4), 65535)
+		native.StoreU32(word(control, 1), 1)
+		native.StoreU32(native.PointerAdd(control, 12), value)
+	}
+	var n i64 =-1
+	for {
+		if sending { n = checkedLong(native.Call3(function(121, "sendmsg"), native.Untag(fd), msg, native.Null()))}
+		else { n = checkedLong(native.Call3(function(122, "recvmsg"), native.Untag(fd), msg, native.Null()))}
+		if ! Interrupted(n) { break}
+	}
+	var result i64 =-1
+	if n == 8 {
+		result = native.LoadU64(data)
+		if ! sending && passing && result >= 0 {
+			result =-1
+			if load32(word(msg, 5)) == 16 && load32(word(control, 1)) == 1 {
+				result = load32(native.PointerAdd(control, 12))
+				if number(native.Call3(function(90, "__fcntl"), native.Untag(result), native.Untag(2), native.Untag(1))) < 0 { Close(result); result =-1}
+			}
+		}
+	}
+	Free(msg)
+	return result
+}
+
 // PreparePipeWriter keeps writes bounded and makes a closed reader return EPIPE.
 fn PreparePipeWriter(file i64) -> bool {
 	return setNonblocking(file) && number(native.Call3(function(90, "__fcntl"), native.Untag(file), native.Untag(73), native.Untag(1))) == 0
@@ -750,6 +803,15 @@ fn WaitJobEvent(queue i64, ms i64) -> i64 {
 }
 
 // DetachOwner lets the short-lived session leader be reaped immediately.
+fn ExitChild() { native.Call1(function(114, "_exit"), native.Null())}
+
+fn IsolateWorker(reader i64, sender i64) -> bool {
+	if checked(native.Call2(function(111, "setpgid"), native.Null(), native.Null())) != 0 { return false}
+	let upper i64 = number(native.Call0(function(112, "getdtablesize")))
+	for var fd = 3; fd < upper; fd ++ { if fd != reader && fd != sender { Close(fd)}}
+	return true
+}
+
 fn DetachOwner() -> i64 { return checked(native.Call0(function(109, "fork")))}
 
 // ForkJob starts a group leader behind a pipe gate. It reports readiness

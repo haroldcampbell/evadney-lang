@@ -5,6 +5,7 @@ use std.fs
 use std.io
 use std.http
 use std.process
+use std.sqlite
 use std.trace
 
 fn spin(root text) -> i32 {
@@ -31,6 +32,17 @@ fn main() -> i32 {
 	raw.AtomicWrite(root + "/pid", identity.Stdout)
 	var config = http.Config{ Address: args[0], MaxRequestBytes: 256, MaxResponseBytes: 256, MaxConcurrent: 1, HandlerTimeoutMS: 100, ShutdownTimeoutMS: 100}
 	if args[1] == "term" || args[1] == "int" { config.HandlerTimeoutMS = 60000}
+	let dbGrant, _ = authority.Request(trace.SystemScope.Database)
+	let db = [] i64 { 0}
+	if args[1] == "sqlite" {
+		let handle, state = sqlite.Open(dbGrant, root + "/db")
+		if state != sqlite.Status.OK{ return 3}
+		db[0] = handle
+		if sqlite.Exec(handle, "CREATE TABLE example (value TEXT)") != sqlite.Status.OK ||
+		sqlite.Exec(handle, "INSERT INTO example VALUES ('retained')") != sqlite.Status.OK{ return 4}
+		let wait = sqlite.QueryText(handle, "PRAGMA busy_timeout=5000")
+		if wait.Status != sqlite.Status.OK{ return 5}
+	}
 	let missing i32
 	let opened = [] i64 { 0}
 	let visits = [] i32 { 0}
@@ -60,6 +72,31 @@ fn main() -> i32 {
 			raw.AtomicWrite(root + "/entered", [] byte("entered"))
 			let ignored = localDeadline()
 			raw.AtomicWrite(root + "/late", [] byte("late"))
+		}
+		if request.Path == "/open" {
+			raw.AtomicWrite(root + "/entered", [] byte("entered"))
+			let file, ok = fs.Open(root + "/input", false)
+			raw.AtomicWrite(root + "/late", [] byte("late"))
+		}
+		if request.Path == "/output" {
+			let file, ok = fs.Open(root + "/input", true)
+			if ! ok { return http.Response{ Status: 500}}
+			opened[0] = file
+			raw.AtomicWrite(root + "/entered", [] byte("entered"))
+			let written = io.Write(file, make([] byte, 1048576))
+			raw.AtomicWrite(root + "/late", [] byte("late"))
+		}
+		if request.Path == "/sqlite" {
+			raw.AtomicWrite(root + "/entered", [] byte("entered"))
+			let state = sqlite.Exec(db[0], "UPDATE example SET value='late'")
+			raw.AtomicWrite(root + "/late", [] byte("late"))
+		}
+		if request.Path == "/fast" && args[1] == "sqlite" && visits[0] > 0 {
+			if sqlite.Close(db[0]) != sqlite.Status.InvalidHandle{ return http.Response{ Status: 500}}
+			let fresh, state = sqlite.Open(dbGrant, root + "/db")
+			if state != sqlite.Status.OK{ return http.Response{ Status: 500}}
+			let row = sqlite.QueryText(fresh, "SELECT value FROM example")
+			if row.Value.Value != "retained" || sqlite.Close(fresh) != sqlite.Status.OK{ return http.Response{ Status: 500}}
 		}
 		if request.Path == "/input" {
 			let file, ok = fs.Open(root + "/input", false)

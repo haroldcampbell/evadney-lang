@@ -1,0 +1,181 @@
+module moduleRules
+use std.test
+use fixture_support
+use package_fixture
+
+// Chapter 2 of the language spec links these tests, because its rules need
+// several files. Every test builds its program from text. The tests that
+// end in Refused break the rule that the test before them follows.
+
+fn write(path text, value text) {
+	let folder = raw.PathDir(path)
+	fixture_support.Require(raw.IsDir(folder) || raw.MkdirAll(folder, 493), "could not create a folder for " + path)
+	fixture_support.WriteText(path, value)
+}
+
+fn entry(imports text, result text) {
+	write("app/main.ev", "module main\n" + imports + "\n\nfn main() -> i32 { return " + result + " }\n")
+}
+
+fn prints(expected text) {
+	fixture_support.Run([] text { "check", "app/main.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "app.evb", "app/main.ev"}, 0)
+	let ran = fixture_support.Run([] text { "run", "app.evb"}, 0)
+	fixture_support.Require(ran.Stdout == expected + "\n", "expected " + expected + ", got " + ran.Stdout)
+	fixture_support.Require(raw.RemoveAll("app.evb"), "could not remove app.evb")
+}
+
+fn refuses(message text) {
+	fixture_support.RequireText(fixture_support.Run([] text { "check", "app/main.ev"}, 1).Stderr, message)
+	fixture_support.RequireText(fixture_support.Run([] text { "build", "-o", "app.evb", "app/main.ev"}, 1).Stderr, message)
+	package_fixture.RequireAbsent("app.evb")
+}
+
+fn TestM93Case9350Folder() {
+	write("app/shapes/round/circle.ev", "module shapes.round\n\nfn Sides() -> i32 { return 1 }\n")
+	entry("use shapes.round", "round.Sides()")
+	prints("1")
+}
+
+fn TestM93Case9350FolderRefused() {
+	entry("use shapes.round", "round.Sides()")
+	write("app/shapes/round/circle.ev", "module round\n\nfn Sides() -> i32 { return 1 }\n")
+	refuses("app/shapes/round/circle.ev:1:1: EV104: module layout mismatch: declared round; expected shapes.round")
+}
+
+fn TestM93Case9350FileName() {
+	write("app/shapes/any_name.ev", "module shapes\n\nfn Sides() -> i32 { return 4 }\n")
+	entry("use shapes", "shapes.Sides()")
+	prints("4")
+}
+
+fn TestM93Case9350FileNameRefused() {
+	write("app/shapes.ev", "module shapes\n\nfn Sides() -> i32 { return 4 }\n")
+	entry("use shapes", "shapes.Sides()")
+	refuses("app/main.ev:2:5: EV104: missing or invalid module shapes")
+}
+
+fn TestM93Case9350SeveralFiles() {
+	write("app/shapes/one.ev", "module shapes\n\nfn Sides() -> i32 { return count() }\n")
+	write("app/shapes/two.ev", "module shapes\n\nfn count() -> i32 { return 4 }\n")
+	entry("use shapes", "shapes.Sides()")
+	prints("4")
+}
+
+fn TestM93Case9350SeveralFilesRefused() {
+	write("app/shapes/one.ev", "module shapes\n\nfn Sides() -> i32 { return count() }\n")
+	entry("use shapes", "shapes.Sides()")
+	write("app/shapes/two.ev", "module shapes\n\nfn count() -> i32 { return 4 }\n\nfn Sides() -> i32 { return 5 }\n")
+	refuses("app/shapes/two.ev:5:4: EV102: duplicate declaration Sides")
+}
+
+fn TestM93Case9350ImportsPerFile() {
+	write("app/shapes/one.ev", "module shapes\nuse std.text\n\nfn Sides() -> i32 { return size(\"ab\") + i32(text.ByteLen(\"ab\")) }\n")
+	write("app/shapes/two.ev", "module shapes\nuse std.text\n\nfn size(word text) -> i32 { return i32(text.ByteLen(word)) }\n")
+	entry("use shapes", "shapes.Sides()")
+	prints("4")
+}
+
+fn TestM93Case9350ImportsPerFileRefused() {
+	write("app/shapes/one.ev", "module shapes\nuse std.text\n\nfn Sides() -> i32 { return size(\"ab\") + i32(text.ByteLen(\"ab\")) }\n")
+	entry("use shapes", "shapes.Sides()")
+	write("app/shapes/two.ev", "module shapes\n\nfn size(word text) -> i32 { return i32(text.ByteLen(word)) }\n")
+	refuses("app/shapes/two.ev:3:40: EV102: unresolved call qualifier text")
+	// An import isn't passed on to the files that import the module either.
+	write("app/shapes/two.ev", "module shapes\n\nfn size(word text) -> i32 { return 2 }\n")
+	entry("use shapes", "shapes.Sides() + i32(text.ByteLen(\"a\"))")
+	refuses("EV102: unresolved call qualifier text")
+}
+
+fn TestM93Case9350NoCycle() {
+	write("app/left/one.ev", "module left\nuse right\n\nfn Left() -> i32 { return right.Right() }\n")
+	write("app/right/one.ev", "module right\n\nfn Right() -> i32 { return 4 }\n")
+	entry("use left\nuse right", "left.Left()")
+	prints("4")
+}
+
+fn TestM93Case9350NoCycleRefused() {
+	write("app/left/one.ev", "module left\nuse right\n\nfn Left() -> i32 { return right.Right() }\n")
+	entry("use left\nuse right", "left.Left()")
+	write("app/right/one.ev", "module right\nuse left\n\nfn Right() -> i32 { return 4 }\n")
+	refuses("EV104: import cycle")
+}
+
+fn TestM93Case9350ImportMainRefused() {
+	write("app/shapes/one.ev", "module shapes\nuse main\n\nfn Sides() -> i32 { return main.main() }\n")
+	entry("use shapes", "shapes.Sides()")
+	refuses("app/shapes/one.ev:2:5: EV104: missing or invalid module main")
+}
+
+// visibility has a public and a private name of every kind.
+fn visibility() {
+	write("app/shapes/one.ev", "module shapes\n\nfn Sides() -> i32 { return count() }\n\nfn count() -> i32 { return 4 }\n\n" +
+	"type Color enum { Red Blue }\n\ntype color enum { Red Blue }\n\nalias type Row = []i32\n\nalias type row = []i32\n\n" +
+	"type Id i32\n\ntype id i32\n\nconstraint Small = i32 | u8\n\nconstraint small = i32 | u8\n")
+}
+
+fn TestM93Case9350Private() {
+	visibility()
+	let helpers = "\n\nfn twice<T: shapes.Small>(value T) -> T { return value + value }\n\n" +
+	"fn row() -> shapes.Row { if shapes.Color.Red == shapes.Color.Blue { return []i32{} } return []i32{1} }"
+	entry("use shapes" + helpers, "shapes.Sides() + i32(shapes.Id(1)) + twice(1) + row()[0]")
+	prints("8")
+}
+
+fn TestM93Case9350PrivateRefused() {
+	visibility()
+	entry("use shapes", "shapes.count()")
+	refuses("EV102: unresolved or private name shapes.count")
+	entry("use shapes", "i32(shapes.id(1))")
+	refuses("EV102: inaccessible type shapes.id")
+	entry("use shapes\n\nfn same(items shapes.row) -> i32 { return 1 }", "4")
+	refuses("EV102: inaccessible type shapes.row")
+	entry("use shapes\n\nfn same() -> bool { return shapes.color.Red == shapes.color.Blue }", "4")
+	refuses("EV102: private enum shapes.color")
+	entry("use shapes\n\nfn twice<T: shapes.small>(value T) -> T { return value + value }", "4")
+	refuses("EV102: private constraint shapes.small")
+}
+
+fn TestM93Case9350UnqualifiedCall() {
+	write("app/left/one.ev", "module left\n\nfn Side() -> i32 { return 1 }\n")
+	write("app/right/one.ev", "module right\n\nfn Side() -> i32 { return 2 }\n")
+	entry("use left", "Side()")
+	prints("1")
+	entry("use left\nuse right", "left.Side() * 10 + right.Side()")
+	prints("12")
+}
+
+fn TestM93Case9350UnqualifiedCallRefused() {
+	write("app/left/one.ev", "module left\n\nfn Side() -> i32 { return 1 }\n")
+	write("app/right/one.ev", "module right\n\nfn Side() -> i32 { return 2 }\n")
+	entry("use left\nuse right", "Side()")
+	refuses("app/main.ev:5:27: EV102: ambiguous name Side")
+	entry("use left\n\nfn Side() -> i32 { return 9 }", "Side()")
+	refuses("EV102: ambiguous name Side")
+}
+
+fn TestM93Case9350QualifiedType() {
+	write("app/shapes/one.ev", "module shapes\n\ntype Point struct { X i32 }\n")
+	entry("use shapes\n\nfn read(point shapes.Point) -> i32 { return point.X }", "read(shapes.Point{X: 4})")
+	prints("4")
+}
+
+fn TestM93Case9350QualifiedTypeRefused() {
+	write("app/shapes/one.ev", "module shapes\n\ntype Point struct { X i32 }\n")
+	entry("use shapes\n\nfn read(point Point) -> i32 { return point.X }", "4")
+	refuses("app/main.ev:4:9: EV102: unknown type Point")
+}
+
+fn TestM93Case9350SameLastName() {
+	write("app/left/side/one.ev", "module left.side\n\nfn Value() -> i32 { return 1 }\n")
+	write("app/right/side/one.ev", "module right.side\n\nfn Value() -> i32 { return 2 }\n")
+	entry("use left.side\nuse right.side as other", "side.Value() * 10 + other.Value()")
+	prints("12")
+}
+
+fn TestM93Case9350SameLastNameRefused() {
+	write("app/left/side/one.ev", "module left.side\n\nfn Value() -> i32 { return 1 }\n")
+	write("app/right/side/one.ev", "module right.side\n\nfn Value() -> i32 { return 2 }\n")
+	entry("use left.side\nuse right.side", "4")
+	refuses("app/main.ev:3:5: EV103: invalid or duplicate import: side already names left.side; write: right.side as NAME")
+}

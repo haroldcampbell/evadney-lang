@@ -531,6 +531,64 @@ fn JSONOnly(handler fn(Request) -> Response) -> fn(Request) -> Response{
 	}
 }
 
+type SiteRules struct {
+	Hosts[] text
+	TrustedOrigins[] text
+}
+
+fn siteHeader(request Request, name text) -> (text, i64) {
+	var value text = ""
+	var count i64 = 0
+	for var index = 0; index < len(request.Headers); index ++ {
+		if equalHeaderName(request.Headers[index].Name, name) {
+			value = request.Headers[index].Value
+			count ++
+		}
+	}
+	return value, count
+}
+
+fn siteListed(values[] text, value text) -> bool {
+	for var index = 0; index < len(values); index ++ {
+		if equalHeaderName(values[index], value) { return true}
+	}
+	return false
+}
+
+// originHost returns what follows the scheme. The caller compares it with a
+// value it already accepts, so a malformed origin can't match.
+fn originHost(origin text) -> text {
+	if len(origin) > 8 && equalHeaderName(origin[: 8], "https://") { return origin[8:]}
+	if len(origin) > 7 && equalHeaderName(origin[: 7], "http://") { return origin[7:]}
+	return ""
+}
+
+// SameSiteOnly refuses requests that a web page on another site made. It
+// doesn't identify the caller: a program can send any header.
+fn SameSiteOnly(site SiteRules, handler fn(Request) -> Response) -> fn(Request) -> Response{
+	let hosts[] text = [] text { site.Hosts...}
+	let trusted[] text = [] text { site.TrustedOrigins...}
+	return fn(request Request) -> Response{
+		let host, hostsSeen = siteHeader(request, "Host")
+		if hostsSeen != 1 || host == "" || ! siteListed(hosts, host) { return routeAnswer(403, "Host refused\n")}
+		if request.Method == "GET" || request.Method == "HEAD" || request.Method == "OPTIONS" { return handler(request)}
+		let fetch, fetchSeen = siteHeader(request, "Sec-Fetch-Site")
+		let origin, originsSeen = siteHeader(request, "Origin")
+		if fetchSeen > 1 { return routeAnswer(403, "Repeated Sec-Fetch-Site\n")}
+		if originsSeen > 1 { return routeAnswer(403, "Repeated Origin\n")}
+		if fetchSeen == 1 && (fetch == "same-origin" || fetch == "none") { return handler(request)}
+		if originsSeen == 1 {
+			let source text = originHost(origin)
+			if source != "" && (siteListed(trusted, origin) || fetchSeen == 0 && equalHeaderName(host, source)) {
+				return handler(request)
+			}
+		}
+		if fetchSeen == 1 { return routeAnswer(403, "Sec-Fetch-Site refused\n")}
+		if originsSeen == 1 { return routeAnswer(403, "Origin refused\n")}
+		return handler(request)
+	}
+}
+
 type ClientOutcome enum {
 	Completed
 	Invalid

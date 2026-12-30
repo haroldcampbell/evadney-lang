@@ -1,0 +1,30 @@
+module main
+use std.authority
+use std.cli
+use std.http
+use std.process
+use std.trace
+
+fn main() -> i32 {
+	let args[] text = cli.Args()
+	if len(args) != 3 { return 2}
+	let network, allowed = authority.Request(trace.SystemScope.Network)
+	let grant, granted = authority.Request(trace.SystemScope.ProcessExec)
+	if ! allowed || ! granted { return 3}
+	let pid process.Result = process.Run(grant, process.Request{ Executable: "/bin/sh", Directory: "/",
+		Args: [] text { "-c", "echo $PPID"}, TimeoutMS: 2000, Stdout: process.StreamMode.Capture, StdoutBytes: 32})
+	if ! raw.AtomicWrite(args[2] + "/server.pid", pid.Stdout) { return 4}
+	var site http.SiteRules = http.SiteRules{ Hosts: [] text { "Example.Test:8080", "[::1]:8080", "example.test"}}
+	if args[1] == "empty" { site.Hosts = [] text {}}
+	if args[1] == "9106" { site.TrustedOrigins = [] text { "HTTPS://ADMIN.example.test"}}
+	let handle = http.SameSiteOnly(site, fn(request http.Request) -> http.Response{
+		raw.AtomicWrite(args[2] + "/handled", [] byte("called"))
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("ok")}
+	})
+	if len(site.Hosts) > 0 { site.Hosts[0] = "changed.test"}
+	if len(site.TrustedOrigins) > 0 { site.TrustedOrigins[0] = "https://changed.test"}
+	let status http.Status = http.Serve(network, http.Config{ Address: args[0], MaxRequestBytes: 4096,
+		MaxResponseBytes: 4096, MaxConcurrent: 2, ReadTimeoutMS: 2000, HandlerTimeoutMS: 2000, ShutdownTimeoutMS: 1000}, handle)
+	if status == http.Status.OK{ return 0}
+	return 5
+}

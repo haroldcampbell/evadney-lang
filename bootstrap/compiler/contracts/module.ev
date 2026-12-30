@@ -977,6 +977,9 @@ visiting map[text] bool) -> [] text {
 		if len(value.Operands) > 1 && (binding == "http.JSONOnly" || binding == "stdlib.http.JSONOnly") {
 			return boundaryExceptions(mut scan, body, value.Operands[1], visiting)
 		}
+		if len(value.Operands) > 2 && (binding == "http.SameSiteOnly" || binding == "stdlib.http.SameSiteOnly") {
+			return boundaryExceptions(mut scan, body, value.Operands[2], visiting)
+		}
 		if len(value.Operands) > 1 && (binding == "http.Routes" || binding == "stdlib.http.Routes") {
 			return routeExceptions(mut scan, body, value.Operands[1], visiting)
 		}

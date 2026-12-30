@@ -1,0 +1,59 @@
+module m91HTTP
+use std.test
+use std.text
+use fixture_support
+
+fn stage() {
+	fixture_support.Stage("m91-http-request-safety/server.ev", "server.ev")
+	fixture_support.Stage("m91-http-request-safety/probe.py", "probe.py")
+	fixture_support.Stage("m86-http-server/stream-client.ev", "client.ev")
+	fixture_support.Run([] text { "build", "-o", "server.evb", "server.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "client.evb", "client.ev"}, 0)
+}
+
+fn probe(mode text) {
+	let root text = raw.TestFixtureRoot(".")
+	let script text = root + "/probe.py"
+	let allocate test.CommandResult = test.RunEvWith(test.Command{
+		Args: [] text { "run", "client.evb", "--", script, "port", "0"},
+		Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	let port text = text.Trim(allocate.Stdout)
+	let number, parsed = text.ParseI64(port)
+	fixture_support.Require(allocate.ExitStatus == 0 && parsed == text.ParseI64Status.Ok && number > 0 && number <= 65535,
+	"could not allocate loopback port: " + allocate.Stderr)
+	let served, probed = test.RunEvPair(
+	test.Command{ Args: [] text { "run", "server.evb", "--", "127.0.0.1:" + port, mode, root},
+		Environment: [] text { "EV_CAPABILITIES=network,process.exec"}},
+	test.Command{ Args: [] text { "run", "client.evb", "--", script, mode, port, root},
+		Environment: [] text { "EV_CAPABILITIES=process.exec"}})
+	fixture_support.Require(probed.Outcome == test.CommandOutcome.Exited && probed.ExitStatus == 0 && probed.Stdout == "ok\n" &&
+	served.Outcome == test.CommandOutcome.Exited && served.ExitStatus == 0, "case " + mode + ": " + probed.Stderr + served.Stderr)
+}
+
+fn TestM91Case9101Host() { stage(); probe("9101")}
+fn TestM91Case9102SafeMethods() { stage(); probe("9102")}
+fn TestM91Case9103FetchSite() { stage(); probe("9103")}
+fn TestM91Case9104Origin() { stage(); probe("9104")}
+fn TestM91Case9105NonBrowser() { stage(); probe("9105")}
+fn TestM91Case9106TrustedOrigins() { stage(); probe("9106")}
+fn TestM91Case9107DuplicatesAndEmptyHosts() { stage(); probe("9107"); probe("empty")}
+
+fn TestM91Case9108ExceptionBoundary() {
+	let setups[] text = [] text {
+		"let handle = http.SameSiteOnly(site, callback)",
+		"let inner = http.JSONOnly(callback)\nlet handle = http.SameSiteOnly(site, inner)",
+		"let inner = http.SameSiteOnly(site, callback)\nlet handle = http.JSONOnly(inner)",
+		"let handle, ok = http.Routes(http.Route{Method: \"POST\", Pattern: \"/\", Handle: http.SameSiteOnly(site, callback)})",
+		"let router, ok = http.Routes(http.Route{Method: \"POST\", Pattern: \"/\", Handle: callback})\nlet handle = http.SameSiteOnly(site, router)"}
+	for var i = 0; i < len(setups); i ++ {
+		let prefix text = "module main\nuse std.authority\nuse std.http\nuse std.trace\ntype Abort struct { Code i32 }\n" +
+		"fn callback(request http.Request) -> http.Response { "
+		let suffix text = " }\nfn main() -> i32 {\nlet cap, allowed = authority.Request(trace.SystemScope.Network)\n" +
+		"let site = http.SiteRules{}\n" + setups[i] + "\nlet status = http.Serve(cap, http.Config{}, handle)\nreturn 0\n}\n"
+		fixture_support.WriteText("bad.ev", prefix + "throw Abort{Code: 1}" + suffix)
+		let rejected test.CommandResult = fixture_support.Run([] text { "build", "-o", "bad.evb", "bad.ev"}, 1)
+		fixture_support.RequireText(rejected.Stderr, "catch and translate it inside the callback")
+		fixture_support.WriteText("good.ev", prefix + "return http.Response{Status: 200}" + suffix)
+		fixture_support.Run([] text { "build", "-o", "good" + raw.Decimal(i) + ".evb", "good.ev"}, 0)
+	}
+}

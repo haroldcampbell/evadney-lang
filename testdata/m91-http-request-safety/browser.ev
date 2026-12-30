@@ -1,0 +1,34 @@
+// Run two instances with network granted: browser.evb -- 8080 and browser.evb -- 8081.
+// Both pages submit to 127.0.0.1:8080. The receiving handler logs each accepted POST.
+module main
+use std.authority
+use std.cli
+use std.http
+use std.trace
+
+fn page(request http.Request) -> http.Response{
+	if request.Method == "POST" {
+		cli.Out("POST reached handler\n")
+		return http.Response{ Status: 200, ContentType: "text/plain", Body: [] byte("POST accepted")}
+	}
+	return http.Response{ Status: 200, ContentType: "text/html", Body: [] byte(
+		`<!doctype html><title>M91 browser check</title>
+<form method="post" action="http://127.0.0.1:8080/"><button>Submit form</button></form>
+<button id="send">Send fetch</button><output id="result"></output>
+<script>send.onclick = async () => {
+  try { result.textContent = await (await fetch('http://127.0.0.1:8080/', {method:'POST'})).text() }
+  catch (e) { result.textContent = e.message }
+}</script>`)}
+}
+
+fn main() -> i32 {
+	let args[] text = cli.Args()
+	if len(args) != 1 { return 2}
+	let network, allowed = authority.Request(trace.SystemScope.Network)
+	if ! allowed { return 3}
+	let address text = "127.0.0.1:" + args[0]
+	let status http.Status = http.Serve(network, http.Config{ Address: address, MaxRequestBytes: 4096,
+		MaxResponseBytes: 4096, MaxConcurrent: 4, HandlerTimeoutMS: 2000, ShutdownTimeoutMS: 1000}, http.SameSiteOnly(http.SiteRules{ Hosts: [] text { address}}, page))
+	if status == http.Status.OK{ return 0}
+	return 4
+}

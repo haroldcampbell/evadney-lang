@@ -8,7 +8,7 @@ the compiler while a chapter is under review.
 
 ## Chapters
 
-Eleven of 15 chapters are written. Chapter numbers are fixed.
+Fourteen of 15 chapters are written. Chapter numbers are fixed.
 
 | # | Chapter | Covers | Status |
 | ---: | --- | --- | --- |
@@ -22,9 +22,9 @@ Eleven of 15 chapters are written. Chapter numbers are fixed.
 | 8 | [Records and enums](08-records-and-enums.md) | Copying, equality, enums with data, `match` | Written; five rules fail until compiler bugs are fixed |
 | 9 | [Collections and pointers](09-collections-and-pointers.md) | Arrays, slices, maps, indexing, `append`, `?*T` | Written; thirteen rules fail until compiler bugs are fixed |
 | 10 | [Generics](10-generics.md) | Aliases, type parameters, constraints, generic records | Written; eleven rules fail until compiler bugs are fixed |
-| 11 | Errors and cleanup | `Result`, `?`, exceptions, `defer` | Not written |
-| 12 | Capabilities and limits | Scopes, work bounds, deadlines, tracing | Not written |
-| 13 | Macros | Quotation and expansion | Not written |
+| 11 | [Errors and cleanup](11-errors-and-cleanup.md) | `Result`, `?`, exceptions, `defer` | Written; two rules fail until compiler bugs are fixed |
+| 12 | [Capabilities and limits](12-capabilities-and-limits.md) | Scopes, work bounds, deadlines, tracing | Written |
+| 13 | [Macros](13-macros.md) | Quotation and expansion | Written |
 | 14 | [Running a program](14-running-a-program.md) | Startup, exit status, runtime errors, memory | Written; two rules fail until compiler bugs are fixed |
 | 15 | Interfaces with methods | Methods and receivers, named interfaces, interface values, method constraints, reading a value back | Design in progress |
 

@@ -958,9 +958,9 @@ Tests: reject languageSpec/m88_language_spec_test.ev:TestM93Case9320UnsetMap
 
 ### maps.unset-read
 
-Reading or setting an entry of a map that was never set is a runtime error.
+Reading an entry of a map that was never given a value is an error when the program is checked, also with two results, as in `let v, ok = ages["Ann"]`. Where the checker can't tell, such as for a map that comes from a parameter or a field, the read stops the program with `value is not indexable`. `len` of such a map is 0.
 
-```ev stop value is not indexable
+```ev reject EV102 line=5
 module main
 
 fn main() -> i32 {
@@ -969,12 +969,25 @@ fn main() -> i32 {
 }
 ```
 
-```ev stop value is not indexable
+```ev reject EV102 line=5
 module main
 
 fn main() -> i32 {
     var ages map[text]i32
-    ages["Ann"] = 4
+    let age, found = ages["Ann"]
+    if found { return age }
+    return 4
+}
+```
+
+```ev stop value is not indexable
+module main
+
+fn age(ages map[text]i32) -> i32 { return ages["Ann"] }
+
+fn main() -> i32 {
+    var ages map[text]i32
+    if len(ages) == 0 { return age(ages) }
     return 4
 }
 ```

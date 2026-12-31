@@ -783,7 +783,7 @@ Tests: reject languageSpec/m88_language_spec_test.ev:TestM93Case9390Failing
 
 ### tests.import
 
-`ev test` finds tests only in files that import `std.test`. Elsewhere a name that starts with `Test` has no special meaning.
+`ev test` finds tests only in files that import `std.test`. Elsewhere a name that starts with `Test` has no special meaning. A `_test.ev` file that has such a function but no `use std.test` isn't an error, but `ev test` reports that it skipped it, with a line such as `SKIP own_test.ev: no use std.test`.
 
 Tests: accept languageSpec/m88_language_spec_test.ev:TestM93Case9390ImportNeeded
 

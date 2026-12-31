@@ -623,32 +623,57 @@ fn main() -> i32 {
 
 ### numbers.char-arithmetic
 
-`+`, `-`, `*` and a leading `-` work on a `char`, and the result is a `char`.
+`+`, `-`, `*`, `/`, `%`, a leading `-`, the compound assignments, `++` and `--` don't work on a `char`, also when every operand is a constant. A character literal beside a `byte` is a `byte`, so `line[i] - '0'` is `byte` arithmetic and stays allowed. Comparing two `char` values is allowed.
+
+```ev reject EV102 line=4
+module main
+
+fn main() -> i32 {
+    let next = 'a' + 1
+    return i32(next)
+}
+```
+
+```ev reject EV102 line=5
+module main
+
+fn main() -> i32 {
+    var letter = 'c'
+    let gap = letter - 'a'
+    return i32(gap)
+}
+```
+
+```ev reject EV102 line=5
+module main
+
+fn main() -> i32 {
+    var letter = 'a'
+    letter++
+    return i32(letter)
+}
+```
+
+Why: A `char` names a character. The sum or the distance of two characters is a number, and the result often has no character.
+
+Fix: Convert to a number first, and back to `char` if the result is a character.
 
 ```ev run 2
 module main
 
 fn main() -> i32 {
-    let next = 'a' + 1
-    let gap = 'c' - 'a'
-    if next != 'b' { return 0 }
-    return i32(gap)
+    let letter = 'c'
+    let next = char(i32('a') + 1)
+    let line = "7"
+    let digit = line[0] - '0'
+    if next != 'b' || digit != 7 || letter < 'a' { return 0 }
+    return i32(letter) - i32('a')
 }
 ```
-
-```ev run 194
-module main
-
-fn main() -> i32 {
-    return i32('a' * 2)
-}
-```
-
-Nothing to reject: It is an additional use of the operators.
 
 ### numbers.char-range
 
-A `char` holds a number from 0 to 255. A conversion or calculation that leaves this range is a runtime error.
+A `char` holds a number from 0 to 255. Converting a number outside this range to `char` is a runtime error.
 
 ```ev stop byte overflow
 module main
@@ -659,34 +684,17 @@ fn main() -> i32 {
 }
 ```
 
-```ev stop byte overflow
-module main
-
-fn main() -> i32 {
-    var letter = 'a'
-    return i32(letter * 2 * 2)
-}
-```
-
-```ev stop byte overflow
-module main
-
-fn main() -> i32 {
-    var letter = 'a'
-    return i32(letter - 'c')
-}
-```
-
 Why: No character has such a number.
 
-Fix: Convert to `i32` first when the result is a number and not a character, as for a distance.
+Fix: Check the number before converting it, or keep it as a number.
 
-```ev run -2
+```ev run 4
 module main
 
 fn main() -> i32 {
-    var letter = 'a'
-    return i32(letter) - i32('c')
+    var code = 300
+    if code > 255 { return 4 }
+    return i32(char(code))
 }
 ```
 

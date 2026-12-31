@@ -425,7 +425,9 @@ fn TestM95RepeatedMemberIdentity() {
 
 fn TestM93Case9390ImportNeeded() {
 	fixture_support.WriteText("own_test.ev", "module sums\n\nfn TestSum() { }\n")
-	fixture_support.RequireText(fixture_support.Run([] text { "test", "own_test.ev"}, 0).Stdout, "0 tests, 0 failures")
+	let skipped = fixture_support.Run([] text { "test", "own_test.ev"}, 0).Stdout
+	fixture_support.RequireText(skipped, "SKIP own_test.ev: no use std.test")
+	fixture_support.RequireText(skipped, "0 tests, 0 failures")
 	testFile("own_test.ev", "fn TestSum() { }\n")
 	fixture_support.RequireText(fixture_support.Run([] text { "test", "own_test.ev"}, 0).Stdout, "1 tests, 0 failures")
 }

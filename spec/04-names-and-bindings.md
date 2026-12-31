@@ -1139,7 +1139,7 @@ fn main() -> i32 {
 
 ### names.unused
 
-A local and a private function that nothing uses are errors. A parameter may go unused.
+A local and a private function that nothing uses are errors, also when the local holds the result of a call. A parameter may go unused.
 
 ```ev reject EV102 line=4
 module main
@@ -1147,6 +1147,17 @@ module main
 fn main() -> i32 {
     let total = 4
     return 0
+}
+```
+
+```ev reject EV102 line=6
+module main
+
+fn add(a i32, b i32) -> i32 { return a + b }
+
+fn main() -> i32 {
+    let total = add(1, 2)
+    return 4
 }
 ```
 

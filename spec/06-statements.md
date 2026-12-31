@@ -1252,7 +1252,7 @@ fn main() -> i32 {
 
 ### statements.unused-value
 
-A statement that calculates a value and drops it is an error, also when the value is the result of a call. `_ = ` drops a value on purpose.
+A statement that calculates a value and drops it is an error, such as `1 + 2`, `"a"` or a name by itself. A call is the exception: whether dropping its result is an error is [`statements.dropped-result`](#statementsdropped-result). A local that holds a result and is never read is [`names.unused`](04-names-and-bindings.md#namesunused).
 
 ```ev reject EV102 line=4
 module main
@@ -1263,28 +1263,31 @@ fn main() -> i32 {
 }
 ```
 
-```ev reject EV102 line=6
+```ev reject EV102 line=5
 module main
 
-fn add(a i32, b i32) -> i32 { return a + b }
-
 fn main() -> i32 {
-    add(1, 2)
-    return 4
+    let count = 4
+    count
+    return count
 }
 ```
 
 Why: The value was meant for something, or the statement does nothing.
 
-Fix: Use the value, remove the statement, or write `_ = ` before a call that is there for its effect.
+Fix: Use the value, or remove the statement.
 
 ```ev run 4
 module main
 
-fn add(a i32, b i32) -> i32 { return a + b }
-
 fn main() -> i32 {
-    _ = add(1, 2)
-    return add(1, 3)
+    let count = 1 + 3
+    return count
 }
 ```
+
+### statements.dropped-result
+
+`_ = ` drops the result of a call on purpose, and `_, _ = ` drops two.
+
+Undecided: Is a call whose result is dropped without `_ = `, such as `fs.Close(handle)` or `add(1, 2)`, an error? Today it builds, except for a dropped `Result`, which is refused. M96 counts the places this would change before the maintainer decides.

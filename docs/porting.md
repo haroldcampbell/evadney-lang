@@ -54,6 +54,7 @@ Conventions:
 | `Length(value)`, `SameString(left, right)` | C string length and equality |
 | `Reserve(count)`, `Unreserve(region, count)` | Address space that takes memory when touched; its release |
 | `Reclaim(at, count)` | Lets the system take back the memory behind unused pages |
+| `PhysicalMemory()` | Installed memory in bytes, or 0 if unavailable (Darwin: `sysctlbyname("hw.memsize")`) |
 | `AvailableMemory()` | Free (including speculative), file-backed and purgeable bytes, or -1 if unavailable |
 | `PeakMemory()` | The process's peak resident memory in bytes |
 

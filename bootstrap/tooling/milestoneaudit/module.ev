@@ -17,6 +17,7 @@ type Options struct {
 }
 
 type Audit struct {
+	CodeRoot text
 	Root text
 	Directory text
 	Category text
@@ -119,7 +120,7 @@ fn inventory(root text, selected text) -> i64 {
 		if ! relativeFile(selected) { return usage()}
 		let page text = raw.PathJoin(selected, "milestone.md")
 		if verifiedPath(root, page) == "" { return common.Operational("milestones", "could not read " + page)}
-		cli.Out("{\"schema\":1,\"milestones\":[" + encode(inspect(root, selected)) + "]}\n")
+		cli.Out("{\"schema\":1,\"milestones\":[" + encode(inspect(root, selected, "")) + "]}\n")
 		return 0
 	}
 	let completed, status = fs.ListTree(raw.PathJoin(root, "specs/milestones-completed"), 4096)
@@ -130,22 +131,22 @@ fn inventory(root text, selected text) -> i64 {
 	for var index = 0; index < len(completed); index ++ {
 		let path text = completed[index]
 		if hasSuffix(path, "/milestone.md") {
-			records = append(records, encode(inspect(root, "specs/milestones-completed/" + raw.PathDir(path))))
+			records = append(records, encode(inspect(root, "specs/milestones-completed/" + raw.PathDir(path), "")))
 		}
 	}
 	for var index = 0; index < len(planned); index ++ {
 		let path text = planned[index]
 		if ! hasSuffix(path, "/milestone.md") { continue}
 		let directory text = "specs/milestones-planned/" + raw.PathDir(path)
-		let audit Audit = inspect(root, directory)
+		let audit Audit = inspect(root, directory, "")
 		if audit.Category == "reopened" { records = append(records, encode(audit))}
 	}
 	cli.Out("{\"schema\":1,\"milestones\":[" + common.Join(records, ",") + "]}\n")
 	return 0
 }
 
-fn inspect(root text, directory text) -> Audit{
-	var audit Audit = Audit{ Root: root, Directory: directory, Category: "planned", Issues: [] text {},
+fn inspect(root text, directory text, codeRoot text) -> Audit{
+	var audit Audit = Audit{ CodeRoot: codeRoot, Root: root, Directory: directory, Category: "planned", Issues: [] text {},
 		Documents: [] text {}, Links: [] text {}, Requirements: [] text {}, Cases: [] text {},
 		RequirementSeen: make(map[text] bool), CaseSeen: make(map[text] bool), LinkSeen: make(map[text] bool),
 		CaseRequirements: make(map[text][] text), Catalog: "", Status: ""}
@@ -321,7 +322,18 @@ fn scanLinks(audit mut Audit, document text, source text) {
 		let decoded, _ = text.Replace(filename, "%20", " ", 64)
 		let unresolved text = raw.PathJoin(raw.PathDir(document), decoded)
 		let relative text = lexicalPath(unresolved)
-		if relative == "" { issue(mut audit, "link outside audit root: " + unresolved); continue}
+		if relative == "" {
+			// With --code-root, a link may leave the planning root only for a file inside the code root.
+			// Decide by the written path first, so a missing file elsewhere is still reported as outside.
+			let written text = lexicalPath(raw.PathJoin(audit.Root, unresolved)[1:])
+			if audit.CodeRoot == "" || written == "" || ! containsPath(audit.CodeRoot, "/" + written) {
+				issue(mut audit, "link outside audit root: " + unresolved); continue
+			}
+			let physical, status = fs.ResolvePath(raw.PathJoin(audit.Root, unresolved))
+			if status != fs.Status.Ok{ issue(mut audit, "missing link: " + unresolved); continue}
+			if ! containsPath(audit.CodeRoot, physical) { issue(mut audit, "link outside audit root: " + unresolved)}
+			continue
+		}
 		if audit.LinkSeen[relative]{ continue}
 		audit.LinkSeen[relative] = true
 		audit.Links = append(audit.Links, relative)
@@ -376,7 +388,7 @@ fn checkLedger(root text, options Options) -> i64 {
 	if read != fs.ReadStatus.Ok || ! parsed || ! schemaOK || schema != 1 {
 		return common.Operational("milestones", "unreadable or unsupported evidence ledger")
 	}
-	let audit Audit = inspect(root, options.Milestone)
+	let audit Audit = inspect(root, options.Milestone, options.CodeRoot)
 	for var index = 0; index < len(audit.Issues); index ++ {
 		let problem text = audit.Issues[index]
 		if problem != "historical single-file conformance catalog" { return rejected(problem)}

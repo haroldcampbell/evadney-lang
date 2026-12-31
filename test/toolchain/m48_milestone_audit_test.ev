@@ -59,11 +59,24 @@ fn TestM48Cases4803And4809ProofGate() {
 	fixture_support.WriteText("ledger.json", ledger(revision, artifact, first + "," + second))
 	fixture_support.RequireText(fixture_support.Run(args, 0).Stdout, "\"outcomes\":2")
 	fixture_support.Stage("m48", "code")
+	let closeout text = "audit/specs/milestones-completed/m99-example/closeout.md"
+	let codeArgs = [] text { args..., "--code-root", "code"}
+	fixture_support.WriteText(closeout, "[source](../../../../code/assertions.ev)")
+	fixture_support.RequireText(fixture_support.Run(args, 1).Stderr, "link outside audit root")
+	fixture_support.Run(codeArgs, 0)
+	fixture_support.WriteText(closeout, "[source](../../../../code/missing.ev)")
+	fixture_support.RequireText(fixture_support.Run(codeArgs, 1).Stderr, "missing link")
+	fixture_support.WriteText(closeout, "[source](../../../../ledger.json)")
+	fixture_support.RequireText(fixture_support.Run(codeArgs, 1).Stderr, "link outside audit root")
+	fixture_support.WriteText(closeout, "[source](../../../../elsewhere/missing.ev)")
+	fixture_support.RequireText(fixture_support.Run(codeArgs, 1).Stderr, "link outside audit root")
+	fixture_support.WriteText(closeout, "[source](../../../../code/../ledger.json)")
+	fixture_support.RequireText(fixture_support.Run(codeArgs, 1).Stderr, "link outside audit root")
+	fixture_support.WriteText(closeout, "")
 	let codeAssertion text = "\"assertionRoot\":\"code\"," + assertion
 	let codeProof text = proof("first", codeAssertion, revision, artifact, artifact)
 	fixture_support.WriteText("ledger.json", ledger(revision, artifact, codeProof + "," + second))
 	fixture_support.RequireText(fixture_support.Run(args, 1).Stderr, "requires --code-root")
-	let codeArgs = [] text { args..., "--code-root", "code"}
 	fixture_support.Run(codeArgs, 0)
 	fixture_support.WriteText("code/assertions.ev", "// moved assertion")
 	fixture_support.RequireText(fixture_support.Run(codeArgs, 1).Stderr, "location or text differs")

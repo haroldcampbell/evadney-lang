@@ -76,12 +76,14 @@ fn checkTypeNames(program mut FrontProgram, unit UnitInfo, types map[text] bool)
 	}
 }
 
-// A package may have its own Result, without type parameters.
+// A package may have its own Result, without type parameters. No bare return:
+// the checked-in seed, which builds stage 0, predates it.
 fn checkTypeName(program mut FrontProgram, unit UnitInfo, name text, start i64, end i64, parameters[] TypeParameterInfo) {
-	if ! builtInTypeName(name) || (name == "Result" && len(parameters) == 0) { return}
-	var message text = name + " is a built-in type; choose another name"
-	if name == "Result" { message = "Result<T, E> is built in; a type named Result can't have type parameters"}
-	reject(mut program, unit.Path, unit.Source, start, end, "EV102", message, "resolver")
+	if builtInTypeName(name) && (name != "Result" || len(parameters) > 0) {
+		var message text = name + " is a built-in type; choose another name"
+		if name == "Result" { message = "Result<T, E> is built in; a type named Result can't have type parameters"}
+		reject(mut program, unit.Path, unit.Source, start, end, "EV102", message, "resolver")
+	}
 }
 
 fn checkParameterNames(program mut FrontProgram, unit UnitInfo, module text, parameters[] TypeParameterInfo, types map[text] bool) {

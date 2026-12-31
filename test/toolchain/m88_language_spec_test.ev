@@ -80,7 +80,8 @@ fn stops(declarations text, statements text, message text) {
 	test.Assert(fs.Remove("stops.evb") == fs.Status.Ok)
 }
 fn TestM93Case9320UnsetMap() {
-	stops("", "var m map[text]i32\nm[\"a\"] = 1", "runtime: value is not indexable")
+	// M96 refuses the write when no path gives m a value, so one path does here.
+	stops("", "var m map[text]i32\nvar ready = false\nif ready { m = make(map[text]i32) }\nm[\"a\"] = 1", "runtime: value is not indexable")
 }
 fn TestM93Case9320NegativeLength() {
 	stops("", "let n i64 = -1\nlet items = make([]i32, n)", "runtime: negative length")

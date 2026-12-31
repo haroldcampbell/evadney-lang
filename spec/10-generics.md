@@ -896,7 +896,7 @@ Nothing to reject: The copy follows the concrete type, as it does outside generi
 
 ### generics.zero
 
-`var x T` holds the zero value of the type that `T` stands for.
+`var x T` holds the zero value of the type that `T` stands for. So does an element that `make([]T, n)` fills and a missing entry of a `map[text]T`, also when `T` is a fixed array.
 
 ```ev run 4
 module main
@@ -911,6 +911,27 @@ fn zero<T>() -> T {
 fn main() -> i32 {
     if zero<text>() != "" || !isNil(zero<Color>()) || *zero<*i32>() != 0 { return 0 }
     return zero<i32>() + 4
+}
+```
+
+```ev run 4
+module main
+
+fn first<T>() -> T {
+    let items = make([]T, 1)
+    return items[0]
+}
+
+fn missing<T>() -> T {
+    let found = make(map[text]T)
+    return found["x"]
+}
+
+fn main() -> i32 {
+    var pair = first<[2]i32>()
+    pair[0] = 9
+    let other = missing<[2]i32>()
+    return pair[0] + first<[2]i32>()[1] + other[1] - 5
 }
 ```
 

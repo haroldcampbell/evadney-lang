@@ -381,6 +381,8 @@ type Emitter struct {
 	Writers[] bool
 	// RawWords marks a native-subset program, which shifts machine words.
 	FrozenTarget bool
+	// HoldNames makes holdValue copy a local too, for an assignment that may change it (M96-RESULT-01).
+	HoldNames bool
 	RawWords bool
 }
 
@@ -1567,7 +1569,14 @@ fn readArray(e mut Emitter, node frontend.BodyNode, type text, target i64) -> bo
 		emit(mut e, 123, frozen, 0, 0)
 		let ordinary i64 = emit(mut e, 99, prototype, frozen, 0)
 		move(mut e, target, frozen)
+		let done i64 = emitTarget(mut e, 15, 0, 0)
+		// M96-RESULT-07: an empty slot takes a copy of a zero that is an object, such as a fixed array.
+		// A zero word, such as an enum without a variant, stays as it was read.
 		patch(mut e, ordinary, here(e))
+		let word i64 = emit(mut e, 102, prototype, 0, 0)
+		copyValue(mut e, type, prototype, target)
+		patch(mut e, word, here(e))
+		patch(mut e, done, here(e))
 		patch(mut e, present, here(e))
 		return true
 	}
@@ -2344,7 +2353,7 @@ fn heldPlace(e mut Emitter, node frontend.BodyNode) -> (frontend.BodyNode, bool)
 // local or a constant is returned as it is: nothing in the statement can
 // change which value it gives.
 fn holdValue(e mut Emitter, node frontend.BodyNode) -> (frontend.BodyNode, bool) {
-	if node.Kind == "name" || node.Token.Class == "number" || node.Token.Class == "string" || node.ConstantIntKnown || len(node.Checked.EnumTag) > 0 { return node, true}
+	if node.Kind == "name" && !(e.HoldNames && lookup(e, node.Token.Value) >= 0) || node.Token.Class == "number" || node.Token.Class == "string" || node.ConstantIntKnown || len(node.Checked.EnumTag) > 0 { return node, true}
 	if node.Kind == "parentheses" { return holdValue(mut e, node.Operands[0])}
 	let type text = known(mut e, node)
 	let register i64 = temp(mut e)
@@ -2409,18 +2418,12 @@ fn assign(e mut Emitter, node frontend.BodyNode) -> bool {
 			let pair i64 = reserve(mut e, 2)
 			if ! mapLookup(mut e, right[0], pair) { return false}
 			copyLookup(mut e, right[0], pair)
-			for var index = 0; index < 2; index ++ {
-				if ! store(mut e, left[index], pair + index) { return false}
-			}
-			return true
+			return storeAll(mut e, node, pair)
 		}
 		let results, count, ok = call(mut e, right[0])
 		if ! ok { return false}
 		if count != len(left) && count >= 0 { return fail(mut e, node.Token.Start, "result count")}
-		for var index = 0; index < len(left); index ++ {
-			if ! store(mut e, left[index], results + index) { return false}
-		}
-		return true
+		return storeAll(mut e, node, results)
 	}
 	if len(left) != len(right) { return fail(mut e, node.Token.Start, "assignment shape")}
 	// An element set from a plain local reads it in place (G1).
@@ -2434,10 +2437,30 @@ fn assign(e mut Emitter, node frontend.BodyNode) -> bool {
 	for var index = 0; index < len(right); index ++ {
 		if ! storeAs(mut e, right[index], left[index].Checked.Type, base + index) { return false}
 	}
-	for var index = 0; index < len(left); index ++ {
-		if ! store(mut e, left[index], base + index) { return false}
+	if len(left) == 1 { return store(mut e, left[0], base)}
+	return storeAll(mut e, node, base)
+}
+
+// storeAll stores into several targets. Every index and map key in them is
+// worked out from left to right before any target changes (M96-RESULT-01).
+fn storeAll(e mut Emitter, node frontend.BodyNode, base i64) -> bool {
+	let count i64 = len(node.Operands[0].Operands)
+	let names i64 = len(e.Names)
+	let holding bool = e.HoldNames
+	e.HoldNames = true
+	var places[] frontend.BodyNode = [] frontend.BodyNode{}
+	var ok bool = true
+	for var index = 0; index < count && ok; index ++ {
+		let place, held = heldPlace(mut e, node.Operands[0].Operands[index])
+		places = append(places, place)
+		ok = held
 	}
-	return true
+	e.HoldNames = holding
+	for var index = 0; index < len(places) && ok; index ++ {
+		ok = store(mut e, places[index], base + index)
+	}
+	releasePlace(mut e, names)
+	return ok
 }
 
 fn store(e mut Emitter, target frontend.BodyNode, value i64) -> bool {
@@ -3394,6 +3417,9 @@ fn textOf(e mut Emitter, kind text, value i64) -> i64 {
 	if kind == "text" || kind == "(unknown)" { return value}
 	let result i64 = temp(mut e)
 	if kind == "bool" { emit(mut e, 61, result, value, 0)
+	} else if typeCode(kind) == 0 && lookup(e, "$width:" + kind) >= 0 {
+		// M96-RESULT-06: a type parameter's digits follow its actual type, so a u64 past i64 stays positive.
+		genericTyped(mut e, 0, 16, kind, result, value, value)
 	} else { emit(mut e, decimalOp(kind), result, value, 0)}
 	return result
 }

@@ -187,6 +187,9 @@ fn runTests(settings TestOptions, root text, files[] text, work text, compileTes
 		}
 		let unit, discovered = frontend.TestDeclarations(file, source, discoveredTokens)
 		if ! discovered { return common.Operational("discovery", "cannot load test file " + file)}
+		if len(unit.Functions) == 0 && ! settings.List && ! settings.JSON && settings.WorkerReport == "" {
+			if frontend.SkippedTestFile(file, source) { cli.Out("SKIP " + suiteRelative(root, file) + ": no use std.test\n")}
+		}
 		let matching[] frontend.FunctionInfo = selectCases(mut unit.Functions, settings.Prefix)
 		var cases[] frontend.FunctionInfo = [] frontend.FunctionInfo{}
 		for var caseIndex = 0; caseIndex < len(matching); caseIndex ++ {

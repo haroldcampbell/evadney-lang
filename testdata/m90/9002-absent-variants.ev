@@ -45,7 +45,7 @@ fn main() -> i32 {
 	if ! isNil(e) { return 3}
 	let r Result<i32, i32>
 	if ! isNil(r) || resultCode(r) != 0 { return 4}
-	var statuses map[text] Status
+	let statuses = make(map[text] Status)
 	let missing, found = statuses["missing"]
 	if found || code(missing) != 0 || ! isNil(missing) { return 5}
 	let p = new(Status)

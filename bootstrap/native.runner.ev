@@ -2015,6 +2015,8 @@ fn hostProcess(vm i64, host i64, entry i64, frame i64) -> bool {
 		return true
 	}
 	if host == 64 {
+		// M96-RESULT-04: the system keeps eight bits, so 256 would report success.
+		if number < 0 || number > 255 { return vmFail(vm, "exit status out of range") != 0}
 		sys.Exit(number)
 		return true
 	}
@@ -9557,7 +9559,9 @@ fn vmExecuteLoop(vm i64, closure i64, parameters i64) -> i64 {
 			if op == 56 || op == 57 {
 				let table i64 = vmPointer(base, b)
 				var slot i64 =-1
-				if table != native.Null() { slot = vmMapFind(table, vmWord(base, c))}
+				// M96-RESULT-02: a map that never got a value has no entries to read, as an unset slice has none.
+				if table == native.Null() { vmFail(vm, "value is not indexable"); status = 2; mode = 0
+				} else { slot = vmMapFind(table, vmWord(base, c))}
 				if slot >= 0 { vmSetWord(base, a, vmWord(vmMapEntry(table, slot), 2))} else { vmSet(base, a, 0)}
 				if op == 57 {
 					if slot >= 0 { vmSet(base, a + 1, 1)} else { vmSet(base, a + 1, 0)}

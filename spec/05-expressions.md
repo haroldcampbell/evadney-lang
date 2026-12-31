@@ -915,7 +915,7 @@ fn main() -> i32 {
 
 ### text.join
 
-`+` joins two texts. An integer or a `bool` next to a text is written as text.
+`+` joins two texts. An integer or a `bool` next to a text is written as text, with the digits of its type, also in generic code.
 
 ```ev reject EV102 line=4
 module main
@@ -938,6 +938,20 @@ use std.cli
 fn main() -> i32 {
     cli.Out("a" + "b" + 1 + true)
     cli.Out(2 + "c")
+    return 4
+}
+```
+
+```ev run v18446744073709551615 v-128 4
+module main
+
+use std.cli
+
+fn show<T: Integer>(value T) -> text { return "v" + value }
+
+fn main() -> i32 {
+    let big u64 = 18446744073709551615
+    cli.Out(show(big) + " " + show(i8(-128)) + " ")
     return 4
 }
 ```

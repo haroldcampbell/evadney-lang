@@ -396,6 +396,9 @@ type BindingInfo struct {
 	// Literal is the 1-based literal group of a local declared from a bare
 	// integer literal, or 0 (M71-LIT-01).
 	Literal i64
+	// Unset marks a local map declared without a value. Using an entry is an
+	// error where no path gives it one first (M96-RESULT-02).
+	Unset bool
 }
 
 // LiteralInfo is the integer type of a local declared from a bare literal
@@ -634,6 +637,23 @@ fn TestDeclarations(path text, source text, tokens map[text] LexedSource) -> (Un
 		cases = append(cases, function)
 	}
 	return UnitInfo{ Module: unit.Module, Functions: cases}, true
+}
+
+// SkippedTestFile reports a test file that declares a test function but has no
+// use std.test, so ev test skips it (M96-RESULT-08, bug 105).
+fn SkippedTestFile(path text, source text) -> bool {
+	if ! contains(source, "Test") { return false}
+	var program FrontProgram = newProgram()
+	if ! Load(mut program, path, source, false, true) { return false}
+	let unit UnitInfo = program.Units[0]
+	for var index = 0; index < len(unit.Imports); index ++ {
+		if unit.Imports[index].Name == "std.test" { return false}
+	}
+	for var index = 0; index < len(unit.Functions); index ++ {
+		let function FunctionInfo = unit.Functions[index]
+		if ! function.Macro && len(function.Name) > 4 && hasPrefix(function.Name, "Test") { return true}
+	}
+	return false
 }
 
 fn Prepare(path text, source text, requireEntry bool, testing bool, profile bool) -> (FrontProgram, i64) {
@@ -5082,6 +5102,9 @@ fn checkLocalDeclaration(context mut SemanticContext, node mut BodyNode) -> bool
 		}
 		bind(mut context, names[index], bindingType, node.Token.Value == "var")
 		if names[index].Value != "_" { bindLiteral(mut context, group)}
+		if len(node.Operands) == 0 && hasPrefix(bindingType, "map[") && names[index].Value != "_" {
+			context.Bindings[context.BindingCount - 1].Unset = true
+		}
 		let constructed bool = index < len(node.Operands) && matchType(context.Program, bindingType) && presentExpression(context, node.Operands[index])
 		if(widened || constructed) && names[index].Value != "_" { context.Flow = flowWith(context.Flow, mut variableFact(context, names[index].Value))}
 	}
@@ -5226,6 +5249,7 @@ fn checkCommaOKIndex(context mut SemanticContext, node mut BodyNode) -> Expressi
 		element = indexedType(base.Type)
 		let wanted text = mapKey(base.Type)
 		checkMapKey(mut context, wanted, mut node.Operands[1], key)
+		if node.Operands[0].Kind == "name" { checkUnsetMap(mut context, node.Operands[0])}
 	}
 	// A missing key gives nil, whatever the map holds.
 	if pointerType(element) {
@@ -6319,6 +6343,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 		let base ExpressionInfo = checkExpression(mut context, mut node.Operands[0])
 		if ! context.Template{ checkIndexedValue(mut context, node, base)}
 		let keyType text = mapKey(base.Type)
+		if node.Kind == "index" && keyType != "" && node.Operands[0].Kind == "name" { checkUnsetMap(mut context, node.Operands[0])}
 		for var index = 1; index < len(node.Operands); index ++ {
 			var item BodyNode = node.Operands[index]
 			if item.Kind == "missing" && node.Kind == "index" {
@@ -7003,6 +7028,10 @@ fn resolveDeclaration(context mut SemanticContext, name text, start i64, end i64
 		}
 	}
 	if primitive(name) { return ExpressionInfo{ Type: "type:" + normalizeType(name), Name: name, Start: start, End: end}}
+	// M96-RESULT-03: a type parameter names a type, so new(T) works in generic code.
+	for var index = 0; index < len(context.Function.TypeParameters); index ++ {
+		if context.Function.TypeParameters[index].Name == name { return ExpressionInfo{ Type: "type:" + name, Name: name, Start: start, End: end}}
+	}
 	let recordKey text = typeKey(mut context.Program, context.Unit, name)
 	if recordKey != "" && context.Program.Records[recordKey]{
 		let declared RecordInfo = context.Program.RecordDecls[recordKey]
@@ -8094,6 +8123,61 @@ fn recordField(program mut FrontProgram, unit UnitInfo, typeName text, field tex
 		if record.Fields[index].Name == field { return record.Fields[index].Type}
 	}
 	return ""
+}
+
+// checkUnsetMap rejects reading or writing an entry of a local map that no
+// path gives a value (M96-RESULT-02, question 7). Where the checker can't
+// tell, the access stops the program with value is not indexable.
+fn checkUnsetMap(context mut SemanticContext, name BodyNode) {
+	let binding i64 = findBinding(context, name.Token.Value)
+	if binding < 0 || ! context.Bindings[binding].Unset{ return}
+	// A closure may run after the map gets a value, so the runtime decides.
+	if context.Lambda != context.Bindings[binding].Lambda{ return}
+	if givenBefore(context.Body, name.Token.Value, context.Bindings[binding].Start, name.Token.Start) { return}
+	reject(mut context.Program, context.Function.Path, context.Function.Source, name.Token.Start, name.Token.End, "EV102",
+	name.Token.Value + " has no map yet; create it with make or a literal", "checker")
+}
+
+// givenBefore reports whether some path can give the local name, declared
+// at declared, a value before the access at at: something that gives it one
+// earlier in the source, in a loop that starts after the declaration and
+// holds the access, or in a closure, which may run at any time.
+fn givenBefore(node BodyNode, name text, declared i64, at i64) -> bool {
+	if node.Token.Start > declared {
+		if givingNode(node, name) && node.Token.Start < at { return true}
+		if node.Kind == "function" && givesValue(node, name) { return true}
+		let loop bool = node.Kind == "for" || node.Kind == "for-clause" || node.Kind == "for-condition"
+		if loop && node.Token.Start < at && at < node.End && givesValue(node, name) { return true}
+	}
+	for var index = 0; index < len(node.Operands); index ++ {
+		if givenBefore(node.Operands[index], name, declared, at) { return true}
+	}
+	return false
+}
+
+// givesValue reports whether anything in node can give the local name a
+// value: an assignment, &name, or name passed as mut, also in a closure.
+fn givesValue(node BodyNode, name text) -> bool {
+	if givingNode(node, name) { return true}
+	for var index = 0; index < len(node.Operands); index ++ {
+		if givesValue(node.Operands[index], name) { return true}
+	}
+	return false
+}
+
+fn givingNode(node BodyNode, name text) -> bool {
+	if node.Kind == "name" && node.Token.Value == name && node.MutStart > 0 { return true}
+	if node.Kind == "unary" && node.Token.Value == "&" && len(node.Operands) == 1 && namedNode(node.Operands[0], name) { return true}
+	if node.Kind == "assign" && len(node.Operands) > 0 {
+		let targets[] BodyNode = node.Operands[0].Operands
+		for var index = 0; index < len(targets); index ++ { if namedNode(targets[index], name) { return true}}
+	}
+	return false
+}
+
+fn namedNode(node BodyNode, name text) -> bool {
+	if node.Kind == "parentheses" && len(node.Operands) == 1 { return namedNode(node.Operands[0], name)}
+	return node.Kind == "name" && node.Token.Value == name
 }
 
 fn findBinding(context SemanticContext, name text) -> i64 {

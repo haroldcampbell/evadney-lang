@@ -941,7 +941,33 @@ Nothing to reject: Sharing is always allowed.
 
 ### maps.unset
 
-Adding an entry to a map that never received a value stops the program with `value is not indexable`.
+Adding an entry to a map that never received a value is an error when the program is checked, as reading one is ([maps.unset-read](#mapsunset-read)). Where the checker can't tell, it stops the program with `value is not indexable`.
+
+```ev reject EV102 line=5
+module main
+
+fn main() -> i32 {
+    var m map[text]i32
+    m["a"] = 7
+    return 0
+}
+```
+
+```ev stop value is not indexable
+module main
+
+fn add(m map[text]i32) { m["a"] = 7 }
+
+fn main() -> i32 {
+    var m map[text]i32
+    add(m)
+    return 0
+}
+```
+
+Why: There is no map yet to hold the entry.
+
+Fix: Create the map first.
 
 ```ev run 7
 module main
@@ -958,7 +984,7 @@ Tests: reject languageSpec/m88_language_spec_test.ev:TestM93Case9320UnsetMap
 
 ### maps.unset-read
 
-Reading an entry of a map that was never given a value is an error when the program is checked, also with two results, as in `let v, ok = ages["Ann"]`. Where the checker can't tell, such as for a map that comes from a parameter or a field, the read stops the program with `value is not indexable`. `len` of such a map is 0.
+Reading an entry of a map that was never given a value is an error when the program is checked, also with two results, as in `let v, ok = ages["Ann"]`. The checker refuses it when the map is a local declared without a value and no path gives it one first: no assignment, `mut` argument or `&` comes before the read, and none comes later in a loop that repeats the read. Where the checker can't tell, such as for a map that comes from a parameter or a field, or one given a value on only some paths, the read stops the program with `value is not indexable`. `len` of such a map is 0, and `delete` does nothing.
 
 ```ev reject EV102 line=5
 module main
@@ -977,6 +1003,28 @@ fn main() -> i32 {
     let age, found = ages["Ann"]
     if found { return age }
     return 4
+}
+```
+
+```ev reject EV102 line=5
+module main
+
+fn main() -> i32 {
+    var ages map[text]i32
+    let age = ages["Ann"]
+    ages = make(map[text]i32)
+    return age
+}
+```
+
+```ev stop value is not indexable
+module main
+
+fn main() -> i32 {
+    var ages map[text]i32
+    var ready = false
+    if ready { ages = make(map[text]i32) }
+    return ages["Ann"]
 }
 ```
 

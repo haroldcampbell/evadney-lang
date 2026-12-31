@@ -1,0 +1,155 @@
+module decidedRules
+use std.test
+use fixture_support
+use package_fixture
+
+// M96 builds the language rules that the maintainer decided for M93. Each
+// test builds its program from text and names its conformance case.
+
+fn program(source text) {
+	fixture_support.WriteText("main.ev", "module main\n\n" + source)
+}
+
+fn build() {
+	fixture_support.Run([] text { "check", "main.ev"}, 0)
+	fixture_support.Run([] text { "build", "-o", "app.evb", "main.ev"}, 0)
+}
+
+fn prints(source text, expected text) {
+	program(source)
+	build()
+	let ran = fixture_support.Run([] text { "run", "app.evb"}, 0)
+	fixture_support.Require(ran.Stdout == expected + "\n", "expected " + expected + ", got " + ran.Stdout)
+	fixture_support.Require(raw.RemoveAll("app.evb"), "could not remove app.evb")
+}
+
+fn stops(source text, message text) {
+	program(source)
+	build()
+	let ran = fixture_support.Run([] text { "run", "app.evb"}, 2)
+	fixture_support.RequireText(ran.Stderr, "runtime: " + message)
+	fixture_support.Require(raw.RemoveAll("app.evb"), "could not remove app.evb")
+}
+
+fn refuses(source text, message text) {
+	program(source)
+	fixture_support.RequireText(fixture_support.Run([] text { "check", "main.ev"}, 1).Stderr, message)
+	fixture_support.RequireText(fixture_support.Run([] text { "build", "-o", "app.evb", "main.ev"}, 1).Stderr, message)
+	package_fixture.RequireAbsent("app.evb")
+}
+
+// 9601: every index and key in the targets is worked out before any target changes.
+fn TestM96Case9601TargetKeys() {
+	prints("fn main() -> i32 {\n    var m = make(map[i64]i64)\n    var i i64 = 0\n    m[0], i, m[i] = 1, 5, 7\n" +
+	"    let five, has = m[5]\n    if has || five != 0 { return 100 }\n    return i32(m[0]) * 10 + i32(i)\n}\n", "75")
+}
+
+fn TestM96Case9602TargetIndexes() {
+	prints("fn main() -> i32 {\n    var a = []i32{1, 2}\n    var i = 0\n    i, a[i], a[i + 1] = 1, a[1], a[0]\n" +
+	"    return a[0] * 10 + a[1]\n}\n", "21")
+}
+
+fn TestM96Case9602CallResults() {
+	prints("fn two() -> (i32, i32) { return 3, 4 }\n\nfn main() -> i32 {\n    var k = 0\n    var b = []i32{0, 0, 0, 0}\n" +
+	"    k, b[k] = two()\n    return k * 10 + b[0]\n}\n", "34")
+}
+
+// 9603: a local map that no path gives a value is refused where it is read or written (question 7).
+fn TestM96Case9603UnsetMapRead() {
+	refuses("fn main() -> i32 {\n    var ages map[text]i32\n    return ages[\"Ann\"]\n}\n",
+	"main.ev:5:12: EV102: ages has no map yet; create it with make or a literal")
+}
+
+fn TestM96Case9603UnsetMapTwoResults() {
+	refuses("fn main() -> i32 {\n    var ages map[text]i32\n    let age, found = ages[\"Ann\"]\n    if found { return age }\n    return 4\n}\n",
+	"main.ev:5:22: EV102: ages has no map yet")
+}
+
+fn TestM96Case9603UnsetMapWrite() {
+	refuses("fn main() -> i32 {\n    var ages map[text]i32\n    ages[\"Ann\"] = 4\n    return 0\n}\n",
+	"main.ev:5:5: EV102: ages has no map yet; create it with make or a literal")
+}
+
+fn TestM96Case9610UnsetMapWriteParameter() {
+	stops("fn add(ages map[text]i32) { ages[\"Ann\"] = 4 }\n\nfn main() -> i32 {\n    var ages map[text]i32\n    add(ages)\n    return 0\n}\n",
+	"value is not indexable")
+}
+
+fn TestM96Case9603ReadBeforeAssignment() {
+	refuses("fn main() -> i32 {\n    var ages map[text]i32\n    let age = ages[\"Ann\"]\n    ages = make(map[text]i32)\n    return age\n}\n",
+	"main.ev:5:15: EV102: ages has no map yet")
+	refuses("fn main() -> i32 {\n    var ages map[text]i32\n    var r = 0\n    if r == 0 { r = ages[\"Ann\"] } else { ages = make(map[text]i32) }\n    return r\n}\n",
+	"main.ev:6:21: EV102: ages has no map yet")
+}
+
+fn TestM96Case9603GivenInAnEarlierPass() {
+	prints("fn main() -> i32 {\n    var ages map[text]i32\n    for var i = 0; i < 2; i ++ {\n        if i == 1 { return ages[\"Ann\"] + 4 }\n" +
+	"        ages = make(map[text]i32)\n    }\n    return 0\n}\n", "4")
+}
+
+fn TestM96Case9603MapGivenAValue() {
+	prints("fn main() -> i32 {\n    var ages map[text]i32\n    if isNil(ages) { ages = make(map[text]i32) }\n" +
+	"    ages[\"Ann\"] = 4\n    return ages[\"Ann\"]\n}\n", "4")
+}
+
+// 9604: new(T) gives a pointer to the zero of the actual type.
+fn TestM96Case9604GenericNew() {
+	prints("type P struct {\n    X i32\n    Y text\n}\n\ntype C enum { Red Blue }\n\n" +
+	"fn fresh<T>() -> *mut T { return new(T) }\n\nfn main() -> i32 {\n    let a = fresh<i32>()\n    *a = 3\n" +
+	"    let b = fresh<i32>()\n    let p = fresh<P>()\n    let t = fresh<text>()\n    let f = fresh<[2]i32>()\n" +
+	"    let q = fresh<*mut i32>()\n    let c = fresh<C>()\n    if *b != 0 || p.X != 0 || *t != \"\" || (*f)[1] != 0 || **q != 0 || !isNil(*c) { return 1 }\n" +
+	"    return 4\n}\n", "4")
+}
+
+// 9605: cli.Exit takes 0 to 255.
+fn TestM96Case9605ExitStatus() {
+	stops("use std.cli\n\nfn main() -> i32 {\n    cli.Exit(256)\n    return 0\n}\n", "exit status out of range")
+	stops("use std.cli\n\nfn main() -> i32 {\n    cli.Exit(-1)\n    return 0\n}\n", "exit status out of range")
+	program("use std.cli\n\nfn main() -> i32 {\n    cli.Exit(255)\n    return 0\n}\n")
+	build()
+	fixture_support.Run([] text { "run", "app.evb"}, 255)
+}
+
+// 9607: generic code writes the digits of every integer type.
+fn TestM96Case9607GenericText() {
+	prints("use std.cli\n\nfn show<T: Integer>(a T) -> text { return \"v\" + a }\n\nfn main() -> i32 {\n" +
+	"    let big u64 = 18446744073709551615\n    cli.Out(show(big) + \" \" + show(i64(9223372036854775807)) + \" \" + show(u32(4294967295)) + \" \" + show(u8(255)) + \" \" + show(i8(-128)) + \"\\n\")\n" +
+	"    return 4\n}\n", "v18446744073709551615 v9223372036854775807 v4294967295 v255 v-128\n4")
+}
+
+// 9608: an empty generic slot holds the zero of the actual type.
+fn TestM96Case9608GenericArrays() {
+	prints("type C enum { Red Blue }\n\nfn second<T>() -> T { let s = make([]T, 1); return s[0] }\n\n" +
+	"fn missing<T>() -> T { let m = make(map[text]T); return m[\"x\"] }\n\nfn main() -> i32 {\n" +
+	"    var a = second<[2]i32>()\n    a[0] = 9\n    let b = second<[2]i32>()\n    let c = missing<[2]i32>()\n" +
+	"    if !isNil(second<C>()) || !isNil(missing<C>()) { return 1 }\n    return a[0] + b[0] + b[1] + c[1] - 5\n}\n", "4")
+}
+
+// 9609: ev test reports a file it skips.
+fn TestM96Case9609SkippedFile() {
+	fixture_support.WriteText("sum_test.ev", "module sums\n\nfn TestSum() { }\n")
+	let alone = fixture_support.Run([] text { "test", "sum_test.ev"}, 0).Stdout
+	fixture_support.RequireText(alone, "SKIP sum_test.ev: no use std.test\n0 tests, 0 failures")
+	let folder = fixture_support.Run([] text { "test", "."}, 0).Stdout
+	fixture_support.RequireText(folder, "SKIP sum_test.ev: no use std.test")
+}
+
+// 9610: where the checker can't tell, reading an unset map stops the program.
+fn TestM96Case9610UnsetMapParameter() {
+	stops("fn age(ages map[text]i32) -> i32 { return ages[\"Ann\"] }\n\nfn main() -> i32 {\n    var ages map[text]i32\n" +
+	"    if len(ages) == 0 { return age(ages) }\n    return 4\n}\n", "value is not indexable")
+}
+
+fn TestM96Case9610UnsetMapField() {
+	stops("type Book struct {\n    Ages map[text]i32\n}\n\nfn main() -> i32 {\n    let book = Book{}\n    return book.Ages[\"Ann\"]\n}\n",
+	"value is not indexable")
+}
+
+fn TestM96Case9610OnePath() {
+	stops("fn main() -> i32 {\n    var ages map[text]i32\n    var ready = false\n    if ready { ages = make(map[text]i32) }\n" +
+	"    let age, found = ages[\"Ann\"]\n    if found { return age }\n    return 4\n}\n", "value is not indexable")
+}
+
+fn TestM96Case9610LenAndDelete() {
+	prints("fn main() -> i32 {\n    var ages map[text]i32\n    delete(ages, \"Ann\")\n    return i32(len(ages)) + 4\n}\n", "4")
+}

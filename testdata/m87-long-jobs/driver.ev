@@ -8,8 +8,12 @@ fn main() -> i32 {
 	let args[] text = cli.Args()
 	let grant, ok = authority.Request(trace.SystemScope.ProcessExec)
 	if ! ok { return 1}
+	// Only TMPDIR passes on: a sandbox may allow no other temporary folder (bug 103).
+	var environment[] text = [] text {}
+	let temporary, found = cli.Env("TMPDIR")
+	if found && temporary != "" { environment = append(environment, "TMPDIR=" + temporary)}
 	let result process.Result = process.Run(grant, process.Request{ Executable: "/usr/bin/python3", Directory: args[0],
-		Args: [] text { "-I", "probe.py", args[1]}, TimeoutMS: 60000,
+		Args: [] text { "-I", "probe.py", args[1]}, Environment: environment, TimeoutMS: 60000,
 		Stdout: process.StreamMode.Capture, Stderr: process.StreamMode.Capture, StdoutBytes: 4096, StderrBytes: 8192})
 	cli.Out(text(result.Stdout))
 	cli.Err(text(result.Stderr))

@@ -16,8 +16,12 @@ fn main() -> i32 {
 		executable = "/usr/bin/python3"
 		childArgs = [] text { [] text { "-I"}..., args[:]...}
 	}
+	// Only TMPDIR passes on: a sandbox may allow no other temporary folder (bug 103).
+	var environment[] text = [] text {}
+	let temporary, found = cli.Env("TMPDIR")
+	if found && temporary != "" { environment = append(environment, "TMPDIR=" + temporary)}
 	let result process.Result = process.Run(grant, process.Request{ Executable: executable, Directory: "/",
-		Args: childArgs, Environment: [] text {}, TimeoutMS: 60000, Stdout: process.StreamMode.Capture,
+		Args: childArgs, Environment: environment, TimeoutMS: 60000, Stdout: process.StreamMode.Capture,
 		Stderr: process.StreamMode.Capture, StdoutBytes: 4096, StderrBytes: 8192})
 	if result.Outcome != process.Outcome.Exited || ! result.HasExitCode || result.ExitCode != 0 {
 		cli.Err(text(result.Stderr))

@@ -93,10 +93,11 @@ fn TestM93Case9320NilSlice() {
 // M93 S02 runs the chapters in qualification. These tests use a small
 // checkout, so that the real command finishes in seconds.
 fn installedEv() -> text {
+	// The child's parent is the running ev. proc_pidpath works inside an agent's sandbox, where ps can't see processes.
 	fixture_support.WriteText("where.ev", "module main\nuse std.authority\nuse std.cli\nuse std.process\nuse std.trace\n\nfn main() -> i32 {\n" +
 	"\tlet grant, _ = authority.Request(trace.SystemScope.ProcessExec)\n" +
-	"\tlet result process.Result = process.Run(grant, process.Request{ Executable: \"/bin/sh\", Directory: \"/\",\n" +
-	"\t\tArgs: [] text { \"-c\", \"/bin/ps -o comm= -p $PPID\"}, Environment: [] text {}, TimeoutMS: 5000,\n" +
+	"\tlet result process.Result = process.Run(grant, process.Request{ Executable: \"/usr/bin/python3\", Directory: \"/\",\n" +
+	"\t\tArgs: [] text { \"-I\", \"-c\", \"import ctypes,os;b=ctypes.create_string_buffer(4096);n=ctypes.CDLL('/usr/lib/libproc.dylib').proc_pidpath(os.getppid(),b,4096);print(os.fsdecode(b.value) if n>0 else '')\"}, Environment: [] text {}, TimeoutMS: 5000,\n" +
 	"\t\tStdout: process.StreamMode.Capture, Stderr: process.StreamMode.Discard, StdoutBytes: 4096, StderrBytes: 0})\n" +
 	"\tcli.Out(text(result.Stdout))\n\treturn 0\n}\n")
 	fixture_support.Run([] text { "build", "-o", "where.evb", "where.ev"}, 0)

@@ -6,6 +6,27 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M95 and M93 · The language spec, and the compiler follows it
+
+- **New:** the language spec in `spec/` has 14 chapters. Every rule has programs that are accepted
+  and refused, and `ev verify spec` runs them. Qualification fails while a rule fails.
+- **New:** a program has one memory budget, half of the computer's memory up to 32 GiB. Set
+  `EV_MEMORY_LIMIT` (bytes, or `KiB`, `MiB`, `GiB`) to change it. Going over it stops the
+  program with exit status 2 and `runtime: out of memory`.
+- **Breaking:** `ev check` and `ev build` refuse more mistakes that used to build or fail when
+  run: a constant index past the end of a fixed array, a write through a read-only array or a
+  call result, repeated record fields and constant map keys, `append` to a fixed array, wrong
+  arguments to built-in functions, generic code that uses an operation not every allowed type
+  has, unknown text escapes, type parameters on `main`, and `break` outside a loop.
+- **Breaking:** a lowercase record type of another module can't be used there.
+- **Changed:** a module's own name wins over an imported one, and a program checked from its own
+  folder sees the same modules as one checked from above.
+- **Changed:** generic code can compare values with `<` when every allowed type can. Joining
+  text with `+` in generic code is still refused (bug 061).
+- **Fixed:** `append` to a `nil` slice works, a thrown record keeps its value, an alias of a
+  record can make one with `R{...}` (`new` and `make` through an alias still can't, bug 025), and a very deep call stops with `runtime: call depth exceeded`.
+- **Deprecated:** `ev verify syntax`. Use `ev verify spec`. It will be removed in the next release.
+
 ## M89 · A name means one thing
 
 - **Breaking:** an imported function or macro needs its package name: write `geo.Twice(4)`, not

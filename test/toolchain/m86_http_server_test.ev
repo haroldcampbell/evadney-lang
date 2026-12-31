@@ -403,7 +403,7 @@ fn TestM86Case8674LargeSafeHandlerIsAccepted() {
 	}
 	lines = append(lines, "\treturn http.Response{Status: 200 + total - total}\n}\n" +
 	"fn main() -> i32 { let network, allowed = authority.Request(trace.SystemScope.Network)\n" +
-	"if allowed { let status http.Status = http.Serve(network, http.Config{}, handle)} return 0}\n")
+	"if allowed { let status http.Status = http.Serve(network, http.Config{}, handle)}; return 0}\n")
 	let source, joined = text.Join(lines, "", 1048576)
 	fixture_support.Require(joined == text.JoinStatus.Ok, "could not construct the 20,000-line handler")
 	fixture_support.WriteText("boundary-large-safe.ev", source)

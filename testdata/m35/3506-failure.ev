@@ -8,7 +8,8 @@ fn Mark(label text, value i32) -> i32 {
 
 fn Fail() -> i32 {
 	cli.Out("b")
-	return 1 / 0
+	var zero i32 = 0
+	return 1 / zero
 }
 
 fn main() -> i32 {

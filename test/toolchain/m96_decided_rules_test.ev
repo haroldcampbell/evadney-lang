@@ -1,5 +1,6 @@
 module decidedRules
 use std.test
+use std.text
 use fixture_support
 use package_fixture
 
@@ -152,4 +153,121 @@ fn TestM96Case9610OnePath() {
 
 fn TestM96Case9610LenAndDelete() {
 	prints("fn main() -> i32 {\n    var ages map[text]i32\n    delete(ages, \"Ann\")\n    return i32(len(ages)) + 4\n}\n", "4")
+}
+
+// group builds a work function in a scope group with the given annotation.
+fn group(annotation text, before text) {
+	program(before + annotation + " {\n    fn work() -> i32 { return 4 }\n}\n\nfn main() -> i32 {\n    return work()\n}\n")
+}
+
+fn folder(path text, source text) {
+	fixture_support.Require(raw.IsDir(raw.PathDir(path)) || raw.MkdirAll(raw.PathDir(path), 493), "could not create a folder for " + path)
+	fixture_support.WriteText(path, source)
+}
+
+// 9611: a name in a scope group must be a scope.
+fn TestM96Case9611UnknownScope() {
+	group("@permitted_scopes(\"netwrok\")", "")
+	fixture_support.RequireText(fixture_support.Run([] text { "check", "main.ev"}, 1).Stderr, "main.ev:3:20: EV106: netwrok is not a scope; did you mean network?")
+	group("@rejected_scopes(\"memory\", \"filesytem\")", "")
+	fixture_support.RequireText(fixture_support.Run([] text { "build", "-o", "app.evb", "main.ev"}, 1).Stderr, "main.ev:3:29: EV106: filesytem is not a scope; did you mean filesystem?")
+	package_fixture.RequireAbsent("app.evb")
+}
+
+// 9612: a scope the program defines is known, in the same module and in a used one.
+fn TestM96Case9612ProgramScope() {
+	let scope = "use std.authority\n\ntype BillScope enum<authority.Scope> {\n    Billing: \"billing\"\n}\n\n"
+	group("@rejected_scopes(\"billing\")", scope)
+	build()
+	fixture_support.Require(raw.RemoveAll("app.evb"), "could not remove app.evb")
+	folder("bills/one.ev", "module bills\n" + scope + "fn Four() -> i32 { return 4 }\n")
+	program("use bills\n\n@rejected_scopes(\"billing\") {\n    fn work() -> i32 { return bills.Four() }\n}\n\nfn main() -> i32 {\n    return work()\n}\n")
+	build()
+}
+
+// 9613: every scope the compiler can report is known, and so is the part before a dot.
+fn TestM96Case9613KnownScopes() {
+	program("use std.cli\nuse std.enums\nuse std.trace\n\nfn main() -> i32 {\n" +
+	"    cli.Out(enums.Value(trace.SystemScope.Store) + \" \" + enums.Value(trace.SystemScope.Network) + \" \" + enums.Value(trace.SystemScope.Filesystem) + \" \")\n" +
+	"    cli.Out(enums.Value(trace.SystemScope.Database) + \" \" + enums.Value(trace.SystemScope.Process) + \" \" + enums.Value(trace.SystemScope.ProcessExec) + \" \")\n" +
+	"    cli.Out(enums.Value(trace.SystemScope.Host) + \" \" + enums.Value(trace.SystemScope.CryptoRandom) + \"\\n\")\n    return 0\n}\n")
+	build()
+	let listed = fixture_support.Run([] text { "run", "app.evb"}, 0).Stdout
+	let lines, split = text.Split(listed, "\n", 4)
+	var scopes, status = text.Split(lines[0], " ", 16)
+	fixture_support.Require(split == text.EditStatus.Ok, "could not split " + listed)
+	fixture_support.Require(status == text.EditStatus.Ok && len(scopes) == 8, "expected 8 system scopes, got " + listed)
+	// The compiler reports allocation, a diagnostic and the collector's scopes too.
+	program("@permitted_scopes(\"host\") {\n    fn work() -> i32 {\n        let items = make([]i32, 4)\n        return items[0]\n    }\n}\n\nfn main() -> i32 {\n    return work()\n}\n")
+	let reported = fixture_support.Run([] text { "check", "main.ev"}, 1).Stderr
+	fixture_support.RequireText(reported, "EV106: scope gate rejects memory.allocate via")
+	scopes = append(scopes, "memory.allocate")
+	scopes = append(scopes, "memory.gc")
+	scopes = append(scopes, "memory.reclaim")
+	scopes = append(scopes, "diagnostics.emit")
+	scopes = append(scopes, "memory")
+	scopes = append(scopes, "crypto")
+	for var index = 0; index < len(scopes); index ++ {
+		group("@rejected_scopes(\"" + scopes[index] + "\")", "")
+		fixture_support.Run([] text { "check", "main.ev"}, 0)
+	}
+}
+
+fn shapes() {
+	folder("shapes/one.ev", "module shapes\n\ntype Point struct {\n    x i32\n    Y i32\n}\n\nfn Make() -> Point { return Point{x: 1, Y: 2} }\n\n" +
+	"macro X(point Point) -> i32 { return quote! { splice(point).x } }\n")
+}
+
+// 9614: another module can't read, set or name a private field, or leave the names out.
+fn TestM96Case9614PrivateField() {
+	shapes()
+	refuses("use shapes\n\nfn main() -> i32 {\n    let point = shapes.Make()\n    return point.x\n}\n", "main.ev:7:18: EV102: x is private to shapes")
+	refuses("use shapes\n\nfn main() -> i32 {\n    var point = shapes.Make()\n    point.x = 4\n    return point.Y\n}\n", "main.ev:7:11: EV102: x is private to shapes")
+	refuses("use shapes\n\nfn main() -> i32 {\n    let point = shapes.Point{x: 4}\n    return point.Y\n}\n", "main.ev:6:30: EV102: x is private to shapes")
+	refuses("use shapes\n\nfn main() -> i32 {\n    let point = shapes.Point{4, 5}\n    return point.Y\n}\n",
+	"main.ev:6:17: EV102: x is private to shapes; name the fields of shapes.Point")
+}
+
+// 9615: the declaring module's macro, public fields and whole records stay allowed.
+fn TestM96Case9615PrivateFieldAllowed() {
+	shapes()
+	prints("use shapes\nuse std.cli\n\nfn main() -> i32 {\n    let point = shapes.Point{Y: 4}\n    let same = shapes.Make() == shapes.Make()\n" +
+	"    cli.Out($\"${shapes.X!(shapes.Make())} ${point.Y} ${same}\\n\")\n    return 0\n}\n", "1 4 true\n0")
+}
+
+// 9616: a constant divisor of 0 is refused at the divisor.
+fn TestM96Case9616ConstantDivisor() {
+	refuses("fn main() -> i32 {\n    var x = 4\n    x /= 0\n    return x\n}\n", "main.ev:5:10: EV102: division by zero")
+	refuses("fn main() -> i32 {\n    let x = 4\n    return x % (1 - 1)\n}\n", "main.ev:5:16: EV102: division by zero")
+}
+
+// 9617: a statement that starts on the line where another ends needs a ;.
+fn TestM96Case9617SameLine() {
+	refuses("fn f() -> i32 { return 4 }\n\nfn main() -> i32 {\n    _ = f() _ = f()\n    return 0\n}\n", "main.ev:6:13: EV101: expected ; or a new line")
+	refuses("fn main() -> i32 {\n    if true { return 4 } return 1\n}\n", "main.ev:4:26: EV101: expected ; or a new line")
+	prints("use std.cli\n\nfn main() -> i32 {\n    if true { cli.Out(\"4\\n\") }; return 0\n}\n", "4\n0")
+}
+
+// 9618: text in double quotes ends on its line; backquotes can span lines.
+fn TestM96Case9618TextLineBreak() {
+	refuses("use std.cli\n\nfn main() -> i32 {\n    cli.Out(\"one\ntwo\")\n    return 0\n}\n", "main.ev:6:13: EV101: text in double quotes ends on its line")
+	prints("use std.cli\n\nfn main() -> i32 {\n    cli.Out(`one\ntwo` + \"\\n\")\n    return 0\n}\n", "one\ntwo\n0")
+}
+
+// 9619: arithmetic on a char is refused at the operator.
+fn TestM96Case9619CharArithmetic() {
+	let message = "EV102: cannot calculate with a char; convert it to i32 first"
+	refuses("fn main() -> i32 {\n    let c = 'a' + 1\n    return i32(c)\n}\n", "main.ev:4:17: " + message)
+	refuses("fn main() -> i32 {\n    var c = 'a'\n    c -= 'c'\n    return i32(c)\n}\n", "main.ev:5:7: " + message)
+	refuses("fn main() -> i32 {\n    let c = 'a'\n    let d = -c\n    return i32(d)\n}\n", "main.ev:5:13: " + message)
+	refuses("fn main() -> i32 {\n    var c = 'a'\n    c++\n    return i32(c)\n}\n", "main.ev:5:6: " + message)
+	refuses("fn main() -> i32 {\n    let c = 'z' * 'z'\n    return i32(c)\n}\n", "main.ev:4:17: " + message)
+}
+
+// 9620: byte arithmetic with a character literal, conversions and comparisons stay; char(300) is refused when constant.
+fn TestM96Case9620CharAllowed() {
+	prints("use std.cli\n\nfn main() -> i32 {\n    let s = \"7\"\n    let c = 'c'\n" +
+	"    cli.Out($\"${s[0] - '0'} ${char(i32('a') + 1) == 'b'} ${c < 'd'}\\n\")\n    return 0\n}\n", "7 true true\n0")
+	refuses("fn main() -> i32 {\n    let c = char(300)\n    return i32(c)\n}\n", "main.ev:4:18: EV102: constant 300 is out of char range 0 to 255")
+	stops("fn main() -> i32 {\n    var n = 300\n    return i32(char(n))\n}\n", "byte overflow")
 }

@@ -166,7 +166,7 @@ fn replaceText(source text, old text, new text) -> text {
 fn TestM78Case7832Dependents() {
 	fixture_support.Require(raw.MkdirAll("app/kit", 493), "app/kit")
 	fixture_support.WriteText("app/kit/module.ev", "module kit\ntype Box<T> struct { Value T }\n")
-	fixture_support.WriteText("app/main.ev", "module main\nuse kit\nfn main() -> i32 { let b = kit.Box{Value: true} return 0 }\n")
+	fixture_support.WriteText("app/main.ev", "module main\nuse kit\nfn main() -> i32 { let b = kit.Box{Value: true}; return 0 }\n")
 	fixture_support.Run([] text { "build", "-o", "first.evb", "app/main.ev"}, 0)
 	fixture_support.WriteText("app/kit/module.ev", "module kit\ntype Box<T: Integer> struct { Value T }\n")
 	let changed test.CommandResult = test.RunEv([] text { "build", "-o", "second.evb", "app/main.ev"})
@@ -179,7 +179,7 @@ fn TestM78Case7832Dependents() {
 fn TestM78Case7850Result() {
 	body("let r Result<i32, text> = Ok(1)\nmatch r { Ok(_) {} }", "EV102: match must handle both Ok and Err")
 	body("let r Result<i32, text> = Ok(1)\nmatch r { Ok {} Err(_) {} }", "EV102: Ok carries one value; write Ok(name) or Ok(_)")
-	fixture_support.WriteText("own.ev", "module main\ntype Result enum { None Some(value i32) }\nfn main() -> i32 { let r = Result.Some(4) match r { Some(v) { return v } None { return 0 } } }\n")
+	fixture_support.WriteText("own.ev", "module main\ntype Result enum { None Some(value i32) }\nfn main() -> i32 { let r = Result.Some(4); match r { Some(v) { return v } None { return 0 } } }\n")
 	fixture_support.Run([] text { "check", "own.ev"}, 0)
 	declares("type Result<T> enum { None Some(value T) }", "EV102: Result<T, E> is built in; a type named Result can't have type parameters")
 }

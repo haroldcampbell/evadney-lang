@@ -184,8 +184,8 @@ fn TestM63SharedBodiesAndDeterministicABF() {
 
 fn TestM90BareReturnAndResultArity() {
 	let source text = "module main\nuse std.cli\nfn report() { cli.Out(\"done\\n\") }\n" +
-	"fn guard() { defer report() if true { return; } cli.Out(\"late\") }\n" +
-	"fn main() -> i32 { guard() let f = fn() { return } f() return\n0 }\n"
+	"fn guard() { defer report(); if true { return; }; cli.Out(\"late\") }\n" +
+	"fn main() -> i32 { guard(); let f = fn() { return }; f(); return\n0 }\n"
 	require(raw.AtomicWrite("guard.ev", [] byte(source)), "could not write guard")
 	command([] text { "check", "guard.ev"}, [] text {}, 0)
 	command([] text { "build", "-o", "guard.evb", "guard.ev"}, [] text {}, 0)
@@ -256,13 +256,13 @@ fn TestM90Case9001GenericZero() {
 fn TestM90Case9005TextAssignment() {
 	let expressions[] text = [] text { "text(\"a\")", "text(1)"}
 	for var index = 0; index < len(expressions); index ++ {
-		let source text = "module main\nfn main() -> i32 { let n i64 = " + expressions[index] + " return 0 }"
+		let source text = "module main\nfn main() -> i32 { let n i64 = " + expressions[index] + "; return 0 }"
 		require(raw.AtomicWrite("bad.ev", [] byte(source)), "write assignment")
 		let checked = command([] text { "check", "bad.ev"}, [] text {}, 1)
 		let built = command([] text { "build", "-o", "bad.evb", "bad.ev"}, [] text {}, 1)
 		require(checked.Stderr == built.Stderr && raw.TextContains(checked.Stderr, "EV102"), checked.Stderr)
 	}
-	require(raw.AtomicWrite("ok.ev", [] byte("module main\nfn main() -> i32 { let n i64 = 1 return 0 }")), "write corrected assignment")
+	require(raw.AtomicWrite("ok.ev", [] byte("module main\nfn main() -> i32 { let n i64 = 1; return 0 }")), "write corrected assignment")
 	command([] text { "check", "ok.ev"}, [] text {}, 0)
 	command([] text { "build", "-o", "ok.evb", "ok.ev"}, [] text {}, 0)
 }

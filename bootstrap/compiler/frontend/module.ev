@@ -2768,6 +2768,7 @@ fn lex(source text) -> ([] FrontToken, bool, i64, i64, text) {
 				let valueByte byte = source[pos]
 				pos ++
 				if valueByte == quoteByte { closed = true; break}
+				if quoteByte == '"' && (valueByte == '\n' || valueByte == '\r') { return tokens, false, start, start + 1, "text in double quotes ends on its line; write \\n for a line break, or use backquotes"}
 				if quoteByte != '`' && valueByte == '\\' && pos < length {
 					if quoteByte == '"' {
 						let next, valid = interpolationEscape(source, pos - 1, length)
@@ -3659,7 +3660,14 @@ fn readBody(parser mut BodyParser) -> BodyNode{
 		statement.Kind == "for" || statement.Kind == "for-condition" || statement.Kind == "for-clause" {
 			statements = append(statements, statement)
 		}
-		if parser.Cursor.Token.Value == ";" { advance(mut parser.Cursor)}
+		if parser.Cursor.Token.Value == ";" { advance(mut parser.Cursor)
+		} else if ! parser.Cursor.Failed && parser.Cursor.Token.Value != "}" && parser.Cursor.Token.Value != "eof" &&
+		! contains(parser.Unit.Source[previousEnd(parser.Cursor): parser.Cursor.Token.Start], "\n") {
+			// M96-ERROR-04: a statement that starts on the line where another
+			// ends. Reported once the bodies check, so that a checker error
+			// that names a misused word, such as else or type, comes first.
+			compatibilityError(mut parser, "expected ; or a new line")
+		}
 	}
 	expect(mut parser.Cursor, "}")
 	return BodyNode{ Kind: "block", Token: opening, End: previousEnd(parser.Cursor), Operands: statements}
@@ -5189,6 +5197,10 @@ fn checkSimpleStatement(context mut SemanticContext, node mut BodyNode) {
 			}
 			requireRecordWrite(mut context, targets[index])
 			requireMutable(mut context, left[index])
+			if node.Token.Value != "=" && charArithmetic(node.Token.Value[: 1], left[index].Type, right[index].Type) { rejectCharArithmetic(mut context, node.Token)}
+			if(node.Token.Value == "/=" || node.Token.Value == "%=") && len(node.Operands[1].Operands) == len(left) {
+				rejectZeroDivisor(mut context, node.Operands[1].Operands[index], right[index])
+			}
 			if node.Token.Value != "=" && (left[index].Type == "bool" || (left[index].Type == "text" || integerOrTextParameter(context, left[index].Type)) && node.Token.Value != "+=") {
 				rejectCall(mut context, left[index].Start, right[index].End, "operator " + node.Token.Value + " is not defined for " + left[index].Type)
 			}
@@ -5207,6 +5219,7 @@ fn checkSimpleStatement(context mut SemanticContext, node mut BodyNode) {
 		let first ExpressionInfo = expressions[0]
 		requireRecordWrite(mut context, node.Operands[0])
 		requireMutable(mut context, first)
+		if first.Type == "char" { rejectCharArithmetic(mut context, node.Token)}
 		if ! numericFor(context, first.Type) {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, first.Start, first.End, "EV102", "increment requires a numeric value", "checker")
 		}
@@ -6158,6 +6171,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 				if index == 0 { fitOperand(mut context, mut node.Operands[0], mut result, right)}
 			} else if result.Type == "wide-number" { checkIntegerLiteral(mut context, mut node.Operands[0], "i32")}
 			node.Operands[index + 1] = rightNode
+			if operator.Value == "/" || operator.Value == "%" { rejectZeroDivisor(mut context, rightNode, right)}
 			if index == 0 && (operator.Value == "==" || operator.Value == "!=") &&
 			hasPrefix(result.Type, "enum:") && hasPrefix(right.Type, "enum:") &&
 			(!presentExpression(context, node.Operands[0]) || ! presentExpression(context, rightNode)) {
@@ -6312,6 +6326,7 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 			}
 			// byte(300) is refused, as i32(3000000000) is (M55-EQ-06).
 			if target == "byte" { checkIntegerLiteral(mut context, mut argument, "byte")}
+			if target == "char" { checkCharConstant(mut context, argument, arguments[0])}
 			if concreteInteger(target) && target != "i64" && target != "byte" && len(argument.WideLiteral) == 0 && node.FixedCast == 0 { node.FixedCast = fixedWidth(target)}
 			node.Operands[1] = argument
 			node.IntegerConversion = node.FixedCast > 0
@@ -6716,6 +6731,7 @@ fn checkRecordEnumFields(context mut SemanticContext, node mut BodyNode, element
 			// A record key is a field label. Only the value is an expression.
 			name = element.Operands[0].Token.Value
 			wanted = recordField(mut context.Program, context.Unit, node.Declared.Canonical, name)
+			if wanted != "" { rejectPrivateField(mut context, node.Declared.Canonical, name, element.Operands[0].Token.Start, element.Operands[0].Token.End)}
 			valueNode = element.Operands[1]
 		} else if index < len(fields) {
 			name = fields[index].Name
@@ -6741,6 +6757,15 @@ fn checkRecordEnumFields(context mut SemanticContext, node mut BodyNode, element
 			reject(mut context.Program, context.Function.Path, context.Function.Source, item.Start, item.End, "EV102", message, "checker")
 		}
 		if element.Kind == "keyed" { elements[index].Operands[1] = checked[0]} else { elements[index] = checked[0]}
+	}
+	if len(elements) > 0 && elements[0].Kind != "keyed" && ! context.Program.Failed{
+		for var index = 0; index < len(fields); index ++ {
+			if fieldOwner(context, key, fields[index].Name) != "" {
+				reject(mut context.Program, context.Function.Path, context.Function.Source, node.Token.Start, node.End, "EV102",
+				fields[index].Name + " is private to " + fieldOwner(context, key, fields[index].Name) + "; name the fields of " + sourceName(context.Unit, key), "checker")
+				break
+			}
+		}
 	}
 	if len(elements) > 0 && elements[0].Kind != "keyed" && len(elements) < len(fields) { rejectCall(mut context, node.Token.Start, node.End, "a positional record literal needs every field")}
 	var defaults[] text = [] text {}
@@ -6861,6 +6886,8 @@ fn checkUnary(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo{
 		resultType = "bool"
 	} else if ! numericFor(context, inner.Type) && inner.Type != "wide-number" {
 		reject(mut context.Program, context.Function.Path, context.Function.Source, inner.Start, inner.End, "EV102", "numeric unary operator requires a number", "checker")
+	} else if operator.Value == "-" && inner.Type == "char" {
+		rejectCharArithmetic(mut context, operator)
 	} else if operator.Value == "-" && unsignedMember(context, inner.Type) != "" {
 		let unsigned text = unsignedMember(context, inner.Type)
 		var message text = "operator - requires a signed integer, not " + unsigned
@@ -7621,6 +7648,7 @@ fn selectExpression(context mut SemanticContext, base ExpressionInfo, field text
 		return ExpressionInfo{ Type: "(unknown)", Start: base.Start, End: end}
 	}
 	let fieldType text = recordField(mut context.Program, context.Unit, base.Type, field)
+	if fieldType != "" { rejectPrivateField(mut context, base.Type, field, start, end)}
 	if fieldType != "" { return throughBase(base, ExpressionInfo{ Type: fieldType, Name: base.Name + "." + field, Start: base.Start, End: end, Assignable: base.Assignable, Mutable: ! base.ArrayElement || base.Mutable, ArrayElement: base.ArrayElement})}
 	return resolveDeclaration(mut context, base.Name + "." + field, base.Start, end, start)
 }
@@ -7681,6 +7709,10 @@ fn binaryExpression(context mut SemanticContext, left ExpressionInfo, operator F
 	}
 	if operator.Value == "+" && left.Type == right.Type && integerOrTextParameter(context, left.Type) { return ExpressionInfo{ Type: left.Type, Start: start, End: end}}
 	if numericFor(context, left.Type) && numericFor(context, right.Type) {
+		if charArithmetic(operator.Value, left.Type, right.Type) {
+			rejectCharArithmetic(mut context, operator)
+			return ExpressionInfo{ Type: "(unknown)", Start: start, End: end}
+		}
 		var resultType text = left.Type
 		if resultType == "number" { resultType = right.Type}
 		if resultType == "number" { resultType = "i32"}
@@ -7757,6 +7789,40 @@ fn checkTypedConstant(context mut SemanticContext, token FrontToken, left text, 
 		return ""
 	}
 	return result
+}
+
+// charArithmetic reports a calculation with a char, other than one beside a
+// byte (M96-ERROR-06). Comparisons and bit operations are not calculations.
+fn charArithmetic(operator text, left text, right text) -> bool {
+	if operator != "+" && operator != "-" && operator != "*" && operator != "/" && operator != "%" { return false}
+	return left == "char" && right != "byte" || right == "char" && left != "byte"
+}
+
+// checkCharConstant refuses char(n) when n is a constant outside 0 to 255;
+// a variable stays the runtime error byte overflow (M96 question 8).
+fn checkCharConstant(context mut SemanticContext, argument BodyNode, value ExpressionInfo) {
+	let small, known = i32Constant(argument)
+	var wide text = knownI64(argument)
+	if known { wide = raw.Decimal(small)}
+	if len(wide) == 0 || ! numeric(value.Type) && value.Type != "wide-number" { return}
+	if wide[0] == '-' && wide != "-0" || ! decimalMagnitudeFits(wide, "255") {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, value.Start, value.End, "EV102", "constant " + wide + " is out of char range 0 to 255", "checker")
+	}
+}
+
+fn rejectCharArithmetic(context mut SemanticContext, operator FrontToken) {
+	reject(mut context.Program, context.Function.Path, context.Function.Source, operator.Start, operator.End, "EV102", "cannot calculate with a char; convert it to i32 first", "checker")
+}
+
+// rejectZeroDivisor refuses a divisor that is the constant 0, also when it
+// is calculated, as in 1 - 1 (M96-ERROR-03).
+fn rejectZeroDivisor(context mut SemanticContext, divisor BodyNode, value ExpressionInfo) {
+	if context.Program.Failed{ return}
+	let small, known = i32Constant(divisor)
+	let wide text = knownI64(divisor)
+	if known && small == 0 || wide == "0" || wide == "-0" {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, value.Start, value.End, "EV102", "division by zero", "checker")
+	}
 }
 
 fn i32ConstantOperation(context mut SemanticContext, operator FrontToken, expression ExpressionInfo, left i64, right i64) -> (i64, bool) {
@@ -8114,6 +8180,25 @@ fn recordExists(program mut FrontProgram, unit UnitInfo, name text) -> bool {
 }
 
 // recordField is the type of a field of a record type, or "".
+// fieldOwner is the module of the record key when its field starts with a
+// small letter and the code being checked is in another module, or "". A
+// macro's template is checked in its own module (M96-ERROR-02).
+fn fieldOwner(context SemanticContext, key text, field text) -> text {
+	if len(field) == 0 || field[0] < 'a' || field[0] > 'z' || ! context.Program.Records[key]{ return ""}
+	let owner text = context.Program.RecordDecls[key].Module
+	if owner == context.Unit.Module{ return ""}
+	return owner
+}
+
+fn rejectPrivateField(context mut SemanticContext, typeName text, field text, start i64, end i64) {
+	var key text = typeName
+	if ! context.Program.Records[key]{ key = typeKey(mut context.Program, context.Unit, typeName)}
+	let owner text = fieldOwner(context, key, field)
+	if owner != "" {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", field + " is private to " + owner, "checker")
+	}
+}
+
 fn recordField(program mut FrontProgram, unit UnitInfo, typeName text, field text) -> text {
 	var key text = typeName
 	if ! program.Records[key]{ key = typeKey(mut program, unit, typeName)}
@@ -8662,6 +8747,7 @@ fn CheckScopes(program mut FrontProgram, allowed mut []text, checkEntry bool, po
 	for var index = 0; index < len(root.Functions); index ++ {
 		if root.Functions[index].Name == "main" { entry = root.Functions[index]; found = true}
 	}
+	if ! checkScopeNames(mut program) { return report(program)}
 	if found && checkEntry {
 		let rule ScopeRule = executableRule(mut allowed, policy)
 		if ! checkScopeRoot(mut program, entry, rule) { return report(program)}
@@ -8678,6 +8764,96 @@ fn CheckScopes(program mut FrontProgram, allowed mut []text, checkEntry bool, po
 		}
 	}
 	return 0
+}
+
+// LanguageScopes is the one list of the scopes the language defines: every
+// scope the compiler reports, and the values of trace.SystemScope
+// (M96-ERROR-01). TestM96Case9611KnownScopes holds it to both.
+fn LanguageScopes() -> [] text {
+	return[] text { "store", "network", "filesystem", "database", "process", "process.exec", "host", "crypto.random",
+		"memory.allocate", "memory.gc", "memory.reclaim", "diagnostics.emit"}
+}
+
+// checkScopeNames refuses a name in a scope group that is no scope: not one
+// of the language, not a value of an enum that extends authority.Scope, and
+// not the part before a dot of either.
+fn checkScopeNames(program mut FrontProgram) -> bool {
+	var known[] text = LanguageScopes()
+	for var unitIndex = 0; unitIndex < len(program.Units); unitIndex ++ {
+		let unit UnitInfo = program.Units[unitIndex]
+		for var index = 0; index < len(unit.Enums); index ++ {
+			if unit.Enums[index].BaseName == "" { continue}
+			let declared EnumInfo = enumByIdentity(program, "enum:" + NominalTypeKey(mut program, unit.Enums[index].Path, unit.Enums[index].Module, unit.Enums[index].Name))
+			let parent EnumInfo = enumByIdentity(program, declared.BaseKey)
+			if parent.Module != "stdlib.authority" || parent.Name != "Scope" { continue}
+			for var variant = 0; variant < len(declared.Variants); variant ++ { known = append(known, declared.Variants[variant].Value)}
+		}
+	}
+	for var unitIndex = 0; unitIndex < len(program.Units); unitIndex ++ {
+		let unit UnitInfo = program.Units[unitIndex]
+		for var functionIndex = 0; functionIndex < len(unit.Functions); functionIndex ++ {
+			let function FunctionInfo = unit.Functions[functionIndex]
+			// A group's functions share its names; check them once.
+			if functionIndex > 0 && unit.Functions[functionIndex - 1].ScopeStart == function.ScopeStart{ continue}
+			if ! checkGroupScopes(mut program, unit, function.PermittedScopes, function.ScopeStart, function.ScopeEnd, known) ||
+			! checkGroupScopes(mut program, unit, function.RejectedScopes, function.ScopeStart, function.ScopeEnd, known) { return false}
+		}
+	}
+	return true
+}
+
+fn checkGroupScopes(program mut FrontProgram, unit UnitInfo, names[] text, start i64, end i64, known[] text) -> bool {
+	for var index = 0; index < len(names); index ++ {
+		let name text = names[index]
+		var found bool = false
+		for var member = 0; member < len(known) && ! found; member ++ {
+			found = known[member] == name || hasPrefix(known[member], name + ".")
+		}
+		if found { continue}
+		// Point at the quoted name inside the group's annotations.
+		var at i64 = start
+		var stop i64 = end
+		let quoted text = "\"" + name + "\""
+		for var pos = start; pos + len(quoted) <= end && pos + len(quoted) <= len(unit.Source); pos ++ {
+			if unit.Source[pos: pos + len(quoted)] == quoted { at = pos + 1; stop = pos + 1 + len(name); break}
+		}
+		var message text = name + " is not a scope"
+		let nearest text = nearestScope(name, known)
+		if nearest != "" { message += "; did you mean " + nearest + "?"}
+		reject(mut program, unit.Path, unit.Source, at, stop, "EV106", message, "scope")
+		return false
+	}
+	return true
+}
+
+// nearestScope is the known scope at most two edits from name, or "".
+fn nearestScope(name text, known[] text) -> text {
+	var best text = ""
+	var bestDistance i64 = 3
+	for var index = 0; index < len(known); index ++ {
+		let distance i64 = editDistance(name, known[index])
+		if distance < bestDistance { best = known[index]; bestDistance = distance}
+	}
+	return best
+}
+
+fn editDistance(left text, right text) -> i64 {
+	var previous[] i64 = make([] i64, len(right) + 1)
+	for var column = 0; column <= len(right); column ++ { previous[column] = column}
+	for var row = 1; row <= len(left); row ++ {
+		var current[] i64 = make([] i64, len(right) + 1)
+		current[0] = row
+		for var column = 1; column <= len(right); column ++ {
+			var cost i64 = 1
+			if left[row - 1] == right[column - 1] { cost = 0}
+			var value i64 = previous[column - 1] + cost
+			if previous[column] + 1 < value { value = previous[column] + 1}
+			if current[column - 1] + 1 < value { value = current[column - 1] + 1}
+			current[column] = value
+		}
+		previous = current
+	}
+	return previous[len(right)]
 }
 
 fn executableRule(allowed mut []text, path text) -> ScopeRule{

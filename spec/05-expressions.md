@@ -673,7 +673,16 @@ fn main() -> i32 {
 
 ### numbers.char-range
 
-A `char` holds a number from 0 to 255. Converting a number outside this range to `char` is a runtime error.
+A `char` holds a number from 0 to 255. Converting a constant outside this range to `char` is an error when the program is checked. Converting a variable outside it is a runtime error.
+
+```ev reject EV102 line=4
+module main
+
+fn main() -> i32 {
+    let letter = char(300)
+    return i32(letter)
+}
+```
 
 ```ev stop byte overflow
 module main

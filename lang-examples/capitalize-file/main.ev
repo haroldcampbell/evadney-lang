@@ -7,7 +7,7 @@ fn uppercaseASCII(data mut []byte) {
 	for var index = 0; index < len(data); index ++ {
 		let value byte = data[index]
 		if value >= 'a' && value <= 'z' {
-			data[index] = value - ('a' - 'A')
+			data[index] = value - 'a' + 'A'
 		}
 	}
 }

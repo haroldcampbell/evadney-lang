@@ -124,8 +124,8 @@ fn TestM75Case7507EnumHelpers() {
 
 // Data-enum payloads have reference representation and a finite absent default.
 fn TestM75Case7509Cycles() {
-	succeeds("type E enum { A(e E) B }\nfn main() -> i32 { var e E if !isNil(e) { return 1 } return 0 }")
-	succeeds("type P struct { E E2 }\ntype E2 enum { A(p [2]P) B }\nfn main() -> i32 { var p P if !isNil(p.E) { return 1 } return 0 }")
+	succeeds("type E enum { A(e E) B }\nfn main() -> i32 { var e E; if !isNil(e) { return 1 }; return 0 }")
+	succeeds("type P struct { E E2 }\ntype E2 enum { A(p [2]P) B }\nfn main() -> i32 { var p P; if !isNil(p.E) { return 1 }; return 0 }")
 }
 
 // Formatting a checked-in fixture changes nothing.
@@ -136,13 +136,13 @@ fn TestM75Case7510Formatter() {
 
 // M90 supplies an absent value in every former no-default context.
 fn TestM75Case7511AbsentDefaults() {
-	succeeds("fn main() -> i32 { var n N let items = make([]N, 2) var a [2]N let record = M{Id: 1} let p = new(N) let m = map[text]N{} var outer M if !isNil(n) || !isNil(items[1]) || !isNil(a[1]) || !isNil(record.Kind) || !isNil(*p) || !isNil(m[\"a\"]) || !isNil(outer.Kind) { return 1 } return 0 }")
+	succeeds("fn main() -> i32 { var n N; let items = make([]N, 2); var a [2]N; let record = M{Id: 1}; let p = new(N); let m = map[text]N{}; var outer M; if !isNil(n) || !isNil(items[1]) || !isNil(a[1]) || !isNil(record.Kind) || !isNil(*p) || !isNil(m[\"a\"]) || !isNil(outer.Kind) { return 1 }; return 0 }")
 }
 
 fn TestM75Case7512MissingEntry() {
 	let lookup text = "let m = map[text]N{\"a\": N.Num(1)}\nlet v, found = m[\"b\"]\n"
 	body(lookup + "match v { Num(_) {} Neg(_) {} }", "EV102: match may receive an absent value; add a nil or default arm, or check isNil first")
-	succeeds("fn main() -> i32 {" + lookup + "match v { Num(_) { return 1 } Neg(_) { return 2 } nil { if found { return 3 } return 0 } } }")
+	succeeds("fn main() -> i32 {" + lookup + "match v { Num(_) { return 1 } Neg(_) { return 2 } nil { if found { return 3 }; return 0 } } }")
 }
 
 // Case 7513: no map keys, interpolation or write grants.

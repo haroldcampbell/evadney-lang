@@ -436,7 +436,7 @@ fn main() -> i32 {
 
 ### source.same-line
 
-Two statements on one line need a `;` between them.
+Two statements on one line need a `;` between them. This holds after a block too: a statement that starts on the line where an `if` or a `for` ends needs one. No `;` is needed before `}`.
 
 ```ev reject EV101 line=4
 module main
@@ -444,6 +444,18 @@ module main
 fn main() -> i32 {
     var count = 1 count = 2
     return count
+}
+```
+
+```ev reject EV101 line=4
+module main
+
+fn pick(ready bool) -> i32 {
+    if ready { return 4 } return 1
+}
+
+fn main() -> i32 {
+    return pick(true)
 }
 ```
 

@@ -5,7 +5,7 @@ use std.trace
 type Named i64
 type Pair struct { N Named}
 type Choice enum { None Selected(n i32)}
-fn fresh<T>() -> T{ var value T return value}
+fn fresh<T>() -> T{ var value T; return value}
 fn main() -> i32 {
 	var value0 bool
 	if ! isNil(value0) || ! isNil(fresh<bool>()) { return 1}

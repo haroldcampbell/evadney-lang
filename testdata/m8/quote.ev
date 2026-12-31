@@ -2,7 +2,8 @@ module main
 use std.syntax
 
 fn forbidden() -> i32 {
-    return 1 / 0
+    var zero = 0
+    return 1 / zero
 }
 
 fn main() -> i32 {

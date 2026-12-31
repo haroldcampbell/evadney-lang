@@ -438,6 +438,26 @@ fn main() -> i32 {
 }
 ```
 
+A scope that the program defines in an enum that extends `authority.Scope` is known too, and so is the part of a name before a dot.
+
+```ev run 4
+module main
+
+use std.authority
+
+type AppScope enum<authority.Scope> {
+    Audit: "app.audit"
+}
+
+@rejected_scopes("app.audit", "memory") {
+    fn work() -> i32 { return 4 }
+}
+
+fn main() -> i32 {
+    return work()
+}
+```
+
 ### scopes.output
 
 Writing to the terminal needs no scope.

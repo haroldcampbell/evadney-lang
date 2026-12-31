@@ -161,38 +161,22 @@ fn TestM84Case8405Uses() {
 
 // Case 8406: what a declaration may name.
 fn TestM84Case8406Declarations() {
-	refused("type X = i64
-fn main() -> i32 { return 0 }", "EV102: write type X i64 to make a new type")
-	refused("type X = []text
-fn main() -> i32 { return 0 }", "EV102: write alias type X = []text for another name for the same type")
-	refused("type X<T> = []T
-fn main() -> i32 { return 0 }", "EV102: write alias type X<T> = []T for another name for the same type")
-	refused("alias type X = i64
-fn main() -> i32 { return 0 }", "EV102: an alias can't name i64; write type X i64 to make a new type")
-	refused("alias type X = text
-fn main() -> i32 { return 0 }", "EV102: an alias can't name text; write type X text to make a new type")
-	refused("type X Pet
-fn main() -> i32 { return 0 }", "EV102: a new type's base is an integer type, text, bool or char, not Pet")
-	refused("type X []i64
-fn main() -> i32 { return 0 }", "EV102: a new type's base is an integer type, text, bool or char, not []i64")
-	refused("type X UserId
-fn main() -> i32 { return 0 }", "EV102: a new type's base is an integer type, text, bool or char, not UserId")
-	refused("type X interface
-fn main() -> i32 { return 0 }", "EV102: a new type's base is an integer type, text, bool or char, not interface")
-	refused("type X int
-fn main() -> i32 { return 0 }", "EV102: int was removed; use i64 for sizes and indexes, or a narrower type")
-	refused("type X any
-fn main() -> i32 { return 0 }", "EV102: any was removed; use an enum with data, a type parameter or interface")
-	refused("type X<T> i64
-fn main() -> i32 { return 0 }", "EV101: expected =")
-	refused("type X
-fn main() -> i32 { return 0 }", "EV101: expected struct")
-	refused("alias X = i64
-fn main() -> i32 { return 0 }", "EV101: expected type or fn declaration")
-	refused("type UserId text
-fn main() -> i32 { return 0 }", "EV102: duplicate declaration UserId")
-	refused("alias type C = C
-fn main() -> i32 { return 0 }", "EV102: type alias cycle through C")
+	refused("type X = i64\nfn main() -> i32 { return 0 }", "EV102: write type X i64 to make a new type")
+	refused("type X = []text\nfn main() -> i32 { return 0 }", "EV102: write alias type X = []text for another name for the same type")
+	refused("type X<T> = []T\nfn main() -> i32 { return 0 }", "EV102: write alias type X<T> = []T for another name for the same type")
+	refused("alias type X = i64\nfn main() -> i32 { return 0 }", "EV102: an alias can't name i64; write type X i64 to make a new type")
+	refused("alias type X = text\nfn main() -> i32 { return 0 }", "EV102: an alias can't name text; write type X text to make a new type")
+	refused("type X Pet\nfn main() -> i32 { return 0 }", "EV102: a new type's base is an integer type, text, bool or char, not Pet")
+	refused("type X []i64\nfn main() -> i32 { return 0 }", "EV102: a new type's base is an integer type, text, bool or char, not []i64")
+	refused("type X UserId\nfn main() -> i32 { return 0 }", "EV102: a new type's base is an integer type, text, bool or char, not UserId")
+	refused("type X interface\nfn main() -> i32 { return 0 }", "EV102: a new type's base is an integer type, text, bool or char, not interface")
+	refused("type X int\nfn main() -> i32 { return 0 }", "EV102: int was removed; use i64 for sizes and indexes, or a narrower type")
+	refused("type X any\nfn main() -> i32 { return 0 }", "EV102: any was removed; use an enum with data, a type parameter or interface")
+	refused("type X<T> i64\nfn main() -> i32 { return 0 }", "EV101: expected =")
+	refused("type X\nfn main() -> i32 { return 0 }", "EV101: expected struct")
+	refused("alias X = i64\nfn main() -> i32 { return 0 }", "EV101: expected type or fn declaration")
+	refused("type UserId text\nfn main() -> i32 { return 0 }", "EV102: duplicate declaration UserId")
+	refused("alias type C = C\nfn main() -> i32 { return 0 }", "EV102: type alias cycle through C")
 }
 
 // Case 8407: alias is an ordinary name, and an alias of a new type is as

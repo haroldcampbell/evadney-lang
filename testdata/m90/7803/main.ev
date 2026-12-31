@@ -6,8 +6,8 @@ type Job enum { Idle Run(work fn(i32) -> i32, big i64, on bool, b byte)}
 type Out enum { Fine(r Result<i32, text>) Any(v i32)}
 fn name(e shapes.Entry) -> text { match e { nil { return "absent"} None{ return "-"} Held(team, at) { return $"${team.Name}${at[0]}"}}}
 fn change(s mut Slot) { s.Entry = shapes.Entry.None}
-fn churn() -> i32 { var n i32 = 0 for var i i64 = 0; i < 200000; i ++ { let t = $"x${i}" n += i32(len(t))} return n}
-fn risky(n i32) -> i32 { if n > 1 { throw shapes.Entry.Held(shapes.Team{ Name: "boom"}, [2] i32 { 7, 7})} return n}
+fn churn() -> i32 { var n i32 = 0; for var i i64 = 0; i < 200000; i ++ { let t = $"x${i}"; n += i32(len(t))}; return n}
+fn risky(n i32) -> i32 { if n > 1 { throw shapes.Entry.Held(shapes.Team{ Name: "boom"}, [2] i32 { 7, 7})}; return n}
 fn main() -> i32 {
 	var team = shapes.Team{ Name: "a"}
 	let e = shapes.Entry.Held(team, [2] i32 { 5, 6})
@@ -17,7 +17,7 @@ fn main() -> i32 {
 	let copy = s
 	change(mut s)
 	cli.Out($"${name(s.Entry)} ${name(copy.Entry)}\n")
-	match e { Held(t, _) { var u = t u.Name = "changed" cli.Out($"${u.Name} ${name(e)}\n")} None{}}
+	match e { Held(t, _) { var u = t; u.Name = "changed"; cli.Out($"${u.Name} ${name(e)}\n")} None{}}
 	churn()
 	cli.Out($"${name(copy.Entry)} ${name(shapes.Open("o"))}\n")
 	var w = shapes.Pack(team)
@@ -32,9 +32,9 @@ fn main() -> i32 {
 	match j { Run(work, big, on, b) { cli.Out($"${work(4)} ${big} ${on} ${b}\n")} default {}}
 	let o = Out.Fine(Ok(4))
 	match o { Fine(r) { match r { nil { return 1} Ok(n) { cli.Out($"ok ${n}\n")} Err(m) { cli.Out(m)}}} Any(_) {}}
-	match Out.Any(12) { Any(x) { let n i32 = x cli.Out($"${n}\n")} default {}}
+	match Out.Any(12) { Any(x) { let n i32 = x; cli.Out($"${n}\n")} default {}}
 	let f = fn() -> text { return name(e)}
 	cli.Out($"${f()}\n")
-	for var i = 0; i < 3; i ++ { match e { Held(_, at) { if i == 1 { continue} cli.Out($"${at[1] + i}\n")} None{ break}}}
+	for var i = 0; i < 3; i ++ { match e { Held(_, at) { if i == 1 { continue}; cli.Out($"${at[1] + i}\n")} None{ break}}}
 	return 0
 }

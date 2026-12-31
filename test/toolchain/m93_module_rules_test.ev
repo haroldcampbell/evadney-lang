@@ -126,7 +126,7 @@ fn visibility() {
 fn TestM93Case9350Private() {
 	visibility()
 	let helpers = "\n\nfn twice<T: shapes.Small>(value T) -> T { return value + value }\n\n" +
-	"fn row() -> shapes.Row { if shapes.Color.Red == shapes.Color.Blue { return []i32{} } return []i32{1} }"
+	"fn row() -> shapes.Row { if shapes.Color.Red == shapes.Color.Blue { return []i32{} }; return []i32{1} }"
 	entry("use shapes" + helpers, "shapes.Sides() + i32(shapes.Id(1)) + twice(1) + row()[0]")
 	prints("8")
 }
@@ -238,4 +238,18 @@ fn TestM93Case9350OwnFields() {
 	"fn Read(point Point) -> i32 { return point.x }\n\nmacro X(point Point) -> i32 { return quote! { splice(point).x } }\n")
 	entry("use shapes", "shapes.Read(shapes.Make()) * 10 + shapes.X!(shapes.Make())")
 	prints("11")
+}
+
+fn TestM93Case9350PrivateField() {
+	write("app/shapes/one.ev", "module shapes\n\ntype Point struct {\n    x i32\n    Y i32\n}\n\nfn Make() -> Point { return Point{x: 1, Y: 2} }\n")
+	entry("use shapes", "shapes.Make().x")
+	refuses("app/main.ev:4:41: EV102: x is private to shapes")
+	write("app/main.ev", "module main\nuse shapes\n\nfn main() -> i32 {\n    var point = shapes.Make()\n    point.x = 4\n    return point.Y\n}\n")
+	refuses("app/main.ev:6:11: EV102: x is private to shapes")
+	entry("use shapes", "shapes.Point{x: 4, Y: 2}.Y")
+	refuses("app/main.ev:4:40: EV102: x is private to shapes")
+	entry("use shapes", "shapes.Point{4, 2}.Y")
+	refuses("app/main.ev:4:27: EV102: x is private to shapes; name the fields of shapes.Point")
+	entry("use shapes", "shapes.Point{Y: 2}.Y")
+	prints("2")
 }

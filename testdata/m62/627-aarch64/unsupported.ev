@@ -4,6 +4,6 @@ module main
 fn unsupported() {}
 
 fn main() -> i32 {
-	go unsupported()
+	go; unsupported()
 	return 0
 }

@@ -14,11 +14,11 @@ constraint Key = text | i64 | bool
 fn mk(s text) -> text { return s + "z"}
 fn p(s text) -> P{ return P{ X: 1, Y: mk(s), I: In{ A: 2, B: mk(s)}, Arr: [2] text { mk("a"), mk(s)}}}
 fn same<T: Key>(a T, b T) -> bool { return a == b}
-fn differ<T: Key>(a T, b T) -> bool { if a != b { return true} return false}
+fn differ<T: Key>(a T, b T) -> bool { if a != b { return true}; return false}
 fn outer<T: Key>(a T, b T) -> bool { return same(a, b)}
 fn boxes<T: Key>(a T, b T) -> bool { return Box<T> { V: a} == Box<T> { V: b}}
-fn arrays<T: Key>(a T, b T) -> bool { let f = fn() -> bool { return[2] T{ a, a} == [2] T{ a, b}} return f()}
-fn change(v mut P) -> P{ v.X = 9 return p("q")}
+fn arrays<T: Key>(a T, b T) -> bool { let f = fn() -> bool { return[2] T{ a, a} == [2] T{ a, b}}; return f()}
+fn change(v mut P) -> P{ v.X = 9; return p("q")}
 fn show(name text, b bool) { cli.Out($"${name}=${b}\n")}
 
 fn main() -> i32 {

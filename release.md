@@ -6,6 +6,12 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## Bug 029 · Help for qualify change
+
+- **Fixed:** `ev qualify change --help` prints its options and exit statuses and exits 0, as `ev qualify --help` says.
+  An extra word after `change` is still an unknown help route.
+- No language change.
+
 ## Bugs 095 and 060 · Two test and tooling fixes
 
 - **Fixed:** `ev verify milestones --code-root DIR` accepts a milestone link into the code root, as its help says. A link

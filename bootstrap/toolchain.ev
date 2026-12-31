@@ -134,7 +134,7 @@ fn validHelpRoute(route[] text) -> bool {
 	if route[0] == "verify" { return len(route) == 2 && (child == "release" || child == "syntax" || child == "spec" || child == "modules" || child == "milestones")}
 	if route[0] == "pipeline" { return len(route) == 2 && (child == "plan" || child == "run")}
 	if route[0] == "qualify" {
-		return len(route) == 2 && (child == "plan" || child == "preflight" || child == "build" || child == "release" || child == "compare-build" || child == "cache" || child == "conformance")
+		return len(route) == 2 && (child == "plan" || child == "change" || child == "preflight" || child == "build" || child == "release" || child == "compare-build" || child == "cache" || child == "conformance")
 	}
 	return false
 }

@@ -29,6 +29,22 @@ fn TestM33TopLevelHelpAndUnknownCommand() {
 	fixture_support.RequireText(invalidNested.Stderr, "unknown help route")
 }
 
+fn TestM33QualifyChangeHelp() {
+	let page test.CommandResult = fixture_support.Run([] text { "qualify", "change", "--help"}, 0)
+	test.Assert(page.Stderr == "")
+	fixture_support.RequireText(page.Stdout, "Usage: ev qualify change --root ROOT --runner EVADNEY --evidence EMPTY_DIR --cache DIR [--changed CSV]")
+	fixture_support.RequireText(page.Stdout, "Exit statuses:")
+	fixture_support.RequireText(page.Stdout, "Change tier passed.")
+	fixture_support.RequireText(page.Stdout, "A compile, format or test job failed.")
+	fixture_support.RequireText(page.Stdout, "Invalid invocation or operational failure.")
+}
+
+fn TestM33QualifyChangeExtraHelp() {
+	let invalid test.CommandResult = fixture_support.Run([] text { "qualify", "change", "extra", "--help"}, 2)
+	test.Assert(invalid.Stdout == "")
+	fixture_support.RequireText(invalid.Stderr, "unknown help route qualify change extra")
+}
+
 fn TestM33VersionFromInstalledRunner() {
 	let result test.CommandResult = fixture_support.Run([] text { "--version"}, 0)
 	fixture_support.Require(result.Stderr == "", "version wrote stderr")

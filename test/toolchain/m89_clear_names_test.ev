@@ -335,7 +335,12 @@ fn TestM89Case8942FreeTypeNames() {
 		test.Assert(fs.MakeDirectories(name + "-types/kit") == fs.Status.Ok)
 		fixture_support.WriteText(name + "-types/kit/kit.ev", "module kit\ntype " + name + " struct { A text }\n")
 		fixture_support.WriteText(name + "-types/main.ev", "module main\nuse std.cli\nuse kit\nfn main() -> i32 { let v kit." + name + " = kit." + name + "{A: \"b\"}\ncli.Out(v.A + \"\\n\")\nreturn 0 }\n")
-		prints(name + "-types/main.ev", "b")
+		// A lowercase type is private to its package (chapter 2, visibility.public).
+		if name[0] >= 'a' && name[0] <= 'z' {
+			refusedAt(name + "-types/main.ev", name + "-types/main.ev:4:24: EV102: private type kit." + name)
+		} else {
+			prints(name + "-types/main.ev", "b")
+		}
 	}
 }
 

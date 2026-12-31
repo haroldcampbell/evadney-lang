@@ -114,7 +114,7 @@ fn PhysicalMemory() -> i64 {
 	let block i64 = Allocate(16)
 	let size i64 = word(block, 1)
 	native.StoreU64(size, 8)
-	let status i64 = number(native.Call5(function(123, "sysctlbyname"), "hw.memsize", block, size, native.Null(), native.Null()))
+	let status i64 = number(native.Call5(function(128, "sysctlbyname"), "hw.memsize", block, size, native.Null(), native.Null()))
 	let bytes i64 = native.LoadU64(block)
 	Free(block)
 	if status != 0 { return 0}

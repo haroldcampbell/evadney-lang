@@ -662,19 +662,26 @@ fn MergeRegressionEvidence(evidence Evidence, job ReleaseJob, shards[] ReleaseJo
 // don't run again.
 fn VerifyChapters(evidence Evidence, ev text, root text, environment[] text) -> bool {
 	let name text = "language-spec"
+	let scratch text = raw.PathJoin(evidence.Root, name + "-scratch")
+	let scratchEnvironment, scratchReady = PrivateScratch(scratch)
+	if ! scratchReady { return failure("could not create scratch for " + name)}
 	var settings[] text = [] text {}
 	var path text = "/usr/bin:/bin"
 	for var index = 0; index < len(environment); index ++ {
 		let setting text = environment[index]
 		if text.HasPrefix(setting, "PATH=") { path = setting[5:]
-		} else if ! text.HasPrefix(setting, "EV_CAPABILITIES") { settings = append(settings, setting)}
+		} else if ! text.HasPrefix(setting, "EV_CAPABILITIES") && ! text.HasPrefix(setting, "HOME=") && ! text.HasPrefix(setting, "TMPDIR=") {
+			settings = append(settings, setting)
+		}
 	}
 	settings = append(settings, "PATH=" + raw.PathDir(ev) + ":" + path, "EV_CAPABILITIES=process.exec")
+	settings = append(settings, scratchEnvironment...)
 	let request process.Request = releaseRequest(root, ev, mut []text { "verify", "spec", "--root", root, "--results",
 		raw.PathJoin(evidence.Root, "regression-suite.stdout")}, settings, 600000)
 	let started process.AsyncPrimitive = process.Start(raw.CapabilityToken("process.exec"), request)
 	var result process.AsyncPrimitive = started
 	if started.State == 0 { result = process.Wait(started)}
+	raw.RemoveAll(scratch)
 	var outcome i64 = result.Outcome
 	if outcome == 3 { outcome = 0}
 	let output text = text(result.Stdout)
@@ -689,6 +696,15 @@ fn VerifyChapters(evidence Evidence, ev text, root text, environment[] text) -> 
 	}
 	cli.Out("PASS " + name + "\n")
 	return true
+}
+
+// PrivateScratch makes a job's own HOME and TMPDIR in folder. A job never uses
+// the caller's: an agent's sandbox may close the system temporary folder (bug 103).
+fn PrivateScratch(folder text) -> ([] text, bool) {
+	let home text = raw.PathJoin(folder, "home")
+	let temporary text = raw.PathJoin(folder, "tmp")
+	if ! raw.MkdirAll(home, 448) || ! raw.MkdirAll(temporary, 448) { return[] text {}, false}
+	return[] text { "HOME=" + home, "TMPDIR=" + temporary}, true
 }
 
 fn verificationInput(evidence Evidence, root text, role text) -> text {

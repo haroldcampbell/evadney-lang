@@ -414,6 +414,9 @@ fn checkedPreflight(root text, runner text, evidence text, changed[] text) -> i6
 	var runs i64 = 0
 	let checkedSuites map[text] bool = make(map[text] bool)
 	let seed text = digestText(common.Join(changed, "\n") + "\n" + before)
+	let scratch text = raw.PathJoin(evidence, "focused-scratch")
+	let scratchEnvironment, scratchReady = verify.PrivateScratch(scratch)
+	if ! scratchReady { return common.Operational("qualify", "could not create focused suite scratch")}
 	for var index = 0; index < len(focus.Selected) && reason == ""; index ++ {
 		let recipeSuite qualificationrecipe.Suite = focus.Selected[index]
 		let suite text = recipeSuite.Filter
@@ -425,7 +428,10 @@ fn checkedPreflight(root text, runner text, evidence text, changed[] text) -> i6
 			let target text = targets[targetIndex]
 			let args[] text = recipeSuiteArguments(root, recipeSuite, seed, target)
 			if len(args) == 0 { reason = "invalid inputs for focused suite " + suite; continue}
-			let result process.AsyncPrimitive = qualificationRun(token, runner, root, mut args, focus.TimeoutMS)
+			var request process.Request = qualificationRequest(runner, root, mut args, focus.TimeoutMS)
+			request.Environment = [] text { request.Environment..., scratchEnvironment...}
+			var result process.AsyncPrimitive = process.Start(token, request)
+			if result.State == 0 { result = process.Wait(result)}
 			runs ++
 			let base text = raw.PathJoin(evidence, focus.EvidencePrefix + raw.Decimal(runs))
 			let stdout text = text(result.Stdout)
@@ -438,6 +444,7 @@ fn checkedPreflight(root text, runner text, evidence text, changed[] text) -> i6
 			} else { passes ++}
 		}
 	}
+	raw.RemoveAll(scratch)
 	if reason == "" {
 		let after, stable = preflightInputs(root)
 		if ! stable || before != after { reason = "preflight inputs changed during the checks"}

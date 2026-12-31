@@ -196,6 +196,12 @@ type Observation struct {
 
 fn launch(r Runner, dir text, args[] text, timeout i64) -> process.AsyncPrimitive{
 	var environment = [] text { "LC_ALL=C"}
+	// Examples share this run's HOME and TMPDIR: qualification gives it its own (bug 103).
+	let names = [] text { "HOME", "TMPDIR"}
+	for var i = 0; i < len(names); i ++ {
+		let value, found = cli.Env(names[i])
+		if found && value != "" { environment = append(environment, names[i] + "=" + value)}
+	}
 	if args[0] == "check" { environment = append(environment, "EV_DIAGNOSTIC_FORMAT=json-v1")}
 	return process.Start(r.Token, process.Request{
 		Executable: r.Ev, Directory: dir, Args: [] text { args...}, TimeoutMS: timeout,

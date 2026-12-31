@@ -1,7 +1,13 @@
 module sample
+use std.cli
 use std.test
 
 fn TestLinked() { test.EqualI32(1 + 1, 2)}
 
 // The recipe always selects a test with this name for preflight.
-fn TestBootstrapPairDispatch() { test.EqualI32(2, 2)}
+// Bug 103: preflight gives it its own HOME and TMPDIR, never none.
+fn TestBootstrapPairDispatch() {
+	let home, hasHome = cli.Env("HOME")
+	let temporary, hasTemporary = cli.Env("TMPDIR")
+	test.Assert(hasHome && home != "" && hasTemporary && temporary != "")
+}

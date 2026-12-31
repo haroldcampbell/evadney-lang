@@ -24,6 +24,22 @@ Integers can be added.
 Nothing to reject: this rule only shows a linked test.
 Tests: accept sample/sample_test.ev:TestLinked
 
+### types.scratch
+
+A program can read its temporary folder.
+
+Nothing to reject: bug 103 checks that examples get the run's TMPDIR.
+
+```ev run 1
+module main
+use std.cli
+fn main() -> i32 {
+	let folder, found = cli.Env("TMPDIR")
+	if found && folder != "" { return 1 }
+	return 0
+}
+```
+
 ### types.future
 
 Undecided: Should this work? Today it fails.

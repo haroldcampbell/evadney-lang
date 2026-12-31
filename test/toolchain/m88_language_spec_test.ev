@@ -120,9 +120,9 @@ fn TestM93Case9310ChangeRunsChapters() {
 	let ev = installedEv()
 	let passed = qualifyChapters(ev, "passed", 0)
 	fixture_support.RequireText(passed.Stdout, "PASS language-spec")
-	fixture_support.RequireText(passed.Stdout, "2 passed, 0 failed, 1 pending")
+	fixture_support.RequireText(passed.Stdout, "3 passed, 0 failed, 1 pending")
 	// Case 9313: an open question is reported and doesn't fail.
-	fixture_support.RequireText(passed.Stdout, "spec/03-types.md:27: types.future Should this work?")
+	fixture_support.RequireText(passed.Stdout, "spec/03-types.md:43: types.future Should this work?")
 	// Case 9312: the chapter reads the linked test from the suite's own log.
 	fixture_support.RequireText(fixture_support.ReadFixtureText("passed/regression-suite.stdout"), "PASS sample/sample_test.ev:TestLinked")
 	let source = fixture_support.ReadFixtureText("checkout/spec/03-types.md")

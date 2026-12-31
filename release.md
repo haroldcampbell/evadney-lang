@@ -6,6 +6,13 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## Bugs 095 and 060 · Two test and tooling fixes
+
+- **Fixed:** `ev verify milestones --code-root DIR` accepts a milestone link into the code root, as its help says. A link
+  that only reaches it through a symlink, or a missing file elsewhere, is still refused (bug 060).
+- **Fixed:** the M94 memory test no longer fails when other programs allocate gigabytes while it runs (bug 095).
+- No language change. `ev verify syntax` stays deprecated; M96 removes it.
+
 ## M95 and M93 · The language spec, and the compiler follows it
 
 - **New:** the language spec in `spec/` has 14 chapters. Every rule has programs that are accepted

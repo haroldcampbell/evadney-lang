@@ -148,8 +148,9 @@ fn TestM93Case9350PrivateRefused() {
 fn TestM93Case9350UnqualifiedCall() {
 	write("app/left/one.ev", "module left\n\nfn Side() -> i32 { return 1 }\n")
 	write("app/right/one.ev", "module right\n\nfn Side() -> i32 { return 2 }\n")
-	entry("use left", "Side()")
-	prints("1")
+	// The module's own function wins over an imported one.
+	entry("use left\n\nfn Side() -> i32 { return 9 }", "Side() * 10 + left.Side()")
+	prints("91")
 	entry("use left\nuse right", "left.Side() * 10 + right.Side()")
 	prints("12")
 }
@@ -157,10 +158,10 @@ fn TestM93Case9350UnqualifiedCall() {
 fn TestM93Case9350UnqualifiedCallRefused() {
 	write("app/left/one.ev", "module left\n\nfn Side() -> i32 { return 1 }\n")
 	write("app/right/one.ev", "module right\n\nfn Side() -> i32 { return 2 }\n")
+	entry("use left", "Side()")
+	refuses("app/main.ev:4:27: EV102: Side is declared in left; write left.Side")
 	entry("use left\nuse right", "Side()")
-	refuses("app/main.ev:5:27: EV102: ambiguous name Side")
-	entry("use left\n\nfn Side() -> i32 { return 9 }", "Side()")
-	refuses("EV102: ambiguous name Side")
+	refuses("app/main.ev:5:27: EV102: Side is declared in left and right; write left.Side or right.Side")
 }
 
 fn TestM93Case9350QualifiedType() {

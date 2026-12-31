@@ -456,19 +456,19 @@ fn main() -> i32 {
 
 ### names.short-call
 
-The module can be left out when only one function that is visible in the file has the name. The file's own functions count too.
+A function or macro of another module always needs the module before it, also when no other function has the name. A call without a module names a function or macro of this module, which wins over an imported one with the same name.
 
 Tests: accept moduleRules/m93_module_rules_test.ev:TestM93Case9350UnqualifiedCall
 
 Tests: reject moduleRules/m93_module_rules_test.ev:TestM93Case9350UnqualifiedCallRefused
 
-Why: The call must name exactly one function.
+Why: A reader can tell from the call which module the function comes from.
 
-Fix: Write the module before the name.
+Fix: Write the module before the name, as in `left.Side()`. `use left as l` keeps it short.
 
 ### names.unknown-call
 
-A call without a module names a function of this module, an imported one, a variable or a built-in function.
+A call without a module names a function of this module, a variable or a built-in function.
 
 ```ev reject EV102 line=4
 module main
@@ -491,7 +491,7 @@ fn half(count i32) -> i32 { return count / 2 }
 
 fn main() -> i32 {
     let twice = fn(count i32) -> i32 { return count * 2 }
-    return half(twice(i32(ByteLen("abcd")) + i32(len("abcd"))))
+    return half(twice(i32(text.ByteLen("abcd")) + i32(len("abcd"))))
 }
 ```
 

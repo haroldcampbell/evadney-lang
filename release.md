@@ -6,6 +6,32 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M89 · A name means one thing
+
+- **Breaking:** an imported function or macro needs its package name: write `geo.Twice(4)`, not
+  `Twice(4)`.
+- **Breaking:** a new type, type parameter or function can't reuse a built-in name, and a type
+  parameter can't reuse the name of a type in its package. A generic type can't be named
+  `Result`.
+- **Breaking:** `I32`, `int32`, `Bool`, `Byte`, `Text`, `string` and `Char` are no longer types.
+  They are free names. API files and their digests are unchanged.
+- **Changed:** a `u64` constant expression that overflows is a build error.
+- **Changed:** the errors for a duplicate declaration, an import cycle and a folder whose case
+  differs name the other file, the whole cycle and the spelling on disk.
+- **Fixed:** a function named `string` can be called (bug 021).
+
+### Compatibility notes
+
+- A new type, type parameter or function can't reuse a taken name. A generic `type Result<T> enum`
+  and a type's own `fn copy` are refused.
+- An imported function or macro needs its package name.
+- `I32`, `int32`, `Bool`, `Byte`, `Text`, `string` and `Char` aren't types. A package may use the
+  names for its own declarations. API files are unchanged.
+- A `u64` constant expression that overflows is refused at build time.
+- The messages for a duplicate declaration, an import cycle and a folder whose case differs say more.
+- `testdata/conformance`, `m2`, `m3`, `m4` and the copies no test ran are deleted. `188bb90` has them.
+- `TestM84Case8406Declarations` now writes `alias type X = text`; `Text` is in `removed_forms_test.ev`.
+
 ## M94 · Stop a server and read available memory
 
 - **New:** Set `http.Config.Stop` to a function that returns true to drain the

@@ -30,8 +30,9 @@ test -x "$runner"
 test -f "$compiler"
 test -f "$root/bootstrap/native.backend.ev"
 test -f "$root/bootstrap/native.runner.ev"
-# The rebuilt runners have no standard library beside them.
-export EV_STDLIB="$root/bootstrap/stdlib"
+# The seed compiler needs its matching library when checking imports.
+# Its portable payload lives beside src/stdlib in both installation layouts.
+export EV_STDLIB="$(dirname "$compiler")/src/stdlib"
 
 scratch_parent=${TMPDIR:-/tmp}
 scratch=$(mktemp -d "$scratch_parent/ev-m62-rebuild.XXXXXX")
@@ -55,6 +56,8 @@ printf 'input-runner %s\ninput-compiler %s\n' "$(file_hash "$runner")" "$(file_h
 # emit generation-current G1 payloads before switching to the new runner.
 "$runner" run "$compiler" -- build -o "$scratch/backend-stage0.evb" "$root/bootstrap/native.backend.ev"
 "$runner" run "$compiler" -- build -o "$scratch/compiler-stage0.evb" "$root/bootstrap/compiler.ev"
+# From here the compiler understands the successor library.
+export EV_STDLIB="$root/bootstrap/stdlib"
 "$runner" run "$scratch/compiler-stage0.evb" -- build -o "$scratch/backend-g1.evb" "$root/bootstrap/native.backend.ev"
 "$runner" run "$scratch/compiler-stage0.evb" -- build -o "$scratch/compiler-g1.evb" "$root/bootstrap/compiler.ev"
 "$runner" run "$scratch/compiler-stage0.evb" -- build -o "$scratch/runner-g1.evb" "$root/bootstrap/native.runner.ev"

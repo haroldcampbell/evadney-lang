@@ -1,0 +1,102 @@
+module compiler.frontend
+use compiler.diagnostics
+
+// Comparisons (M85). == and != compare values: a record field by field, a
+// fixed array element by element. A type with a part that has no such
+// comparison (a slice, map, function, interface, Result or enum with data)
+// is refused, and so are operands of two different types.
+
+// checkComparison checks the operands of a comparison that no earlier rule
+// (integer mixing, enums, new types, nil) has decided.
+fn checkComparison(context mut SemanticContext, left ExpressionInfo, operator text, right ExpressionInfo) {
+	let span ExpressionInfo = ExpressionInfo{ Type: left.Type, Start: left.Start, End: right.End}
+	let known bool = left.Type != "(unknown)" && right.Type != "(unknown)" && ! context.Program.Failed
+	if known && ! comparesWith(context, left.Type, right.Type) {
+		rejectType(mut context, span, "cannot compare " + comparedName(context, left.Type) + " with " + comparedName(context, right.Type),
+		diagnostics.Detail{ Kind: "type.comparison", Expected: left.Type, Actual: right.Type})
+	} else if known {
+		var message text = ""
+		if operator == "==" || operator == "!=" { message = comparisonProblem(mut context, left.Type, operator)
+		} else if ! ordered(context, left.Type) { message = "cannot order " + comparedName(context, left.Type) + " with " + operator}
+		if message != "" { rejectType(mut context, span, message, diagnostics.Detail{ Kind: "type.comparison", Actual: left.Type})}
+	}
+}
+
+// comparedName is a type as a message shows it.
+fn comparedName(context SemanticContext, type text) -> text {
+	if type == "number" || type == "wide-number" { return "a number"}
+	return sourceName(context.Unit, type)
+}
+
+// comparesWith reports two types whose values can be equal: one type, two
+// integers, or a pointer and an optional pointer to the same type.
+fn comparesWith(context SemanticContext, left text, right text) -> bool {
+	if normalizeType(left) == normalizeType(right) || countable(context, left) && countable(context, right) { return true}
+	return pointerType(left) && pointerType(right) && pointedAt(left) == pointedAt(right)
+}
+
+fn countable(context SemanticContext, type text) -> bool { return numericFor(context, type) || type == "wide-number" || type == "char"}
+
+fn pointedAt(type text) -> text {
+	if type[0] == '?' { return type[1:]}
+	return type
+}
+
+fn ordered(context SemanticContext, type text) -> bool { if countable(context, type) || simpleType(type) { return true}
+	let members[] text = context.TypeSets[type]
+	for var index = 0; index < len(members); index ++ {
+		let member text = members[index]
+		if ! simpleType(newTypeBase(member)) || newType(member) && newTypeBase(member) == "bool" { return false}
+	}
+	return len(members) > 0
+}
+
+// comparisonProblem is why values of a type cannot be compared, or "".
+fn comparisonProblem(context mut SemanticContext, type text, operator text) -> text {
+	let path, part = incomparablePart(mut context, type, "", 0)
+	if part == "" { return ""}
+	let start text = "cannot compare " + comparedName(context, type) + " with " + operator
+	let shown text = comparedName(context, part)
+	if mentionedParameter(context.Function, part) == part {
+		return start + "; give " + part + " a constraint whose types all compare, such as <" + part + ": i64 | text>"
+	}
+	if path != "" { return start + "; its field " + path + " has type " + shown + ", which has no =="}
+	if part != type { return start + "; its elements have type " + shown + ", which has no =="}
+	if hasPrefix(part, "[]") { return start + "; compare the lengths and then the elements"}
+	return start
+}
+
+// incomparablePart finds the first part of a type that has no comparison:
+// the path of the field it is in, and its type.
+fn incomparablePart(context mut SemanticContext, type text, path text, depth i64) -> (text, text) {
+	if depth > 0 && hasPrefix(type, "enum:") { context.Program.TracksPresence = true}
+	if type == "(unknown)" || type == "" || countable(context, type) || newType(type) || simpleType(type) || hasPrefix(type, "enum:") || pointerType(type) { return "", ""}
+	if fixedArrayLength(type) > 0 || hasPrefix(type, "[0]") { return incomparablePart(mut context, indexedType(type), path, depth + 1)}
+	if mentionedParameter(context.Function, type) == type {
+		if comparableParameter(mut context, type) { return "", ""}
+		return path, type
+	}
+	if ! context.Program.Records[type] || dataEnum(context.Program, type) || depth > 64 { return path, type}
+	let fields[] FieldInfo = context.Program.RecordDecls[type].Fields
+	for var index = 0; index < len(fields); index ++ {
+		var inner text = fields[index].Name
+		if path != "" { inner = path + "." + inner}
+		let found, part = incomparablePart(mut context, fields[index].Type, inner, depth + 1)
+		if part != "" { return found, part}
+	}
+	return "", ""
+}
+
+// comparableParameter reports a type parameter that only stands for integers,
+// text, bool and char, or new types of them. One body serves every type, and
+// the width it is given tells it how those compare.
+fn comparableParameter(context mut SemanticContext, name text) -> bool {
+	for var index = 0; index < len(context.Function.TypeParameters); index ++ {
+		let parameter TypeParameterInfo = context.Function.TypeParameters[index]
+		if parameter.Name != name || parameter.Constraint == "" { continue}
+		let members[] text = constraintMembers(mut context.Program, context.Unit, parameter.Constraint, make(map[text] bool), parameter.Start, parameter.End)
+		for var at = 0; at < len(members); at ++ { if ! simpleType(newTypeBase(members[at])) { return false}}
+		return len(members) > 0
+	}
+	return false
+}

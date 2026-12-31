@@ -127,17 +127,10 @@ use compiler.intrinsics
 //      table entry whose argument codes are 0; arguments from base, result in base).
 //      The native backend lowers it to AArch64; the VM fails it with
 //      "unknown host function native.Name".
-// Dynamic any (M55 S05 B1). A value entering any is boxed as a record of
-// its type name and the value, as for interface (intoAs); nil is no box.
-// In a native-subset program any is a raw machine word and is not boxed.
-//  109 AEQ a, b, c (a = box b equals box c: both nil, or the same type,
-//      any two integer types counting as one, and the same value; texts
-//      compare by content)
-//  110 ATOA a, b (a = the text of box b: an integer in decimal, true or
-//      false, a text itself, <nil>; other types fail)
-//  111 UNBOX a, b, c (a = the value of box b, for the type named by the
-//      text in register c; integer types convert with a range check, nil
-//      gives a reference type's zero, any other type fails)
+// An interface value is a record of its type name and the value (intoAs);
+// nil is no record.
+//  111 FAIL a (stops the run with the text in register a: a match on an
+//      enum with data that was never set)
 // i32 shifts (M55 S05 B3) are checked: a count outside 0-31
 // fails "fixed-width shift count out of range"; a left shift that leaves
 // the i32 range fails "i32 overflow". c holds the count, of any integer
@@ -199,10 +192,10 @@ use compiler.intrinsics
 // trace metadata; generation 6 the record snapshot instruction. Generation 7
 // renames the format to Evadney: EVADNEYB headers and .evb files. Generation
 // 8 adds the typed integer instructions and the packed 8- and 16-bit and u32
-// elements.
+// elements. Generation 9 removes the instructions of the type any.
 // A runner refuses other generations.
 
-fn Generation() -> i64 { return 8}
+fn Generation() -> i64 { return 9}
 
 // OpNames names each instruction by its number ("-" is unused).
 fn OpNames() -> [] text {
@@ -216,8 +209,8 @@ fn OpNames() -> [] text {
 		"WK", "WADD", "WSUB", "WMUL", "WDIV", "WMOD", "WAND", "WOR", "WXOR", "WSHL", "WSHR", "WEQ",
 		"WLT", "WLE", "WFROM", "WTO", "WTOA", "WNEG", "DEREF", "DEADLINE", "CATCHCHK", "CLEANUP",
 		"CLEANED", "REQUIRE", "PROTECT", "MOVE", "DROP", "JEQ", "JNE", "JLT", "JLE", "JEQI", "JNEI", "JLTI", "JLEI",
-		"JGTI", "JGEI", "NATIVE", "AEQ", "ATOA", "UNBOX", "SHL32", "SHR32", "ACLONE",
-		"ADDB", "SUBB", "MULB", "SHLB", "SHRB", "RCLONE"}
+		"JGTI", "JGEI", "NATIVE", "-", "-", "FAIL", "SHL32", "SHR32", "ACLONE",
+		"ADDB", "SUBB", "MULB", "SHLB", "SHRB", "RCLONE", "DEFAULT", "ISNIL", "FROZEN", "PRESENT"}
 }
 
 // opLimit is one more than the highest instruction number.
@@ -276,7 +269,7 @@ fn CanFail(op i64) -> bool {
 		let operator i64 = (op - 128) / 16
 		return operator < 5 || operator == 8 || operator == 9 || operator == 12 || operator == 14
 	}
-	return op == 89 || op == 94 || op == 108 || op == 110 || op == 111 || op == 112 || op == 113 || op >= 115 && op <= 119
+	return op == 89 || op == 94 || op == 108 || op == 111 || op == 112 || op == 113 || op >= 115 && op <= 119
 }
 fn HostSet() -> i64 { return 1}
 
@@ -320,6 +313,8 @@ type AdapterRecord struct {
 }
 
 type Emitter struct {
+	// Jumps taken when the values a comparison reads differ (M85).
+	Different[] i64
 	Owned map[text] bool
 	// Created marks the local records that no path can find unset (M79).
 	Created map[text] bool
@@ -384,11 +379,9 @@ type Emitter struct {
 	RefStarts[] i64
 	Scalars map[text] bool
 	Writers[] bool
-	// Boxed marks the registers of bindings that hold any boxes (B1);
-	// RawAny keeps any a raw word in a native-subset program.
-	Boxed map[i64] bool
-	HasBoxes bool
-	RawAny bool
+	// RawWords marks a native-subset program, which shifts machine words.
+	FrozenTarget bool
+	RawWords bool
 }
 
 // Emit lowers the program reachable from entry and returns the payload.
@@ -402,7 +395,7 @@ fn Emit(program mut frontend.FrontProgram, entryModule text, entryName text) -> 
 		Next: 0, Max: 0, Loops: [] Loop{}, Current: 0, Closures: 0, Captures: make(map[i64] i64), Defers: - 1, Refs: [] i64 {}, RefStarts: [] i64 {}, Scalars: make(map[text] bool), Writers: referenceWriters(),
 		Trys: [] TryState{}, Caught: - 1, Handler: - 1, Thunk: "",
 		Addressed: make(map[text] bool), Cells: make(map[i64] bool), Blocks: 0, At: 0, Heap: make(map[i64] bool), Fails: [] bool {},
-		Boxed: make(map[i64] bool), HasBoxes: false, RawAny: program.NativeSubset}
+		RawWords: program.NativeSubset}
 	let opCount i64 = opLimit()
 	for var op = 0; op < opCount; op ++ { e.Fails = append(e.Fails, CanFail(op))}
 	for var unitIndex = 0; unitIndex < len(program.Units); unitIndex ++ {
@@ -420,7 +413,7 @@ fn Emit(program mut frontend.FrontProgram, entryModule text, entryName text) -> 
 			var module text = function.RuntimeModule
 			if module == "" { module = unit.Module}
 			let position i64 = len(e.All)
-			e.All = append(e.All, function)
+			e.All = append(e.All, frontend.PlainParameters(mut program, unit, function))
 			e.AllModules = append(e.AllModules, module)
 			e.Keys[module + "." + function.Name] = position
 			let plain, plainTaken = e.Keys[unit.Module + "." + function.Name]
@@ -676,14 +669,13 @@ fn bindTyped(e mut Emitter, name text, register i64, type text) {
 	}
 	e.Cells[register] = cell
 	e.Heap[register] = false
-	if e.HasBoxes{ e.Boxed[register] = false}
 	e.Names = append(e.Names, name)
 	e.Registers = append(e.Registers, register)
 	e.Types = append(e.Types, type)
 }
 
 // known is a node's type, using what the emitter knows about raw results
-// where the checker only says any.
+// and nil where the checker gives none.
 fn known(e mut Emitter, node frontend.BodyNode) -> text {
 	if len(node.WideLiteral) > 0 {
 		if node.Checked.Type == "byte" || newKind(node.Checked.Type) { return node.Checked.Type}
@@ -692,7 +684,7 @@ fn known(e mut Emitter, node frontend.BodyNode) -> text {
 	if len(node.CompareBacking.Name) > 0 { return node.CompareBacking.Backing}
 	let type text = node.Checked.Type
 	if len(type) > 5 && type[: 5] == "enum:" && textEnum(mut e, type) { return "text"}
-	if typeKind(type) != "any" { return type}
+	if typeKind(type) != "(unknown)" { return type}
 	if node.Kind == "parentheses" { return known(mut e, node.Operands[0])}
 	if node.Kind == "name" {
 		for var index = len(e.Names) - 1; index >= 0; index -- {
@@ -708,7 +700,7 @@ fn known(e mut Emitter, node frontend.BodyNode) -> text {
 		if operator == "+" || operator == "-" || operator == "*" || operator == "/" || operator == "%" {
 			for var index = 0; index < len(node.Operands); index ++ {
 				let operandType text = known(mut e, node.Operands[index])
-				if typeKind(operandType) != "any" { return operandType}
+				if typeKind(operandType) != "(unknown)" { return operandType}
 			}
 		}
 	}
@@ -799,10 +791,6 @@ fn emitFunction(e mut Emitter, position i64) {
 	e.Blocks = 0
 	e.Caught =-1
 	e.Handler =-1
-	if e.HasBoxes{
-		e.Boxed = make(map[i64] bool)
-		e.HasBoxes = false
-	}
 	e.Next = 0
 	e.Max = 0
 	e.Starts = append(e.Starts, here(e))
@@ -823,7 +811,6 @@ fn emitFunction(e mut Emitter, position i64) {
 		if e.Addressed[function.Params[index].Name]{ fail(mut e, function.NameStart, "address of parameter " + function.Params[index].Name)}
 		let register i64 = temp(mut e)
 		bind(mut e, function.Params[index].Name, register)
-		if isAny(e, function.Params[index].Type) { markBox(mut e, register)}
 	}
 	let hidden[] text = hiddenParameters(function)
 	for var index = 0; index < len(hidden); index ++ { bind(mut e, hidden[index], temp(mut e))}
@@ -877,7 +864,7 @@ fn referenceMap(e mut Emitter, function frontend.FunctionInfo, first i64, frame 
 	for var index = 0; index < params && index < frame; index ++ { refs[index] = !scalarType(e, function.Params[index].Type)}
 	let hidden[] text = hiddenParameters(function)
 	for var index = 0; index < len(hidden) && params + index < frame; index ++ {
-		refs[params + index] = e.Captures[len(e.Starts) - 1] > 0 || hasPrefix(hidden[index], "$copy:")
+		refs[params + index] = e.Captures[len(e.Starts) - 1] > 0 || ! hasPrefix(hidden[index], "$width:")
 	}
 	let code[] i64 = e.Code
 	let writers[] bool = e.Writers
@@ -963,7 +950,7 @@ fn writesReference(op i64) -> bool {
 	// a is not a written register.
 	if op == 0 || op == 15 || op == 16 || op == 17 || op == 18 || op == 19 || op == 29 || op == 30 { return false}
 	if op == 47 || op == 52 || op == 53 || op == 58 || op == 59 || op == 65 || op == 67 || op == 68 { return false}
-	if op == 69 || op == 70 || op == 90 || op == 94 || op == 95 || op == 97 || op >= 98 && op <= 109 { return false}
+	if op == 69 || op == 70 || op == 90 || op == 94 || op == 95 || op == 97 || op >= 98 && op <= 108 || op == 111 { return false}
 	return true
 }
 
@@ -1090,6 +1077,7 @@ fn declare(e mut Emitter, node frontend.BodyNode) -> bool {
 			let register i64 = temp(mut e)
 			if node.Declared.Spelling == "text" { emitTarget(mut e, 20, register, textConstant(mut e, ""))
 			} else { emitTarget(mut e, 1, register, 0)}
+			if e.Program.TracksPresence{ emit(mut e, 121, register, 0, 0)}
 			if node.Names[index].Value != "_" { bind(mut e, node.Names[index].Value, register)}
 		}
 		return true
@@ -1132,15 +1120,38 @@ fn propagate(e mut Emitter, node frontend.BodyNode) -> bool {
 	return true
 }
 
+// Unmatched present variants reach default. An absent subject jumps to nil
+// if supplied, otherwise to default. Only one terminal arm executes.
+fn finishMatch(e mut Emitter, node frontend.BodyNode, absent i64, exits mut []i64) -> bool {
+	var fallback i64 =-1
+	var missing i64 =-1
+	for var index = 1; index < len(node.Operands); index ++ {
+		if node.Operands[index].Token.Value == "nil" { missing = index}
+		if node.Operands[index].Token.Value == "default" { fallback = index}
+	}
+	if missing < 0 && absent >= 0 { patch(mut e, absent, here(e))}
+	if fallback >= 0 && ! block(mut e, node.Operands[fallback].Operands[0]) { return false}
+	if missing >= 0 && absent >= 0 {
+		let skip i64 = emitTarget(mut e, 15, 0, 0)
+		patch(mut e, absent, here(e))
+		if ! block(mut e, node.Operands[missing].Operands[0]) { return false}
+		patch(mut e, skip, here(e))
+	}
+	patchAll(mut e, exits, here(e))
+	return true
+}
+
 // resultMatch runs the arm for the Result's branch with its payload bound.
 fn resultMatch(e mut Emitter, node frontend.BodyNode) -> bool {
 	let subject i64 = temp(mut e)
 	if ! into(mut e, node.Operands[0], subject) { return false}
+	let absent i64 = emitTarget(mut e, 17, subject, 0)
 	let flag i64 = temp(mut e)
 	emit(mut e, 51, flag, subject, 0)
 	var exits[] i64 = [] i64 {}
 	for var index = 1; index < len(node.Operands); index ++ {
 		let arm frontend.BodyNode = node.Operands[index]
+		if arm.Token.Value == "nil" || arm.Token.Value == "default" { continue}
 		var jump i64 = 17
 		if arm.Token.Value != "Ok" { jump = 16}
 		let skip i64 = emitTarget(mut e, jump, flag, 0)
@@ -1159,8 +1170,7 @@ fn resultMatch(e mut Emitter, node frontend.BodyNode) -> bool {
 		exits = append(exits, emitTarget(mut e, 15, 0, 0))
 		patch(mut e, skip, here(e))
 	}
-	for var index = 0; index < len(exits); index ++ { patch(mut e, exits[index], here(e))}
-	return true
+	return finishMatch(mut e, node, absent, mut exits)
 }
 
 // variantValue builds a data enum's value: its case, then the variant's
@@ -1174,7 +1184,7 @@ fn variantValue(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	if named(e, target) { value = temp(mut e)}
 	emit(mut e, 50, value, len(info.Fields), typeReference(mut e, position))
 	let number i64 = temp(mut e)
-	loadInteger(mut e, number, frontend.CaseTag(info, node.Variant))
+	loadInteger(mut e, number, frontend.CaseTag(node.Variant))
 	emit(mut e, 52, value, 0, number)
 	for var index = 0; index < len(node.Operands); index ++ {
 		let before i64 = e.Next
@@ -1197,24 +1207,27 @@ fn enumMatch(e mut Emitter, node frontend.BodyNode) -> bool {
 	let position i64 = record(e, type)
 	var number i64 = subject
 	var textual bool = false
+	var absent i64 =-1
 	if position >= 0 {
+		absent = emitTarget(mut e, 17, subject, 0)
 		number = temp(mut e)
 		emit(mut e, 51, number, subject, 0)
-		if ! frontend.HasDefaultCase(e.Records[position]) {
-			// Case 0 was never set: a missing map entry, for example.
-			let set i64 = emitTarget(mut e, 16, number, 0)
-			unboxValue(mut e, node.Operands[0].Checked.Start, number, "no value of type " + type + "; test found before using a map entry", number)
-			patch(mut e, set, here(e))
+
+	} else {
+		textual = textEnum(mut e, type)
+		if ! node.PresentSubject && e.Program.TracksPresence{
+			let missing i64 = temp(mut e)
+			emit(mut e, 122, missing, subject, 0)
+			absent = emitTarget(mut e, 16, missing, 0)
 		}
-	} else { textual = textEnum(mut e, type)}
+	}
 	var exits[] i64 = [] i64 {}
-	var fallback i64 =-1
 	for var index = 1; index < len(node.Operands); index ++ {
 		let arm frontend.BodyNode = node.Operands[index]
-		if arm.Variant < 0 { fallback = index; continue}
+		if arm.Variant < 0 { continue}
 		let saved i64 = e.Next
 		var tag i64 = arm.Variant
-		if position >= 0 { tag = frontend.CaseTag(e.Records[position], tag)}
+		if position >= 0 { tag = frontend.CaseTag(tag)}
 		let test i64 = temp(mut e)
 		if textual {
 			let label i64 = temp(mut e)
@@ -1233,8 +1246,8 @@ fn enumMatch(e mut Emitter, node frontend.BodyNode) -> bool {
 			let field text = e.Records[position].Fields[slot].Type
 			let held i64 = temp(mut e)
 			emit(mut e, 51, held, subject, slot)
+			copyValue(mut e, field, held, held)
 			bindTyped(mut e, arm.Names[at].Value, held, "")
-			if isAny(e, field) { markBox(mut e, held)}
 			e.Heap[held] = referenceType(e, field)
 		}
 		if ! block(mut e, arm.Operands[0]) { return false}
@@ -1245,9 +1258,7 @@ fn enumMatch(e mut Emitter, node frontend.BodyNode) -> bool {
 		exits = append(exits, emitTarget(mut e, 15, 0, 0))
 		patch(mut e, skip, here(e))
 	}
-	if fallback >= 0 && ! block(mut e, node.Operands[fallback].Operands[0]) { return false}
-	for var index = 0; index < len(exits); index ++ { patch(mut e, exits[index], here(e))}
-	return true
+	return finishMatch(mut e, node, absent, mut exits)
 }
 
 fn declareNames(e mut Emitter, node frontend.BodyNode, names[] frontend.FrontToken, values mut []frontend.BodyNode, declared text) -> bool {
@@ -1257,11 +1268,12 @@ fn declareNames(e mut Emitter, node frontend.BodyNode, names[] frontend.FrontTok
 		for var index = 0; index < len(values); index ++ {
 			if ! storeAs(mut e, values[index], declared, base + index) { return false}
 			let init frontend.BodyNode = values[index]
-			if init.Checked != nil && record(e, init.Checked.Type) >= 0 && ! isAny(e, declared) && ! isInterface(declared) && ! boxed(mut e, init) {
+			if init.Checked != nil && record(e, init.Checked.Type) >= 0 && ! isInterface(declared) {
 				let binding text = raw.Decimal(names[index].Start)
 				e.Owned[binding] = true
 				// A literal's binding is unset only if something assigns it.
-				if init.Kind == "composite" && ! e.Addressed["$assigned:" + binding]{ e.Created[binding] = true}
+				// So can a write through a pointer to it.
+				if init.Kind == "composite" && ! e.Addressed["$assigned:" + binding] && ! e.Addressed[names[index].Value]{ e.Created[binding] = true}
 			}
 			e.Next = after
 		}
@@ -1276,6 +1288,7 @@ fn declareNames(e mut Emitter, node frontend.BodyNode, names[] frontend.FrontTok
 	} else if len(values) == 0 {
 		for var index = 0; index < len(names); index ++ {
 			if ! zero(mut e, node, declared, base + index) { return false}
+			if e.Program.TracksPresence{ emit(mut e, 121, base + index, 0, 0)}
 		}
 	} else {
 		return fail(mut e, node.Token.Start, "declaration shape")
@@ -1286,10 +1299,9 @@ fn declareNames(e mut Emitter, node frontend.BodyNode, names[] frontend.FrontTok
 	for var index = 0; index < len(names); index ++ {
 		var type text = ""
 		if index < len(types) { type = types[index]}
-		if len(values) == len(names) && typeKind(values[index].Checked.Type) == "any" { type = known(mut e, values[index])}
+		if len(values) == len(names) && typeKind(values[index].Checked.Type) == "(unknown)" { type = known(mut e, values[index])}
 		if names[index].Value != "_" {
 			bindTyped(mut e, names[index].Value, base + index, type)
-			if declaredBox(mut e, declared, mut values, len(names), index) { markBox(mut e, base + index)}
 			var held text = declared
 			if held == "" && len(values) == len(names) { held = values[index].Checked.Type}
 			e.Heap[base + index] = referenceType(e, held)
@@ -1299,7 +1311,18 @@ fn declareNames(e mut Emitter, node frontend.BodyNode, names[] frontend.FrontTok
 }
 
 fn zero(e mut Emitter, node frontend.BodyNode, declared text, target i64) -> bool {
+	let prototype i64 = lookup(e, "$zero:" + declared)
+	if prototype >= 0 {
+		copyValue(mut e, declared, prototype, target)
+		return true
+	}
 	let kind text = typeKind(declared)
+	if hasPrefix(declared, "*") {
+		e.FrozenTarget = true
+		emit(mut e, 123, target, 0, 0)
+		return true
+	}
+	if hasPrefix(declared, "Result<") { loadInteger(mut e, target, 0); return true}
 	if kind == "bool" || typeCode(kind) > 0 {
 		emitTarget(mut e, 1, target, 0)
 		return true
@@ -1310,7 +1333,7 @@ fn zero(e mut Emitter, node frontend.BodyNode, declared text, target i64) -> boo
 	}
 	// A fixed array holds N zero elements (M55-EQ-05).
 	if arrayDepth(declared) > 0 { return zeroArray(mut e, node, declared, target)}
-	if kind == "bytes" || kind == "words" || kind == "map" || len(kind) > 0 && kind[0] == '*' || record(e, declared) >= 0 || kind == "any" || isInterface(declared) ||
+	if kind == "bytes" || kind == "words" || kind == "map" || len(kind) > 0 && (kind[0] == '*' || kind[0] == '?') || record(e, declared) >= 0 || kind == "(unknown)" || isInterface(declared) ||
 	len(kind) > 2 && kind[: 3] == "fn(" {
 		emitTarget(mut e, 1, target, 0)
 		return true
@@ -1438,6 +1461,7 @@ fn omittedArrays(e mut Emitter, node frontend.BodyNode, fields[] frontend.FieldI
 			let saved i64 = e.Next
 			let item i64 = temp(mut e)
 			if ! zeroArray(mut e, node, fields[slot].Type, item) { return false}
+			if e.Program.TracksPresence{ emit(mut e, 121, item, 0, 0)}
 			emit(mut e, 52, value, slot, item)
 			e.Next = saved
 		}
@@ -1452,7 +1476,7 @@ fn omittedArrays(e mut Emitter, node frontend.BodyNode, fields[] frontend.FieldI
 fn writablePlace(e mut Emitter, node frontend.BodyNode) -> (i64, bool) {
 	if node.Kind == "parentheses" { return writablePlace(mut e, node.Operands[0])}
 	let type text = node.Checked.Type
-	if ! place(node) || node.Kind == "unary" || record(e, type) < 0 && ! isFixedArray(type) { return operand(mut e, node)}
+	if ! place(node) || record(e, type) < 0 && ! isFixedArray(type) { return operand(mut e, node)}
 	if node.Kind == "name" {
 		let value, ok = operand(mut e, node)
 		let register i64 = lookup(e, node.Token.Value)
@@ -1460,6 +1484,19 @@ fn writablePlace(e mut Emitter, node frontend.BodyNode) -> (i64, bool) {
 		let present i64 = emit(mut e, 103, value, 0, 0)
 		if ! createIn(mut e, node, type, value) { return 0, false}
 		if e.Cells[register]{ emit(mut e, 52, register, 0, value)}
+		patch(mut e, present, here(e))
+		return value, true
+	}
+	if node.Kind == "unary" {
+		// The variable a pointer refers to is its cell's one field.
+		let cell, pointed = operand(mut e, node.Operands[0])
+		if ! pointed { return 0, false}
+		let value i64 = temp(mut e)
+		emit(mut e, 89, value, cell, 0)
+		span(mut e, node.Token.Start)
+		let present i64 = emit(mut e, 103, value, 0, 0)
+		if ! createIn(mut e, node, type, value) { return 0, false}
+		emit(mut e, 52, cell, 0, value)
 		patch(mut e, present, here(e))
 		return value, true
 	}
@@ -1478,7 +1515,7 @@ fn writablePlace(e mut Emitter, node frontend.BodyNode) -> (i64, bool) {
 		patch(mut e, present, here(e))
 		return value, true
 	}
-	let position, indexed = operand(mut e, node.Operands[1])
+	let position, indexed = mapKeyOperand(mut e, node.Operands[1])
 	if ! indexed { return 0, false}
 	if typeKind(known(mut e, node.Operands[0])) == "map" {
 		let value i64 = reserve(mut e, 2)
@@ -1522,9 +1559,29 @@ fn createIn(e mut Emitter, node frontend.BodyNode, type text, target i64) -> boo
 // readArray replaces an unset fixed array just read into target by its zero:
 // a field of an unset record, an element from make, a missing map key (M79).
 fn readArray(e mut Emitter, node frontend.BodyNode, type text, target i64) -> bool {
+	let prototype i64 = lookup(e, "$zero:" + type)
+	if prototype >= 0 {
+		let present i64 = emit(mut e, 103, target, 0, 0)
+		let frozen i64 = temp(mut e)
+		e.FrozenTarget = true
+		emit(mut e, 123, frozen, 0, 0)
+		let ordinary i64 = emit(mut e, 99, prototype, frozen, 0)
+		move(mut e, target, frozen)
+		patch(mut e, ordinary, here(e))
+		patch(mut e, present, here(e))
+		return true
+	}
+	if hasPrefix(type, "*") {
+		let nonzero i64 = emit(mut e, 103, target, 0, 0)
+		e.FrozenTarget = true
+		emit(mut e, 123, target, 0, 0)
+		patch(mut e, nonzero, here(e))
+		return true
+	}
 	if ! isFixedArray(type) { return true}
 	let present i64 = emit(mut e, 103, target, 0, 0)
 	let ok bool = zeroArray(mut e, node, type, target)
+	if e.Program.TracksPresence{ emit(mut e, 121, target, 0, 0)}
 	patch(mut e, present, here(e))
 	return ok
 }
@@ -1540,17 +1597,33 @@ fn intoGrant(e mut Emitter, argument frontend.BodyNode, target i64) -> bool {
 	return ok
 }
 
+// Closed enum members have nonnegative tags. Keep an absent key distinct
+// from tag zero without changing integer keys or allocating map entries.
+fn mapKeyOperand(e mut Emitter, node frontend.BodyNode) -> (i64, bool) {
+	let key, ok = operand(mut e, node)
+	if ! ok || ! e.Program.TracksPresence || ! hasPrefix(node.Checked.Type, "enum:") ||
+	node.Checked.EnumTag != "" || textEnum(mut e, node.Checked.Type) { return key, ok}
+	let result i64 = temp(mut e)
+	let missing i64 = temp(mut e)
+	emit(mut e, 3, result, key, 0)
+	emit(mut e, 122, missing, key, 0)
+	let present i64 = emitTarget(mut e, 17, missing, 0)
+	loadInteger(mut e, result,-1)
+	patch(mut e, present, here(e))
+	return result, true
+}
+
 fn mapComposite(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	let key i64 = mapKey(mut e, node.Checked.Type)
 	if key == 0 { return fail(mut e, node.Token.Start, "map key in " + node.Checked.Type)}
 	let table i64 = temp(mut e)
 	emit(mut e, 55, table, key, 0)
 	let elements[] frontend.BodyNode = node.Operands[1].Operands
-	let element text = anyElements(e, node.Checked.Type)
+	let element text = interfaceElements(node.Checked.Type)
 	for var index = 0; index < len(elements); index ++ {
 		if elements[index].Kind != "keyed" { return fail(mut e, elements[index].Token.Start, "map element")}
 		let saved i64 = e.Next
-		let keyValue, ok = operand(mut e, elements[index].Operands[0])
+		let keyValue, ok = mapKeyOperand(mut e, elements[index].Operands[0])
 		if ! ok { return false}
 		let item, valued = intoElement(mut e, elements[index].Operands[1], element, node.Checked.Type)
 		if ! valued { return false}
@@ -1571,7 +1644,7 @@ fn composite(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	if kind != "bytes" && kind != "words" || len(node.EnumDefaults) > 0 { return fail(mut e, node.Token.Start, "composite " + node.Checked.Type + " in " + e.Module)}
 	let elements[] frontend.BodyNode = node.Operands[1].Operands
 	if spreadElements(elements) { return spreadComposite(mut e, node, mut elements, target)}
-	let element text = anyElements(e, node.Checked.Type)
+	let element text = interfaceElements(node.Checked.Type)
 	let array i64 = temp(mut e)
 	let length i64 = temp(mut e)
 	loadInteger(mut e, length, len(elements))
@@ -1601,7 +1674,7 @@ fn spreadElements(elements[] frontend.BodyNode) -> bool {
 
 fn spreadComposite(e mut Emitter, node frontend.BodyNode, elements mut []frontend.BodyNode, target i64) -> bool {
 	let saved i64 = e.Next
-	let element text = anyElements(e, node.Checked.Type)
+	let element text = interfaceElements(node.Checked.Type)
 	let array i64 = temp(mut e)
 	var start i64 = 0
 	if elements[0].Kind == "spread" {
@@ -1661,7 +1734,8 @@ fn appendSpread(e mut Emitter, array i64, spread frontend.BodyNode, container te
 }
 
 // compactType is a type's spelling without spaces.
-fn compactType(type text) -> text {
+fn compactType(written text) -> text {
+	let type text = frontend.StoredType(written)
 	var compact text = ""
 	for var index = 0; index < len(type); index ++ {
 		if type[index] != ' ' { compact = compact + type[index: index + 1]}
@@ -1705,7 +1779,9 @@ fn inlineStorage(e Emitter, type text) -> bool {
 fn copyValue(e mut Emitter, type text, source i64, target i64) {
 	let position i64 = record(e, type)
 	let saved i64 = e.Next
-	if position >= 0 {
+	if position >= 0 && len(e.Records[position].Variants) > 0 {
+		if target != source { emit(mut e, 3, target, source, 0)}
+	} else if position >= 0 {
 		let fields[] frontend.FieldInfo = e.Records[position].Fields
 		// One instruction owns the outer block. Only inline children need
 		// replacement. Reference fields already hold the right handles.
@@ -1717,12 +1793,8 @@ fn copyValue(e mut Emitter, type text, source i64, target i64) {
 				if absent < 0 { absent = emitTarget(mut e, 17, target, 0)}
 				let item i64 = temp(mut e)
 				emit(mut e, 51, item, target, slot)
-				// The slots of a data enum's other variants are empty.
-				var unused i64 =-1
-				if len(e.Records[position].Variants) > 0 { unused = emitTarget(mut e, 17, item, 0)}
 				copyValue(mut e, field, item, item)
 				emit(mut e, 52, target, slot, item)
-				if unused >= 0 { patch(mut e, unused, here(e))}
 				e.Next = saved
 			}
 		}
@@ -1790,17 +1862,16 @@ fn storeAs(e mut Emitter, node frontend.BodyNode, wanted text, target i64) -> bo
 	if e.Straight && node.Kind == "name" && node.Checked != nil && node.Token.Start > 0 &&
 	e.Owned[node.Checked.Binding] && e.LastRead[node.Checked.Binding] == node.Token.Start &&
 	! e.Addressed[node.Token.Value] && len(e.Loops) == 0 && e.Defers < 0 && len(e.Trys) == 0 &&
-	! isAny(e, wanted) && ! isInterface(wanted) && plainLocal(e, node) >= 0 {
+	! isInterface(wanted) && plainLocal(e, node) >= 0 {
 		return intoAs(mut e, node, wanted, target)
 	}
-	if ! storedPlace(e, node) || boxed(mut e, node) { return intoAs(mut e, node, wanted, target)}
+	if ! storedPlace(e, node) { return intoAs(mut e, node, wanted, target)}
 	let source text = known(mut e, node)
 	let saved i64 = e.Next
 	let value, ok = operand(mut e, node)
 	if ! ok { return false}
-	if isAny(e, wanted) || isInterface(wanted) {
-		var name text = dynamicTypeName(e, source)
-		if isAny(e, wanted) { name = anyTypeName(mut e, source)}
+	if isInterface(wanted) {
+		let name text = dynamicTypeName(e, source)
 		if name == "" { return fail(mut e, node.Token.Start, "boxed value of type " + source)}
 		let copy i64 = temp(mut e)
 		copyValue(mut e, source, value, copy)
@@ -1813,7 +1884,7 @@ fn storeAs(e mut Emitter, node frontend.BodyNode, wanted text, target i64) -> bo
 // storedOperand is operand for a value being stored at once: a local that
 // needs no conversion or copy is read in place, as storeAs would move it.
 fn storedOperand(e mut Emitter, node frontend.BodyNode, wanted text) -> (i64, bool) {
-	if plainNode(node) && ! isAny(e, wanted) && ! isInterface(wanted) && ! boxed(mut e, node) && ! storedPlace(e, node) {
+	if plainNode(node) && ! hasPrefix(wanted, "?*") && ! isInterface(wanted) && ! storedPlace(e, node) {
 		let local i64 = plainLocal(e, node)
 		if local >= 0 { return local, true}
 	}
@@ -1836,14 +1907,14 @@ fn zeroArray(e mut Emitter, node frontend.BodyNode, type text, target i64) -> bo
 	for var index = 1; index < close; index ++ { count = count * 10 + i64(compact[index] - '0')}
 	loadInteger(mut e, length, count)
 	emit(mut e, 26, array, length, elementSize(compact))
-	if isFixedArray(element) || typeKind(element) == "text" {
+	if isFixedArray(element) || typeKind(element) == "text" || lookup(e, "$zero:" + element) >= 0 {
 		let position i64 = temp(mut e)
 		let item i64 = temp(mut e)
 		loadInteger(mut e, position, 0)
 		let top i64 = here(e)
 		let exit i64 = emit(mut e, 101, length, position, 0)
-		if typeKind(element) == "text" { emitTarget(mut e, 20, item, textConstant(mut e, ""))
-		} else if ! zeroArray(mut e, node, element, item) { return false}
+		if ! zero(mut e, node, element, item) { return false}
+		if e.Program.TracksPresence{ emit(mut e, 121, item, 0, 0)}
 		emit(mut e, 29, array, position, item)
 		emit(mut e, 32, position, position, 1)
 		emitTarget(mut e, 15, 0, top)
@@ -1864,7 +1935,7 @@ fn referenceType(e Emitter, type text) -> bool {
 	if kind == "text" || kind == "bytes" || kind == "words" || kind == "map" { return true}
 	let compact text = compactType(type)
 	if len(compact) > 3 && compact[: 3] == "fn(" { return true}
-	if len(compact) > 1 && compact[0] == '*' { return true}
+	if len(compact) > 1 && (compact[0] == '*' || compact[0] == '?') { return true}
 	return record(e, type) >= 0
 }
 
@@ -1918,7 +1989,7 @@ fn returnStatement(e mut Emitter, node frontend.BodyNode) -> bool {
 		var wanted text = ""
 		if index < len(results) { wanted = results[index]}
 		let returned frontend.BodyNode = values[index]
-		if len(values) == 1 && returned.Kind == "name" && returned.Checked != nil && e.Owned[returned.Checked.Binding] && ! e.Addressed[returned.Token.Value] && e.Defers < 0 && len(e.Trys) == 0 && ! isAny(e, wanted) && ! isInterface(wanted) && plainLocal(e, returned) >= 0 {
+		if len(values) == 1 && returned.Kind == "name" && returned.Checked != nil && e.Owned[returned.Checked.Binding] && ! e.Addressed[returned.Token.Value] && e.Defers < 0 && len(e.Trys) == 0 && ! isInterface(wanted) && plainLocal(e, returned) >= 0 {
 			if ! intoAs(mut e, returned, wanted, base + index) { return false}
 		} else if ! storeAs(mut e, values[index], wanted, base + index) { return false}
 	}
@@ -1981,7 +2052,7 @@ fn throwStatement(e mut Emitter, node frontend.BodyNode) -> bool {
 	}
 	var payload frontend.BodyNode = node.Operands[0]
 	let base i64 = reserve(mut e, 3)
-	if ! into(mut e, payload, base) { return false}
+	if ! storeAs(mut e, payload, known(mut e, payload), base) { return false}
 	emitTarget(mut e, 20, base + 1, textConstant(mut e, node.ExpandedName))
 	let location text = node.StaticName + ":" + text(payload.Checked.Start) + "-" + text(payload.Checked.End)
 	emitTarget(mut e, 20, base + 2, textConstant(mut e, location))
@@ -2120,6 +2191,12 @@ fn switchStatement(e mut Emitter, node frontend.BodyNode) -> bool {
 	let kind text = typeKind(known(mut e, node.Operands[0]))
 	var exits[] i64 = [] i64 {}
 	var fallback i64 =-1
+	var absent i64 =-1
+	if hasPrefix(node.Operands[0].Checked.Type, "enum:") && ! node.PresentSubject{
+		let missing i64 = temp(mut e)
+		emit(mut e, 122, missing, subject, 0)
+		absent = emitTarget(mut e, 16, missing, 0)
+	}
 	for var index = 1; index < len(node.Operands); index ++ {
 		let arm frontend.BodyNode = node.Operands[index]
 		if arm.Kind == "switch-default" {
@@ -2143,6 +2220,7 @@ fn switchStatement(e mut Emitter, node frontend.BodyNode) -> bool {
 			patch(mut e, skip, here(e))
 		}
 	}
+	if absent >= 0 { patch(mut e, absent, here(e))}
 	if fallback >= 0 {
 		if ! block(mut e, node.Operands[fallback].Operands[0]) { return false}
 	}
@@ -2235,7 +2313,14 @@ fn branch(e mut Emitter, node frontend.BodyNode) -> bool {
 // releasePlace drops the names.
 fn heldPlace(e mut Emitter, node frontend.BodyNode) -> (frontend.BodyNode, bool) {
 	if node.Kind == "parentheses" { return heldPlace(mut e, node.Operands[0])}
-	if node.Kind == "name" || node.Kind == "unary" { return node, true}
+	if node.Kind == "name" { return node, true}
+	if node.Kind == "unary" && node.Token.Value == "*" {
+		let pointer, evaluated = holdValue(mut e, node.Operands[0])
+		var variable frontend.BodyNode = node
+		variable.Operands = [] frontend.BodyNode{ pointer}
+		return variable, evaluated
+	}
+	if node.Kind == "unary" { return node, true}
 	if node.Kind != "select" && node.Kind != "index" { return holdValue(mut e, node)}
 	if len(node.StaticName) > 0 || len(node.Operands) == 0 { return node, true}
 	var place frontend.BodyNode = node
@@ -2296,16 +2381,7 @@ fn compoundAssign(e mut Emitter, node frontend.BodyNode, left frontend.BodyNode,
 	if ! into(mut e, left, current) { return false}
 	var value, ok = operand(mut e, right)
 	if ! ok { return false}
-	var rightKind text = typeKind(known(mut e, right))
-	if boxed(mut e, right) {
-		let concrete i64 = temp(mut e)
-		if leftKind == "text" {
-			emit(mut e, 110, concrete, value, 0)
-			span(mut e, node.Token.Start)
-		} else { unboxValue(mut e, node.Token.Start, value, leftKind, concrete)}
-		value = concrete
-		rightKind = leftKind
-	}
+	let rightKind text = typeKind(known(mut e, right))
 	if len(parameter) > 0 {
 		if ! genericArithmetic(mut e, node.Token.Start, operator, parameter, current, current, value) { return false}
 		return store(mut e, left, current)
@@ -2349,34 +2425,19 @@ fn assign(e mut Emitter, node frontend.BodyNode) -> bool {
 	if len(left) != len(right) { return fail(mut e, node.Token.Start, "assignment shape")}
 	// An element set from a plain local reads it in place (G1).
 	// A fixed array is copied instead (storeAs).
-	if len(left) == 1 && left[0].Kind == "index" && ! isInterface(left[0].Checked.Type) && ! isAny(e, destinationType(mut e, left[0])) &&
-	! boxed(mut e, right[0]) && plainNode(right[0]) && ! storedPlace(e, right[0]) {
+	if len(left) == 1 && left[0].Kind == "index" && ! isInterface(left[0].Checked.Type) &&
+	plainNode(right[0]) && ! storedPlace(e, right[0]) {
 		let local i64 = plainLocal(e, right[0])
 		if local >= 0 { return store(mut e, left[0], local)}
 	}
 	let base i64 = reserve(mut e, len(right))
 	for var index = 0; index < len(right); index ++ {
-		if ! storeAs(mut e, right[index], destinationType(mut e, left[index]), base + index) { return false}
+		if ! storeAs(mut e, right[index], left[index].Checked.Type, base + index) { return false}
 	}
 	for var index = 0; index < len(left); index ++ {
 		if ! store(mut e, left[index], base + index) { return false}
 	}
 	return true
-}
-
-// destinationType is the type an assigned value converts to. Where the
-// checker says any, an element takes its container's known type, and a
-// name is any only when it holds a box: a raw host result typed any is no
-// box (B1).
-fn destinationType(e mut Emitter, target frontend.BodyNode) -> text {
-	if target.Kind == "parentheses" { return destinationType(mut e, target.Operands[0])}
-	if ! isAny(e, target.Checked.Type) { return target.Checked.Type}
-	if target.Kind == "name" {
-		let register i64 = lookup(e, target.Token.Value)
-		if register >= 0 && !(e.HasBoxes && e.Boxed[register]) { return ""}
-	}
-	if target.Kind == "index" && len(target.Operands) == 2 { return elementType(known(mut e, target.Operands[0]))}
-	return target.Checked.Type
 }
 
 fn store(e mut Emitter, target frontend.BodyNode, value i64) -> bool {
@@ -2397,10 +2458,17 @@ fn store(e mut Emitter, target frontend.BodyNode, value i64) -> bool {
 		span(mut e, target.Token.Start)
 		return true
 	}
+	if target.Kind == "unary" && target.Token.Value == "*" {
+		let cell, ok = operand(mut e, target.Operands[0])
+		if ! ok { return false}
+		emit(mut e, 52, cell, 0, value)
+		span(mut e, target.Token.Start)
+		return true
+	}
 	if target.Kind == "index" && typeKind(known(mut e, target.Operands[0])) == "map" {
 		let table, ok = operand(mut e, target.Operands[0])
 		if ! ok { return false}
-		let key, keyed = operand(mut e, target.Operands[1])
+		let key, keyed = mapKeyOperand(mut e, target.Operands[1])
 		if ! keyed { return false}
 		emit(mut e, 58, table, key, value)
 		span(mut e, target.Token.Start)
@@ -2565,30 +2633,25 @@ fn isInterface(type text) -> bool {
 }
 
 // intoAs evaluates node into target for a destination of type wanted. A
-// value becoming an interface or any is boxed as a record of its type name
-// and the value, since VM words carry no type: typeName, AEQ, ATOA and
-// UNBOX read the box. A box reaching a concrete type is unboxed (B1).
+// value becoming an interface is boxed as a record of its type name and the
+// value, since VM words carry no type; typeName reads the name.
 fn intoAs(e mut Emitter, node frontend.BodyNode, wanted text, target i64) -> bool {
-	if isAny(e, wanted) {
-		if boxed(mut e, node) || isNil(node) { return into(mut e, node, target)}
-		let source text = known(mut e, node)
-		if typeKind(source) == "any" { return fail(mut e, node.Token.Start, "any value from a raw result of unknown type")}
-		let name text = anyTypeName(mut e, source)
-		if name == "" { return fail(mut e, node.Token.Start, "any value of type " + source)}
-		return box(mut e, node, name, target)
+	if e.Program.TracksPresence && hasPrefix(wanted, "?*") && hasPrefix(node.Checked.Type, "*") {
+		if ! into(mut e, node, target) { return false}
+		emit(mut e, 124, target, 0, 0)
+		return true
 	}
 	if isInterface(wanted) {
 		let source text = known(mut e, node)
-		if isInterface(source) || isNil(node) { return into(mut e, node, target)}
+		if isInterface(source) || nilLiteral(node) { return into(mut e, node, target)}
 		let name text = dynamicTypeName(e, source)
 		if name == "" { return fail(mut e, node.Token.Start, "interface value of type " + source)}
 		return box(mut e, node, name, target)
 	}
-	if boxed(mut e, node) { return unbox(mut e, node, wanted, target)}
 	return into(mut e, node, target)
 }
 
-fn isNil(node frontend.BodyNode) -> bool { return node.Kind == "name" && node.Token.Value == "nil"}
+fn nilLiteral(node frontend.BodyNode) -> bool { return node.Kind == "name" && node.Token.Value == "nil"}
 
 // box evaluates node and boxes it with the type name.
 fn box(e mut Emitter, node frontend.BodyNode, name text, target i64) -> bool {
@@ -2610,103 +2673,6 @@ fn boxValue(e mut Emitter, value i64, name text, target i64) {
 	emit(mut e, 52, box, 1, value)
 	emit(mut e, 3, target, box, 0)
 	e.Next = saved
-}
-
-// unbox takes the value of the box node holds for the concrete type
-// wanted; UNBOX fails at run time when the box holds another type. A
-// wanted type with no box name (inferred, generic) keeps the box.
-fn unbox(e mut Emitter, node frontend.BodyNode, wanted text, target i64) -> bool {
-	var name text = ""
-	if wanted != "" && ! anyText(wanted) { name = anyTypeName(mut e, wanted)}
-	if name == "" { return into(mut e, node, target)}
-	let saved i64 = e.Next
-	// The box itself: a width conversion the checker marked applies to
-	// the unboxed value, which UNBOX range-checks.
-	let value i64 = temp(mut e)
-	if ! intoValue(mut e, node, value) { return false}
-	unboxValue(mut e, node.Token.Start, value, name, target)
-	e.Next = saved
-	return true
-}
-
-fn unboxValue(e mut Emitter, start i64, value i64, kind text, target i64) {
-	var name text = kind
-	if kind == "int" { name = "i64"}
-	let saved i64 = e.Next
-	let label i64 = temp(mut e)
-	emitTarget(mut e, 20, label, textConstant(mut e, name))
-	emit(mut e, 111, target, value, label)
-	span(mut e, start)
-	e.Next = saved
-}
-
-// markBox records that a binding's register holds an any box.
-fn markBox(e mut Emitter, register i64) {
-	e.Boxed[register] = true
-	e.HasBoxes = true
-}
-
-// isAny reports a type that is dynamic any: everywhere except in a
-// native-subset program, where any is a raw machine word.
-fn isAny(e Emitter, type text) -> bool { return !e.RawAny && anyText(type)}
-
-// anyText reports the type any. It runs for every value the emitter
-// converts and every operand, so it rejects other types by their first
-// character before compacting the spelling.
-fn anyText(type text) -> bool {
-	if type == "any" { return true}
-	if len(type) < 4 || type[0] != ' ' && type[0] != 'a' { return false}
-	return compactType(type) == "any"
-}
-
-// boxed reports a value that is an any box (B1): a binding declared any or
-// bound from a box, a field, element or map value declared any, or the
-// result of an Evadney function declared any. Any other value the checker
-// types any is a raw host result, which is not boxed.
-fn boxed(e mut Emitter, node frontend.BodyNode) -> bool {
-	if e.RawAny{ return false}
-	if node.Kind == "parentheses" { return boxed(mut e, node.Operands[0])}
-	if ! anyText(node.Checked.Type) { return false}
-	if node.Kind == "name" {
-		if len(node.StaticName) > 0 || ! e.HasBoxes{ return false}
-		let register i64 = lookup(e, node.Token.Value)
-		return register >= 0 && e.Boxed[register]
-	}
-	if node.Kind == "select" { return len(node.Operands) == 1 && fieldSlot(e, node.Operands[0].Checked.Type, node.Token.Value) >= 0}
-	if node.Kind == "index" && len(node.Operands) == 2 { return anyText(elementType(known(mut e, node.Operands[0])))}
-	if node.Kind == "call" && len(node.Operands) > 0 {
-		let results[] text = callResults(mut e, node.Operands[0])
-		return len(results) > 0 && anyText(results[0])
-	}
-	return false
-}
-
-// declaredBox reports a declared name that holds a box: one declared any,
-// or one bound from a box or from an Evadney function's any result.
-fn declaredBox(e mut Emitter, declared text, values mut []frontend.BodyNode, count i64, index i64) -> bool {
-	if e.RawAny{ return false}
-	if declared != "" { return anyText(declared)}
-	if len(values) == count { return boxed(mut e, values[index])}
-	if len(values) != 1 { return false}
-	if count == 2 && commaIndex(values[0]) { return index == 0 && anyText(elementType(known(mut e, values[0].Operands[0])))}
-	if values[0].Kind != "call" || len(values[0].Operands) == 0 { return false}
-	let results[] text = callResults(mut e, values[0].Operands[0])
-	return index < len(results) && anyText(results[index])
-}
-
-// callResults are the declared result types of an Evadney function or a
-// function value; empty for raw host calls and native intrinsics.
-fn callResults(e mut Emitter, callee frontend.BodyNode) -> [] text {
-	if callee.Kind == "select" && len(callee.Operands) == 1 && callee.Operands[0].Kind == "name" && len(callee.StaticName) == 0 {
-		let prefix text = callee.Operands[0].Token.Value
-		if(prefix == "raw" || prefix == "native") && lookup(e, prefix) < 0 { return[] text {}}
-	}
-	if !(callee.Kind == "name" && len(callee.StaticName) == 0 && lookup(e, callee.Token.Value) >= 0) {
-		let position i64 = resolve(e, callee)
-		if position >= 0 { return e.All[position].Results}
-	}
-	let params, results, ok = functionSignature(known(mut e, callee))
-	return results
 }
 
 // functionSignature splits a function type into its parameter and result
@@ -2751,102 +2717,25 @@ fn elementType(type text) -> text {
 	return ""
 }
 
-// anyTypeName is the type name an any box records for a value of type:
-// the scalar kind (an enum is an integer), else what typeName reports for a
-// reference (dynamicTypeName), or "" for a type with none.
-fn anyTypeName(e mut Emitter, type text) -> text {
-	let kind text = typeKind(type)
-	if textEnum(mut e, type) { return "text"}
-	if kind == "int" { return "i64"}
-	if kind == "bool" || typeCode(kind) > 0 { return kind}
-	return dynamicTypeName(e, type)
-}
-
-// anyElements is the element type of a container whose elements are any or
-// interface, which are stored boxed, or "" (B1). It checks the spelling's end before splitting it.
-fn anyElements(e Emitter, container text) -> text {
-	if e.RawAny{ return ""}
+// interfaceElements is "interface" for a container whose elements are
+// interface values, or "". It checks the spelling's end before splitting it.
+fn interfaceElements(container text) -> text {
 	var end i64 = len(container)
 	for end > 0 && container[end - 1] == ' ' { end --}
-	// Most containers end in neither any nor interface; test that cheaply.
-	if end < 3 || container[end - 3: end] != "any" && container[end - 1] != 'e' && container[end - 1] != '}' { return ""}
+	if end < 3 || container[end - 1] != 'e' && container[end - 1] != '}' { return ""}
 	let element text = elementType(container)
-	if anyText(element) || isInterface(element) { return element}
+	if isInterface(element) { return element}
 	return ""
 }
 
 // intoElement evaluates an element, map value or appended value of a
-// container whose element type is element (from anyElements): boxed into
-// a register of its own for any; a box for a concrete element is unboxed.
+// container whose element type is element (from interfaceElements).
 fn intoElement(e mut Emitter, node frontend.BodyNode, element text, container text) -> (i64, bool) {
-	if element == "" && ! boxed(mut e, node) && ! storedPlace(e, node) { return operand(mut e, node)}
+	if element == "" && ! storedPlace(e, node) { return operand(mut e, node)}
 	var wanted text = element
 	if wanted == "" { wanted = elementType(container)}
 	let register i64 = temp(mut e)
 	return register, storeAs(mut e, node, wanted, register)
-}
-
-// dynamicStep lowers an operator with an any box on one side or both
-// (B1): == and != compare boxes (AEQ), boxing a concrete side; + with a
-// text side appends the box's text (ATOA); any other operator unboxes to
-// the concrete side's type. nil is the nil box. Returns the result's kind.
-fn dynamicStep(e mut Emitter, start i64, operator text, left i64, leftType text, leftBoxed bool, right frontend.BodyNode, destination i64) -> (text, bool) {
-	let rightBoxed bool = boxed(mut e, right) || isNil(right)
-	var value, ok = operand(mut e, right)
-	if ! ok { return "", false}
-	let rightType text = typeKind(known(mut e, right))
-	if operator == "==" || operator == "!=" {
-		var leftBox i64 = left
-		var rightBox i64 = value
-		if ! leftBoxed {
-			let name text = anyTypeName(mut e, leftType)
-			if name == "" { return "", fail(mut e, start, "comparison of " + leftType + " with any")}
-			leftBox = temp(mut e)
-			boxValue(mut e, left, name, leftBox)
-		}
-		if ! rightBoxed {
-			let name text = anyTypeName(mut e, rightType)
-			if name == "" { return "", fail(mut e, start, "comparison of any with " + rightType)}
-			rightBox = temp(mut e)
-			boxValue(mut e, value, name, rightBox)
-		}
-		emit(mut e, 109, destination, leftBox, rightBox)
-		if operator == "!=" { emit(mut e, 14, destination, destination, 0)}
-		return "bool", true
-	}
-	if leftBoxed && rightBoxed { return "", fail(mut e, start, "operator " + operator + " on two any values")}
-	if operator == "+" && (leftType == "text" || rightType == "text") {
-		var leftText i64 = left
-		var rightText i64 = value
-		if leftBoxed {
-			leftText = temp(mut e)
-			emit(mut e, 110, leftText, left, 0)
-			span(mut e, start)
-		} else { leftText = textOf(mut e, leftType, left)}
-		if rightBoxed {
-			rightText = temp(mut e)
-			emit(mut e, 110, rightText, value, 0)
-			span(mut e, start)
-		} else { rightText = textOf(mut e, rightType, value)}
-		emit(mut e, 23, destination, leftText, rightText)
-		return "text", true
-	}
-	var kind text = leftType
-	if leftBoxed { kind = rightType}
-	let name text = anyTypeName(mut e, kind)
-	if name == "" { return "", fail(mut e, start, "operator " + operator + " on any and " + kind)}
-	var concreteLeft i64 = left
-	var concreteRight i64 = value
-	if leftBoxed {
-		concreteLeft = temp(mut e)
-		unboxValue(mut e, start, left, name, concreteLeft)
-	} else {
-		concreteRight = temp(mut e)
-		unboxValue(mut e, start, value, name, concreteRight)
-	}
-	if ! arithmetic(mut e, start, operator, kind, destination, concreteLeft, concreteRight) { return "", false}
-	if operator == "<" || operator == "<=" || operator == ">" || operator == ">=" { return "bool", true}
-	return kind, true
 }
 
 // dynamicTypeName is what typeName reports for a value of a
@@ -2859,7 +2748,7 @@ fn dynamicTypeName(e Emitter, type text) -> text {
 	if compact == "map" { return "map"}
 	if compact == "bytes" || len(compact) >= 2 && compact[: 2] == "[]" { return "slice"}
 	if compact == "words" { return "slice"}
-	if len(compact) >= 1 && (compact[0] == '*' || compact[0] == '&') { return "pointer"}
+	if len(compact) >= 1 && (compact[0] == '*' || compact[0] == '?' || compact[0] == '&') { return "pointer"}
 	let position i64 = record(e, type)
 	if position >= 0 { return e.Records[position].Name}
 	return ""
@@ -2867,8 +2756,7 @@ fn dynamicTypeName(e Emitter, type text) -> text {
 
 // convertInteger converts an integer value to the type a FixedCast names:
 // 64 (i64), 32 (i32) or a type code, checked where the source type has
-// values that do not fit. A value typed any is taken to hold an
-// i64 when an i64 is wanted, as values typed any only reach i64 that way.
+// values that do not fit.
 fn convertInteger(e mut Emitter, start i64, width i64, source text, value i64, target i64) -> bool {
 	if width == 64 && source != "u64" {
 		if value != target { emit(mut e, 3, target, value, 0)}
@@ -2886,7 +2774,7 @@ fn convertInteger(e mut Emitter, start i64, width i64, source text, value i64, t
 }
 
 fn convertKind(e mut Emitter, start i64, wanted text, source text, value i64, target i64) -> bool {
-	if wanted == source || frontend.Widens(typeName(wanted), typeName(source)) {
+	if wanted == source || frontend.Widens(kindTypeName(wanted), kindTypeName(source)) {
 		if value != target { emit(mut e, 3, target, value, 0)}
 		return true
 	}
@@ -2897,8 +2785,8 @@ fn convertKind(e mut Emitter, start i64, wanted text, source text, value i64, ta
 	return true
 }
 
-// typeName is an integer kind's type.
-fn typeName(kind text) -> text {
+// kindTypeName is an integer kind's type.
+fn kindTypeName(kind text) -> text {
 	if kind == "int" { return "i64"}
 	return kind
 }
@@ -2908,7 +2796,9 @@ fn resultValue(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	let saved i64 = e.Next
 	let payload i64 = temp(mut e)
 	// The payload is stored, so a record read from a place is copied (M70).
-	if storedPlace(e, node.Operands[1]) {
+	if isInterface(node.ResultPayload) {
+		if ! storeAs(mut e, node.Operands[1], node.ResultPayload, payload) { return false}
+	} else if storedPlace(e, node.Operands[1]) {
 		if ! storeAs(mut e, node.Operands[1], known(mut e, node.Operands[1]), payload) { return false}
 	} else if ! into(mut e, node.Operands[1], payload) { return false}
 	let flag i64 = temp(mut e)
@@ -2962,6 +2852,7 @@ fn intoValue(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 		}
 		if node.Token.Value == "nil" {
 			emitTarget(mut e, 1, target, 0)
+			if e.Program.TracksPresence{ emit(mut e, 121, target, 0, 0)}
 			return true
 		}
 		if node.Token.Value == "true" || node.Token.Value == "false" {
@@ -3072,8 +2963,25 @@ fn parseDecimal(digits text) -> (i64, bool) {
 	return value, len(digits) > 0
 }
 
+// coalesce lowers p ?? q: each value is computed only while the one before it
+// is nil.
+fn coalesce(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
+	let saved i64 = e.Next
+	let value i64 = temp(mut e)
+	var found[] i64 = [] i64 {}
+	for var index = 0; index < len(node.Operands); index ++ {
+		if ! into(mut e, node.Operands[index], value) { return false}
+		if index + 1 < len(node.Operands) { found = append(found, emit(mut e, 103, value, 0, 0))}
+	}
+	patchAll(mut e, found, here(e))
+	emit(mut e, 3, target, value, 0)
+	e.Next = saved
+	return true
+}
+
 fn binary(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	let last text = node.Operators[len(node.Operators) - 1].Value
+	if last == "??" { return coalesce(mut e, node, target)}
 	if(last == "&&" || last == "||") && node.Kind == "binary" && plainNode(node) && len(node.Operands) == len(node.Operators) + 1 {
 		// The value of a condition is what its jumps decide.
 		let saved i64 = e.Next
@@ -3103,10 +3011,6 @@ fn binary(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 		if index + 1 < len(node.Operators) { destination = temp(mut e)}
 		var right frontend.BodyNode = node.Operands[index + 1]
 		if operator == "&&" || operator == "||" {
-			if index == 0 && boxed(mut e, node.Operands[0]) {
-				unboxValue(mut e, start, left, "bool", destination)
-				left = destination
-			}
 			if destination != left { emit(mut e, 3, destination, left, 0)}
 			var jump i64 = 17
 			if operator == "||" { jump = 16}
@@ -3116,19 +3020,37 @@ fn binary(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 			e.Next = saved
 			patch(mut e, skip, here(e))
 			leftType = "bool"
-		} else if index == 0 && boxed(mut e, node.Operands[0]) || boxed(mut e, right) {
-			let leftBox bool = index == 0 && (boxed(mut e, node.Operands[0]) || isNil(node.Operands[0]))
-			let kind, stepped = dynamicStep(mut e, start, operator, left, leftType, leftBox, right, destination)
-			if ! stepped { return false}
-			leftType = kind
+		} else if index == 0 && node.CompareEnumPresence{
+			let saved i64 = e.Next
+			let copy i64 = temp(mut e)
+			emit(mut e, 3, copy, left, 0)
+			let other, ok = operand(mut e, right)
+			if ! ok { return false}
+			let missingLeft i64 = temp(mut e)
+			let missingRight i64 = temp(mut e)
+			emit(mut e, 122, missingLeft, copy, 0)
+			emit(mut e, 122, missingRight, other, 0)
+			let absentLeft i64 = emitTarget(mut e, 16, missingLeft, 0)
+			let absentRight i64 = emitTarget(mut e, 16, missingRight, 0)
+			if ! arithmetic(mut e, start, operator, leftType, destination, copy, other) { return false}
+			let done i64 = emitTarget(mut e, 15, 0, 0)
+			patch(mut e, absentLeft, here(e))
+			patch(mut e, absentRight, here(e))
+			if ! arithmetic(mut e, start, operator, "bool", destination, missingLeft, missingRight) { return false}
+			patch(mut e, done, here(e))
+			e.Next = saved
+			leftType = "bool"
+		} else if deepEquality(mut e, node, index) != "" {
+			if ! valueEquality(mut e, node, deepEquality(mut e, node, index), left, destination) { return false}
+			leftType = "bool"
 		} else if immediateStep(mut e, operator, generic, width, leftType, right, destination, left, start) {
 			leftType = operationKind(leftType, typeKind(known(mut e, right)), width)
 		} else {
 			var value, valued = operand(mut e, right)
 			if ! valued { return false}
 			var rightType text = typeKind(known(mut e, right))
-			if rightType == "any" { rightType = leftType}
-			if leftType == "any" { leftType = rightType}
+			if rightType == "(unknown)" { rightType = leftType}
+			if leftType == "(unknown)" { leftType = rightType}
 			var kind text = operationKind(leftType, rightType, width)
 			if kind == "text" {
 				left = textOf(mut e, leftType, left)
@@ -3147,13 +3069,127 @@ fn binary(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	return true
 }
 
+// deepEquality is the type whose parts == compares: a record, a fixed array
+// or a type parameter that can stand for text. It is "" for any other
+// comparison, and for one with nil.
+fn deepEquality(e mut Emitter, node frontend.BodyNode, index i64) -> text {
+	if index != 0 || node.Operators[0].Value != "==" && node.Operators[0].Value != "!=" { return ""}
+	if len(node.GenericOperations) > 0 && node.GenericOperations[0] != "" { return ""}
+	let type text = known(mut e, node.Operands[0])
+	if record(e, type) < 0 && ! isFixedArray(type) && lookup(e, "$width:" + type) < 0 { return ""}
+	if typeKind(known(mut e, node.Operands[1])) == "(unknown)" { return ""}
+	return type
+}
+
+// valueEquality sets target to whether two values of a type are equal, part
+// by part, stopping at the first difference (M85).
+fn valueEquality(e mut Emitter, node frontend.BodyNode, type text, given i64, target i64) -> bool {
+	let saved i64 = e.Next
+	var left i64 = given
+	// The left value is the one before a call on the right side changes it.
+	if place(node.Operands[0]) && mentionsCall(node.Operands[1]) {
+		left = temp(mut e)
+		if record(e, type) >= 0 || isFixedArray(type) { copyValue(mut e, type, given, left)} else { emit(mut e, 3, left, given, 0)}
+	}
+	let right, ok = operand(mut e, node.Operands[1])
+	if ! ok { return false}
+	e.Different = [] i64 {}
+	if ! equalParts(mut e, node, type, left, right) { return false}
+	var equal i64 = 1
+	if node.Operators[0].Value == "!=" { equal = 0}
+	emitTarget(mut e, 1, target, equal)
+	let done i64 = emitTarget(mut e, 15, 0, 0)
+	patchAll(mut e, e.Different, here(e))
+	emitTarget(mut e, 1, target, 1 - equal)
+	patch(mut e, done, here(e))
+	e.Next = saved
+	return true
+}
+
+fn mentionsCall(node frontend.BodyNode) -> bool {
+	if node.Kind == "call" { return true}
+	for var index = 0; index < len(node.Operands); index ++ { if mentionsCall(node.Operands[index]) { return true}}
+	return false
+}
+
+// equalParts goes on when two values are equal; e.Different collects the jumps
+// taken when they are not. An unset record has handle 0, and its fields read
+// as zero values.
+fn equalParts(e mut Emitter, node frontend.BodyNode, type text, left i64, right i64) -> bool {
+	let saved i64 = e.Next
+	let position i64 = record(e, type)
+	if position >= 0 {
+		let same i64 = emit(mut e, 98, left, right, 0)
+		let fields[] frontend.FieldInfo = e.Records[position].Fields
+		for var slot = 0; slot < len(fields); slot ++ {
+			let first i64 = temp(mut e)
+			let second i64 = temp(mut e)
+			emit(mut e, 51, first, left, slot)
+			emit(mut e, 51, second, right, slot)
+			if ! equalParts(mut e, node, fields[slot].Type, first, second) { return false}
+			e.Next = saved
+		}
+		patch(mut e, same, here(e))
+		return true
+	}
+	if isFixedArray(type) {
+		let same i64 = emit(mut e, 98, left, right, 0)
+		let first i64 = temp(mut e)
+		let second i64 = temp(mut e)
+		emit(mut e, 3, first, left, 0)
+		emit(mut e, 3, second, right, 0)
+		if ! readArray(mut e, node, type, first) || ! readArray(mut e, node, type, second) { return false}
+		let length i64 = temp(mut e)
+		let index i64 = temp(mut e)
+		let one i64 = temp(mut e)
+		let other i64 = temp(mut e)
+		emit(mut e, 27, length, first, 0)
+		loadInteger(mut e, index, 0)
+		let top i64 = here(e)
+		let exit i64 = emit(mut e, 101, length, index, 0)
+		emit(mut e, 28, one, first, index)
+		emit(mut e, 28, other, second, index)
+		if ! equalParts(mut e, node, elementType(type), one, other) { return false}
+		emit(mut e, 32, index, index, 1)
+		emitTarget(mut e, 15, 0, top)
+		patch(mut e, exit, here(e))
+		patch(mut e, same, here(e))
+		e.Next = saved
+		return true
+	}
+	if e.Program.TracksPresence && isEnum(mut e, type) {
+		let first i64 = temp(mut e)
+		let second i64 = temp(mut e)
+		emit(mut e, 122, first, left, 0)
+		emit(mut e, 122, second, right, 0)
+		e.Different = append(e.Different, emit(mut e, 99, first, second, 0))
+		e.Next = saved
+	}
+	let width i64 = lookup(e, "$width:" + type)
+	var isText i64 =-1
+	var done i64 =-1
+	if typeKind(type) != "text" && ! textEnum(mut e, type) {
+		if width >= 0 { isText = emit(mut e, 104, width, 0, 0)}
+		e.Different = append(e.Different, emit(mut e, 99, left, right, 0))
+		if width < 0 { return true}
+		done = emitTarget(mut e, 15, 0, 0)
+		patch(mut e, isText, here(e))
+	}
+	let equal i64 = temp(mut e)
+	emit(mut e, 25, equal, left, right)
+	e.Different = append(e.Different, emitTarget(mut e, 17, equal, 0))
+	if done >= 0 { patch(mut e, done, here(e))}
+	e.Next = saved
+	return true
+}
+
 // operationKind is the kind binary() lowers an operator as, from its
-// operands' kinds (any already replaced) and its checked width.
+// operands' kinds (nil takes the other side's) and its checked width.
 fn operationKind(leftType text, rightType text, width i64) -> text {
 	var left text = leftType
 	var right text = rightType
-	if right == "any" { right = left}
-	if left == "any" { left = right}
+	if right == "(unknown)" { right = left}
+	if left == "(unknown)" { left = right}
 	var kind text = left
 	if left == "text" || right == "text" { kind = "text"}
 	if kind != "text" && (kind == "i32" || right == "i32") { kind = "int"}
@@ -3265,12 +3301,6 @@ fn condJump(e mut Emitter, node frontend.BodyNode, when bool) -> ([] i64, bool) 
 	e.Next = saved
 	if handled { return[] i64 { fused}, ok}
 	var value, valued = operand(mut e, node)
-	if valued && boxed(mut e, node) {
-		// An any condition holds a bool (B1).
-		let flag i64 = temp(mut e)
-		unboxValue(mut e, node.Token.Start, value, "bool", flag)
-		value = flag
-	}
 	e.Next = saved
 	if ! valued { return[] i64 {}, false}
 	var op i64 = 17
@@ -3293,7 +3323,7 @@ fn chainPrefix(node frontend.BodyNode, count i64) -> frontend.BodyNode{
 		if index < len(node.GenericOperations) { generic = append(generic, node.GenericOperations[index])}
 	}
 	operands = append(operands, node.Operands[count])
-	return frontend.BodyNode{ Kind: "binary", Token: node.Token, Operands: operands, Operators: operators, FixedOperations: fixed,
+	return frontend.BodyNode{ Kind: "binary", Token: node.Token, Operands: operands, Operators: operators, CompareEnumPresence: node.CompareEnumPresence, FixedOperations: fixed,
 		GenericOperations: generic, Checked: frontend.ExpressionInfo{ Type: "bool", Start: node.Checked.Start, End: node.Checked.End}}
 }
 
@@ -3308,8 +3338,7 @@ fn compareBranch(e mut Emitter, node frontend.BodyNode, when bool) -> (i64, bool
 	for var index = 0; index < len(relations); index ++ {
 		if node.Operators[last].Value == relations[index]{ relation = index}
 	}
-	if relation < 0 { return 0, false, true}
-	for var index = 0; index < len(node.Operands); index ++ { if boxed(mut e, node.Operands[index]) { return 0, false, true}}
+	if relation < 0 || node.CompareEnumPresence || last == 0 && deepEquality(mut e, node, 0) != "" { return 0, false, true}
 	// The operators before the comparison form its left side: a + 1 < b.
 	var width i64 = 0
 	var leftKind text = typeKind(known(mut e, node.Operands[0]))
@@ -3362,7 +3391,7 @@ fn decimalOp(kind text) -> i64 {
 
 // textOf converts a value appended to text.
 fn textOf(e mut Emitter, kind text, value i64) -> i64 {
-	if kind == "text" || kind == "any" { return value}
+	if kind == "text" || kind == "(unknown)" { return value}
 	let result i64 = temp(mut e)
 	if kind == "bool" { emit(mut e, 61, result, value, 0)
 	} else { emit(mut e, decimalOp(kind), result, value, 0)}
@@ -3485,7 +3514,7 @@ fn arithmetic(e mut Emitter, start i64, operator text, kind text, destination i6
 	// A shift checks its count, and << that no bit is lost. A native-subset
 	// program shifts raw machine words.
 	var shift i64 = 80
-	if e.RawAny{ shift = 36}
+	if e.RawWords{ shift = 36}
 	if operator == "<<" { emit(mut e, shift, destination, left, right); return true}
 	if operator == ">>" { emit(mut e, shift + 1, destination, left, right); return true}
 	return fail(mut e, start, "operator " + operator)
@@ -3495,6 +3524,18 @@ fn unary(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	let operator text = node.Token.Value
 	if operator == "&" && node.Operands[0].Kind == "name" && isCell(e, node.Operands[0].Token.Value) {
 		emit(mut e, 3, target, lookup(e, node.Operands[0].Token.Value), 0)
+		return true
+	}
+	if operator == "&" && node.Operands[0].Kind != "name" {
+		// &T{...} puts the new value in a cell of its own.
+		let saved i64 = e.Next
+		let cell i64 = temp(mut e)
+		let value i64 = temp(mut e)
+		if ! into(mut e, node.Operands[0], value) { return false}
+		emit(mut e, 50, cell, 1, 0)
+		emit(mut e, 52, cell, 0, value)
+		emit(mut e, 3, target, cell, 0)
+		e.Next = saved
 		return true
 	}
 	if operator == "+" { return into(mut e, node.Operands[0], target)}
@@ -3528,17 +3569,14 @@ fn unary(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 		return true
 	}
 	if operator == "!" {
-		if boxed(mut e, node.Operands[0]) {
-			unboxValue(mut e, node.Token.Start, value, "bool", target)
-			emit(mut e, 14, target, target, 0)
-		} else { emit(mut e, 14, target, value, 0)}
+		emit(mut e, 14, target, value, 0)
 		return true
 	}
 	if operator == "*" {
 		// DEREF reads the variable's cell; nil fails.
 		emit(mut e, 89, target, value, 0)
 		span(mut e, node.Token.Start)
-		return true
+		return readArray(mut e, node, node.Checked.Type, target)
 	}
 	return fail(mut e, node.Token.Start, "unary " + operator + " on " + node.Checked.Type)
 }
@@ -3552,7 +3590,7 @@ fn mapLookup(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	if node.Kind == "parentheses" { return mapLookup(mut e, node.Operands[0], target)}
 	let value, ok = operand(mut e, node.Operands[0])
 	if ! ok { return false}
-	let key, keyed = operand(mut e, node.Operands[1])
+	let key, keyed = mapKeyOperand(mut e, node.Operands[1])
 	if ! keyed { return false}
 	emit(mut e, 57, target, value, key)
 	span(mut e, node.Token.Start)
@@ -3565,18 +3603,24 @@ fn copyLookup(e mut Emitter, node frontend.BodyNode, target i64) {
 	if node.Kind == "parentheses" { copyLookup(mut e, node.Operands[0], target)
 	} else {
 		let element text = elementType(known(mut e, node.Operands[0]))
-		readArray(mut e, node, element, target)
-		copyValue(mut e, element, target, target)
+		if hasPrefix(element, "*") {
+			// The comma-ok form gives ?*T. A miss has no target.
+			if e.Program.TracksPresence{
+				let missing i64 = emitTarget(mut e, 17, target + 1, 0)
+				emit(mut e, 124, target, 0, 0)
+				patch(mut e, missing, here(e))
+			}
+		} else {
+			readArray(mut e, node, element, target)
+			copyValue(mut e, element, target, target)
+		}
 	}
 }
 
 // mapKey is the key kind of a map type: 1 for integer-like keys, 2 for
 // text, 0 for keys the VM does not support yet.
 fn mapKey(e mut Emitter, type text) -> i64 {
-	var compact text = ""
-	for var index = 0; index < len(type); index ++ {
-		if type[index] != ' ' { compact = compact + type[index: index + 1]}
-	}
+	let compact text = compactType(type)
 	if len(compact) < 6 || compact[: 4] != "map[" { return 0}
 	var depth i64 = 0
 	var end i64 =-1
@@ -3605,10 +3649,7 @@ fn interpolation(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 		let item, ok = operand(mut e, value)
 		if ! ok { return false}
 		let piece i64 = temp(mut e)
-		if boxed(mut e, value) {
-			emit(mut e, 110, piece, item, 0)
-			span(mut e, value.Token.Start)
-		} else if kind == "text" { emit(mut e, 3, piece, item, 0)
+		if kind == "text" { emit(mut e, 3, piece, item, 0)
 		} else if typeCode(kind) > 0 { emit(mut e, decimalOp(kind), piece, item, 0)
 		} else if kind == "bool" { emit(mut e, 61, piece, item, 0)
 		} else { return fail(mut e, value.Token.Start, "interpolation of " + value.Checked.Type)}
@@ -3627,7 +3668,7 @@ fn index(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	if kind == "map" {
 		let value, ok = operand(mut e, node.Operands[0])
 		if ! ok { return false}
-		let key, keyed = operand(mut e, node.Operands[1])
+		let key, keyed = mapKeyOperand(mut e, node.Operands[1])
 		if ! keyed { return false}
 		emit(mut e, 56, target, value, key)
 		span(mut e, node.Token.Start)
@@ -3689,10 +3730,34 @@ fn builtinCall(e mut Emitter, node frontend.BodyNode, target i64) -> (i64, bool,
 	if callee.Kind == "type" && len(node.Operands) == 2 && isSliceType(node.Checked.Type) {
 		return 0, true, sliceConversion(mut e, node, node.Operands[1], target)
 	}
+	// A new type's value is its base's, so UserId(x) is x.
+	if hasPrefix(callee.Checked.Type, "type:new:") && len(node.Operands) == 2 { return 0, true, storeAs(mut e, node.Operands[1], callee.Checked.Type[5:], target)}
 	if callee.Kind != "name" || len(callee.StaticName) > 0 { return 0, false, false}
 	let name text = callee.Token.Value
 	if lookup(e, name) >= 0 { return 0, false, false}
 	let arguments[] frontend.BodyNode = node.Operands[1:]
+	if callee.Checked.Type == "builtin:isNil" {
+		let value, ok = operand(mut e, arguments[0])
+		if ! ok { return 0, true, false}
+		let type text = known(mut e, arguments[0])
+		var pointer i64 = 0
+		if hasPrefix(type, "*") { pointer = 1} else if hasPrefix(type, "?*") { pointer = 2}
+		let prototype i64 = lookup(e, "$zero:" + type)
+		if prototype >= 0 {
+			// A plain pointer retains its frozen target through optional
+			// narrowing. The generic prototype identifies this instantiation.
+			let frozen i64 = temp(mut e)
+			e.FrozenTarget = true
+			emit(mut e, 123, frozen, 0, 0)
+			let ordinary i64 = emit(mut e, 99, prototype, frozen, 0)
+			emit(mut e, 122, target, value, 1)
+			let done i64 = emitTarget(mut e, 15, 0, 0)
+			patch(mut e, ordinary, here(e))
+			emit(mut e, 122, target, value, 0)
+			patch(mut e, done, here(e))
+		} else { emit(mut e, 122, target, value, pointer)}
+		return 0, true, true
+	}
 	if name == "typeName" && len(arguments) == 1 {
 		let type text = known(mut e, arguments[0])
 		let value, ok = operand(mut e, arguments[0])
@@ -3711,7 +3776,8 @@ fn builtinCall(e mut Emitter, node frontend.BodyNode, target i64) -> (i64, bool,
 		let saved i64 = e.Next
 		let cell i64 = temp(mut e)
 		let value i64 = temp(mut e)
-		if ! zero(mut e, node, node.Checked.Type[1:], value) { return 0, true, false}
+		if ! zero(mut e, node, frontend.PointerTarget(node.Checked.Type), value) { return 0, true, false}
+		if e.Program.TracksPresence{ emit(mut e, 121, value, 0, 0)}
 		emit(mut e, 50, cell, 1, 0)
 		emit(mut e, 52, cell, 0, value)
 		emit(mut e, 3, target, cell, 0)
@@ -3737,9 +3803,14 @@ fn builtinCall(e mut Emitter, node frontend.BodyNode, target i64) -> (i64, bool,
 	if name == "append" && len(arguments) >= 2 {
 		let kind text = typeKind(arguments[0].Checked.Type)
 		if kind != "bytes" && kind != "words" || node.Token.Value == "..." { return 0, true, fail(mut e, node.Token.Start, "append to " + arguments[0].Checked.Type)}
-		let array, ok = operand(mut e, arguments[0])
-		if ! ok { return 0, true, false}
-		let element text = anyElements(e, arguments[0].Checked.Type)
+		let array i64 = temp(mut e)
+		if ! into(mut e, arguments[0], array) { return 0, true, false}
+		let present i64 = emit(mut e, 103, array, 0, 0)
+		let zero i64 = temp(mut e)
+		loadInteger(mut e, zero, 0)
+		emit(mut e, 26, array, zero, elementSize(arguments[0].Checked.Type))
+		patch(mut e, present, here(e))
+		let element text = interfaceElements(arguments[0].Checked.Type)
 		for var index = 1; index < len(arguments); index ++ {
 			if arguments[index].Kind == "spread" {
 				if ! appendSpread(mut e, array, arguments[index], arguments[0].Checked.Type) { return 0, true, false}
@@ -3761,7 +3832,7 @@ fn builtinCall(e mut Emitter, node frontend.BodyNode, target i64) -> (i64, bool,
 	if name == "delete" && len(arguments) == 2 && typeKind(arguments[0].Checked.Type) == "map" {
 		let table, ok = operand(mut e, arguments[0])
 		if ! ok { return 0, true, false}
-		let key, keyed = operand(mut e, arguments[1])
+		let key, keyed = mapKeyOperand(mut e, arguments[1])
 		if ! keyed { return 0, true, false}
 		emit(mut e, 59, table, key, 0)
 		return 0, true, true
@@ -3792,10 +3863,11 @@ fn builtinCall(e mut Emitter, node frontend.BodyNode, target i64) -> (i64, bool,
 		span(mut e, node.Token.Start)
 		return 0, true, true
 	}
-	if(name == "byte" || name == "u8" || name == "text" || name == "bool") && len(arguments) == 1 {
+	if(name == "byte" || name == "u8" || name == "char" || name == "text" || name == "bool") && len(arguments) == 1 {
 		let from text = typeKind(known(mut e, arguments[0]))
-		if name == "bool" && from == "bool" { return 0, true, into(mut e, arguments[0], target)}
-		if(name == "byte" || name == "u8") && typeCode(from) > 0 {
+		if name == "bool" && (from == "bool" || lookup(e, "$zero:" + from) >= 0) { return 0, true, into(mut e, arguments[0], target)}
+		// A char holds a byte's value.
+		if(name == "byte" || name == "u8" || name == "char") && (typeCode(from) > 0 || lookup(e, "$width:" + from) >= 0) {
 			let value, ok = operand(mut e, arguments[0])
 			if ! ok { return 0, true, false}
 			if newKind(from) { return 0, true, convertKind(mut e, node.Token.Start, "byte", from, value, target)}
@@ -3804,6 +3876,23 @@ fn builtinCall(e mut Emitter, node frontend.BodyNode, target i64) -> (i64, bool,
 			return 0, true, true
 		}
 		if name == "text" && from == "text" { return 0, true, into(mut e, arguments[0], target)}
+		let width i64 = lookup(e, "$width:" + from)
+		if name == "text" && width >= 0 {
+			let value, ok = operand(mut e, arguments[0])
+			if ! ok { return 0, true, false}
+			let asText i64 = emit(mut e, 104, width, 0, 0)
+			let unsigned i64 = emit(mut e, 102, width, typeCode("u64"), 0)
+			emit(mut e, 24, target, value, 0)
+			let done i64 = emitTarget(mut e, 15, 0, 0)
+			patch(mut e, unsigned, here(e))
+			emit(mut e, decimalOp("u64"), target, value, 0)
+			let converted i64 = emitTarget(mut e, 15, 0, 0)
+			patch(mut e, asText, here(e))
+			emit(mut e, 3, target, value, 0)
+			patch(mut e, done, here(e))
+			patch(mut e, converted, here(e))
+			return 0, true, true
+		}
 		if name == "text" && from == "bytes" {
 			let value, ok = operand(mut e, arguments[0])
 			if ! ok { return 0, true, false}
@@ -3844,7 +3933,7 @@ fn enumHelper(e mut Emitter, node frontend.BodyNode) -> (i64, i64, bool) {
 
 // enumChain compares value with each variant: its tag for Value, its
 // backing otherwise. Results go to base (and base + 1 for TryParse); the
-// fallback is variant 0's backing, tag 0 and false, or false.
+// fallback is a zero backing, the first member and false, or false.
 fn enumChain(e mut Emitter, declared frontend.EnumInfo, helper text, value i64, base i64) -> i64 {
 	// An open enum and its extensions share the backing text across modules.
 	let open bool = frontend.UsesEnumText(declared)
@@ -3856,6 +3945,11 @@ fn enumChain(e mut Emitter, declared frontend.EnumInfo, helper text, value i64, 
 	let candidate i64 = temp(mut e)
 	let matched i64 = temp(mut e)
 	var ends[] i64 = [] i64 {}
+	var absent i64 =-1
+	if helper == "Value" && e.Program.TracksPresence{
+		emit(mut e, 122, matched, value, 0)
+		absent = emitTarget(mut e, 16, matched, 0)
+	}
 	for var index = 0; index < len(declared.Variants); index ++ {
 		if helper == "Value" {
 			loadInteger(mut e, candidate, index)
@@ -3873,7 +3967,9 @@ fn enumChain(e mut Emitter, declared frontend.EnumInfo, helper text, value i64, 
 		ends = append(ends, emitTarget(mut e, 15, 0, 0))
 		patch(mut e, skip, here(e))
 	}
-	if helper == "Value" { loadBacking(mut e, declared, 0, base)
+	if helper == "Value" {
+		if absent >= 0 { patch(mut e, absent, here(e))}
+		if declared.Backing == "text" { emitTarget(mut e, 20, base, textConstant(mut e, ""))} else { loadInteger(mut e, base, 0)}
 	} else if helper == "TryParse" {
 		if open { loadBacking(mut e, declared, 0, base)} else { emitTarget(mut e, 1, base, 0)}
 		emitTarget(mut e, 1, base + 1, 0)
@@ -3976,6 +4072,7 @@ fn call(e mut Emitter, node frontend.BodyNode) -> (i64, i64, bool) {
 	}
 	var callee frontend.BodyNode = node.Operands[0]
 	let arguments[] frontend.BodyNode = node.Operands[1:]
+	if callee.Kind == "select" && callee.Checked.Assignable{ return valueCall(mut e, node, callee, mut arguments)}
 	if callee.Kind == "select" && len(callee.Operands) == 1 && callee.Operands[0].Kind == "name" &&
 	callee.Operands[0].Token.Value == "native" && len(callee.StaticName) == 0 {
 		return nativeCall(mut e, node, callee.Token.Value, mut arguments)
@@ -4020,7 +4117,7 @@ fn call(e mut Emitter, node frontend.BodyNode) -> (i64, i64, bool) {
 		} else if arrayDepth(function.Params[index].Type) > 0 || record(e, function.Params[index].Type) >= 0 {
 			// A typed parameter borrows the caller's storage for this call.
 			if ! intoAs(mut e, arguments[index], function.Params[index].Type, base + index) { return 0, 0, false}
-		} else if ! storeAs(mut e, arguments[index], function.Params[index].Type, base + index) { return 0, 0, false}
+		} else if ! storeAs(mut e, arguments[index], argumentType(function, callee, index), base + index) { return 0, 0, false}
 	}
 	for var index = 0; index < len(hidden); index ++ {
 		if ! emitHidden(mut e, function, hidden[index], callee, mut arguments, base + len(arguments) + index) { return 0, 0, false}
@@ -4028,6 +4125,17 @@ fn call(e mut Emitter, node frontend.BodyNode) -> (i64, i64, bool) {
 	emit(mut e, 18, reference(mut e, position), base, len(arguments) + len(hidden))
 	span(mut e, node.Token.Start)
 	return base, len(function.Results), true
+}
+
+// argumentType is the type an argument is stored as. Where a
+// type parameter stands for interface, only the call knows the type name to
+// store (M81); any other argument is stored the same way for every type.
+fn argumentType(function frontend.FunctionInfo, callee frontend.BodyNode, index i64) -> text {
+	let declared text = function.Params[index].Type
+	if len(callee.Checked.TypeBindings) == 0 { return declared}
+	let bound text = frontend.BoundType(declared, callee.Checked.TypeBindings)
+	if isInterface(bound) { return bound}
+	return declared
 }
 
 // nativeCall lowers a native.* intrinsic (compiler/intrinsics) to NATIVE
@@ -4060,59 +4168,14 @@ fn sentArgument(e Emitter, position i64) -> i64 {
 	return-1
 }
 
-// rawResults are the result types of a raw host call, which the checker
-// only knows as any. Empty when unknown.
+// rawResults are the result types of a raw host call, or empty for any other
+// value.
 fn rawResults(node frontend.BodyNode) -> [] text {
 	if node.Kind == "parentheses" { return rawResults(node.Operands[0])}
 	if node.Kind != "call" { return[] text {}}
 	let callee frontend.BodyNode = node.Operands[0]
 	if callee.Kind != "select" || len(callee.Operands) != 1 || callee.Operands[0].Token.Value != "raw" { return[] text {}}
-	return HostResults(callee.Token.Value)
-}
-
-// HostResults lists the result types of a raw host function, which the
-// checker types as any. An empty list means unknown.
-fn HostResults(name text) -> [] text {
-	let table map[text] text = map[text] text {
-		"ArtifactFingerprint": "text", "CapabilityToken": "text", "Decimal": "text", "Getenv": "text",
-		"Hex": "text", "JSONQuote": "text", "PathBase": "text", "PathClean": "text", "PathDir": "text",
-		"PathJoin": "text", "PathKind": "text", "ProcessMetricsJSON": "text", "TextLower": "text",
-		"TextTrim": "text", "TextUpper": "text",
-		"ArtifactInvoke": "int", "ArtifactPublishManagedJSON": "int",
-		"ArtifactRun": "int", "ArtifactRunConfigured": "int", "HTTPTransport": "int",
-		"MonotonicMillis": "int", "Mode": "int", "TextByteLen": "int", "TraceBegin": "int",
-		"AtomicWrite": "bool", "Exists": "bool", "FSClose": "bool", "IOWrite": "bool", "IsAbs": "bool",
-		"IsDir": "bool", "IsDirectory": "bool", "IsRegular": "bool", "Mkdir": "bool", "MkdirAll": "bool",
-		"Remove": "bool", "RemoveAll": "bool", "RenameExclusive": "bool", "RenameReplace": "bool",
-		"ReplaceIfUnchanged": "bool", "TestSetWorkspaceMode": "bool", "TestStageFixture": "bool",
-		"TestWorkspaceExists": "bool", "TextContains": "bool", "TextValidUTF8": "bool",
-		"TransportCancelled": "bool", "TransportWait": "bool", "WriteExclusive": "bool",
-		"CLIArgs": "[]text", "ListFiles": "[]text", "SortText": "[]text",
-		"SHA256": "[]byte",
-		"CLIIn": "[]byte,bool", "IORead": "[]byte,bool", "ReadBytes": "[]byte,bool",
-		"ReadBoundedFile": "[]byte,int", "FSOpen": "int,bool", "JSONArray": "[]text,bool",
-		"JSONObject": "[]text,bool", "ListTree": "[]text,bool", "ListDirectory": "[]text,bool",
-		"JSONBool": "bool,bool", "JSONCanonical": "text,bool", "JSONInt": "int,bool",
-		"JSONString": "text,bool", "PathRelative": "text,bool", "PhysicalPath": "text,int",
-		"ReadText": "text,bool", "TempDir": "text,bool", "TempFile": "text,bool",
-		"FileSHA256": "[]byte,int", "FileMetadata": "int,int,bool,int", "ListTreeBounded": "[]text,int", "TextParseI64": "i64,bool", "RunExecutable": "text,i32",
-		"CheckI64Constant": "text,text", "ArtifactTestCall": "text,text,int",
-		"ForeignInvoke": "stdlib.host.ForeignResult", "ForeignResourceCounts": "stdlib.host.ResourceStats", "SQLiteResourceCounts": "stdlib.sqlite.ResourceStats", "TraceEnd": "stdlib.trace.Report",
-		"SQLiteStatementQueryText": "stdlib.sqlite.PrimitiveQueryResult", "ProcessInvoke": "stdlib.python.ProcessResult", "CInvoke": "stdlib.ffi.Result",
-		"ProcessStart": "int,text,int,int,int,[]byte,[]byte,[]int", "ProcessPoll": "int,text,int,int,int,[]byte,[]byte,[]int",
-		"ProcessWait": "int,text,int,int,int,[]byte,[]byte,[]int", "ProcessCancel": "int,text,int,int,int,[]byte,[]byte,[]int"}
-	let joined, found = table[name]
-	if ! found { return[] text {}}
-	var results[] text = [] text {}
-	var start i64 = 0
-	for var index = 0; index <= len(joined); index ++ {
-		if index == len(joined) || joined[index] == ',' {
-			results = append(results, joined[start: index])
-			start = index + 1
-		}
-	}
-	return results
-	return[] text {}
+	return frontend.HostResults("raw." + callee.Token.Value)
 }
 
 fn hostArgument(type text) -> i64 {
@@ -4121,10 +4184,7 @@ fn hostArgument(type text) -> i64 {
 	if kind == "bool" { return 2}
 	if kind == "text" { return 3}
 	if kind == "bytes" { return 4}
-	var compact text = ""
-	for var index = 0; index < len(type); index ++ {
-		if type[index] != ' ' { compact = compact + type[index: index + 1]}
-	}
+	let compact text = compactType(type)
 	if compact == "[]text" || compact == "[]string" { return 5}
 	if compact == "[]int" || compact == "[]i64" { return 6}
 	if compact == "[]bool" { return 7}
@@ -4173,7 +4233,7 @@ fn genericHost(e mut Emitter, node frontend.BodyNode, name text, arguments mut [
 	}
 	// Record results (ForeignResult, ...) follow the argument codes, and
 	// their count is the high byte of c, so the VM can build VM records.
-	let results[] text = HostResults(name)
+	let results[] text = frontend.HostResults("raw." + name)
 	var records bool = false
 	var resultCodes[] i64 = [] i64 {}
 	for var index = 0; index < len(results); index ++ {
@@ -4474,13 +4534,15 @@ fn functionResults(type text) -> i64 {
 
 // hiddenParameters names the parameters a generic function takes after its
 // own: "$width:T" for each constrained type parameter, and "$copy:T" for
-// each one that a type with inline storage can bind (M79).
+// each one that a type with inline storage can bind (M79). A constraint such
+// as text | i64 allows no such type, so its functions take no copier.
 fn hiddenParameters(function frontend.FunctionInfo) -> [] text {
 	var names[] text = [] text {}
 	for var index = 0; index < len(function.TypeParameters); index ++ {
 		let parameter frontend.TypeParameterInfo = function.TypeParameters[index]
-		if parameter.Constraint != "" && parameter.Constraint != "any" { names = append(names, "$width:" + parameter.Name)}
-		if parameter.Constraint != "Integer" { names = append(names, "$copy:" + parameter.Name)}
+		names = append(names, "$zero:" + parameter.Name)
+		if parameter.Constraint != "" { names = append(names, "$width:" + parameter.Name)}
+		if parameter.Constraint != "Integer" && ! parameter.Plain{ names = append(names, "$copy:" + parameter.Name)}
 	}
 	return names
 }
@@ -4491,7 +4553,10 @@ fn emitHidden(e mut Emitter, function frontend.FunctionInfo, hidden text, callee
 	if hasPrefix(hidden, "$width:") { return emitWidth(mut e, function, hidden[7:], callee, mut arguments, register)}
 	let bindings[] frontend.TypeBinding = callee.Checked.TypeBindings
 	for var index = 0; index < len(bindings); index ++ {
-		if bindings[index].Parameter == hidden[6:]{ return loadCopier(mut e, bindings[index].Type, register)}
+		if bindings[index].Parameter == hidden[6:]{
+			if hasPrefix(hidden, "$zero:") { return zero(mut e, callee, bindings[index].Type, register)}
+			return loadCopier(mut e, bindings[index].Type, register)
+		}
 	}
 	return fail(mut e, callee.Token.Start, "type argument " + hidden[6:] + " of " + function.Name)
 }
@@ -4554,7 +4619,8 @@ fn emitWidth(e mut Emitter, function frontend.FunctionInfo, parameter text, call
 	let bindings[] frontend.TypeBinding = callee.Checked.TypeBindings
 	for var index = 0; index < len(bindings); index ++ {
 		let bound text = bindings[index].Type
-		if bindings[index].Parameter == parameter && typeCode(typeKind(bound)) > 0 { return loadWidth(mut e, bound, register)}
+		let decided bool = typeCode(typeKind(bound)) > 0 || typeKind(bound) == "text" || typeKind(bound) == "bool" || lookup(e, "$width:" + bound) >= 0
+		if bindings[index].Parameter == parameter && decided { return loadWidth(mut e, bound, register)}
 	}
 	for var index = 0; index < len(function.TypeParameters); index ++ {
 		if function.TypeParameters[index].Name == parameter && index < len(callee.TypeArguments) {
@@ -4573,7 +4639,9 @@ fn emitWidth(e mut Emitter, function frontend.FunctionInfo, parameter text, call
 
 fn loadWidth(e mut Emitter, type text, register i64) -> bool {
 	let kind text = typeKind(type)
-	if typeCode(kind) > 0 { loadInteger(mut e, register, typeCode(kind))
+	if kind == "bool" { loadInteger(mut e, register, typeCode("byte"))
+	} else if typeCode(kind) > 0 { loadInteger(mut e, register, typeCode(kind))
+	} else if kind == "text" { loadInteger(mut e, register,-1)
 	} else {
 		let known i64 = lookup(e, "$width:" + type)
 		if known >= 0 { emit(mut e, 3, register, known, 0)} else { loadInteger(mut e, register, 0)}
@@ -4615,17 +4683,13 @@ fn closure(e mut Emitter, node frontend.BodyNode, target i64) -> bool {
 	// The literal's body stores and computes with the function's type
 	// parameters, so it needs their widths and copiers.
 	for var index = 0; index < len(e.Names); index ++ {
-		if hasPrefix(e.Names[index], "$width:") || hasPrefix(e.Names[index], "$copy:") { captures = append(captures, e.Names[index])}
+		if hasPrefix(e.Names[index], "$width:") || hasPrefix(e.Names[index], "$copy:") || hasPrefix(e.Names[index], "$zero:") { captures = append(captures, e.Names[index])}
 	}
 	let parent frontend.FunctionInfo = e.All[e.Current]
 	var parameters[] frontend.ParameterInfo = [] frontend.ParameterInfo{}
 	for var index = 0; index < len(node.Params); index ++ { parameters = append(parameters, node.Params[index])}
 	for var index = 0; index < len(captures); index ++ {
-		// A captured box stays a box: its parameter is typed any.
-		var type text = ""
-		let register i64 = lookup(e, captures[index])
-		if register >= 0 && e.HasBoxes && e.Boxed[register]{ type = "any"}
-		parameters = append(parameters, frontend.ParameterInfo{ Name: captures[index], Type: type, SourceType: "", Start: 0, End: 0, TypeEnd: 0})
+		parameters = append(parameters, frontend.ParameterInfo{ Name: captures[index], Type: "", SourceType: "", Start: 0, End: 0, TypeEnd: 0})
 	}
 	let name text = parent.Name + "$" + e.Thunk + text(e.Closures)
 	e.Closures ++
@@ -4812,8 +4876,16 @@ fn encode(e mut Emitter, entry i64) -> text {
 	// section is appended in place and its row filled in.
 	var bytes[] byte = [] byte {}
 	bytes = append(bytes, 'A', 'B', 'F', '3')
-	bytes = put32(mut bytes, Generation())
-	bytes = put32(mut bytes, HostSet())
+	var generation i64 = Generation()
+	if e.Program.TracksPresence || e.FrozenTarget{ generation ++}
+	bytes = put32(mut bytes, generation)
+	var hostSet i64 = HostSet()
+	for var index = 0; index < len(e.Hosts); index ++ {
+		let host HostEntry = e.Hosts[index]
+		let name text = e.Texts[host.Name]
+		if name == "raw.ParentID" || name == "raw.AvailableMemory" || name == "raw.HTTPTransport" && host.Arguments == 5 { hostSet = 2; break}
+	}
+	bytes = put32(mut bytes, hostSet)
 	bytes = put32(mut bytes, entry)
 	bytes = put32(mut bytes, len(counts))
 	for var index = 0; index < len(counts); index ++ {
@@ -4928,7 +5000,7 @@ fn Inspect(bytes[] byte) -> (text, bool, text) {
 	}
 	let p[] byte = bytes[52:]
 	let generation i64 = readU32(p, 4)
-	if generation != Generation() { return "", false, "artifact from compiler generation " + text(generation) + "; this ev reads generation " + text(Generation())}
+	if generation != Generation() && generation != Generation() + 1 { return "", false, "artifact from compiler generation " + text(generation) + "; this ev reads generation " + text(Generation())}
 	let count i64 = readU32(p, 16)
 	if count != len(Sections()) || len(p) < 20 + 16 * count { return "", false, "invalid ABF v3 section table"}
 	var offsets[] i64 = [] i64 {}
@@ -5206,10 +5278,10 @@ fn operands(op i64, a i64, b i64, c i64, pc i64, start i64, texts[] text, p[] by
 		return text(wide) + " ms, " + handler
 	}
 	if op == 94 { return "r" + text(a) + ", " + quote(textAt(texts, wide))}
-	if op == 69 || op == 92 || op == 97 { return "r" + text(a)}
+	if op == 69 || op == 92 || op == 97 || op == 111 { return "r" + text(a)}
 	if op == 93 { return "r" + text(a) + ", r" + text(wide)}
 	if op == 3 || op == 9 || op == 14 || op == 21 || op == 24 || op == 27 || op == 31 || op == 44 || op == 47 || op == 48 || op == 49 ||
-	op == 59 || op == 60 || op == 61 || op == 70 || op == 85 || op == 87 || op == 88 || op == 89 || op == 96 || op == 110 {
+	op == 59 || op == 60 || op == 61 || op == 70 || op == 85 || op == 87 || op == 88 || op == 89 || op == 96 {
 		return "r" + text(a) + ", r" + text(b)
 	}
 	return "r" + text(a) + ", r" + text(b) + ", r" + text(c)

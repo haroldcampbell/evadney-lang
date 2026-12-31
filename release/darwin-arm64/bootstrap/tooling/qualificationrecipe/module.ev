@@ -314,7 +314,7 @@ fn Expand(recipe json.Value) -> (text, text) {
 	"\"omitted\":[\"products\",\"examples\",\"reference-syntax\"],\"schedule\":\"serial-source-order-v1\",\"seed\":\"sha256:changed-inputs\"," +
 	"\"defaultSuite\":\"full-regressions\",\"defaultReason\":\"recipe version 3 has no ownership map\",\"emptyReason\":\"no changed inputs declared\"," +
 	"\"checkOrder\":[\"source-hygiene\",\"active-source-closure\",\"selected-suites\",\"verify-stable-inputs\"],\"sourceManifest\":" + q(sources) + "," +
-	"\"inputGroups\":[\"bootstrap\",\"scripts\",\"toolchain\",\"test\",\"testdata\",\"lang-examples\",\"products\"]," +
+	"\"inputGroups\":[\"bootstrap\",\"scripts\",\"toolchain\",\"test\",\"testdata\",\"lang-examples\",\"products\",\"spec\"]," +
 	"\"testArguments\":[\"test\",\"--run\",\"suite:filter\",\"--repeat\",\"suite:repeat\",\"--seed\",\"preflight:seed\",\"--fail-fast\",\"--json\",\"--fixtures\",\"suite:fixtures\",\"suite:target\"]," +
 	"\"fixtures\":\"testdata\",\"fallbackTarget\":\"test/toolchain\",\"testTimeoutMs\":300000,\"evidencePattern\":\"focused-\"," +
 	"\"suites\":{\"TestBootstrapPairDispatch\":{\"repeat\":1,\"targets\":[\"test/toolchain/m18/bootstrap_test.ev\"]},\"full-regressions\":{\"use\":\"TestBootstrapPairDispatch\"}}," +

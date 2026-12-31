@@ -227,8 +227,7 @@ fn runTests(settings TestOptions, root text, files[] text, work text, compileTes
 			if unit.Module == "main" { qualified = current.Name}
 			for var iteration = 1; iteration <= settings.Repeat; iteration ++ {
 				let output, diagnostic, status = raw.ArtifactTestCall(artifact, qualified, current.Name, settings.Fixtures)
-				var relative text = raw.PathRelative(root, file)
-				if root == "." { relative = raw.PathClean(file)}
+				let relative text = suiteRelative(root, file)
 				let identity text = unit.Module + "/" + relative + ":" + current.Name
 				total ++
 				if status != 0 { failed ++}
@@ -344,6 +343,14 @@ compileTest fn(text, text, map[text] frontend.LexedSource) -> i64) -> bool {
 	return published
 }
 
+// suiteRelative is a test file's path from the suite's root, or its own path
+// when it is outside.
+fn suiteRelative(root text, file text) -> text {
+	let relative, within = raw.PathRelative(root, file)
+	if root == "." || ! within { return raw.PathClean(file)}
+	return relative
+}
+
 // selectFiles keeps the discovered files named by --file, relative to the
 // test root, in discovery order. Test names stay suite-relative, so a run of
 // selected files reports the same identities as the whole suite.
@@ -351,8 +358,7 @@ fn selectFiles(files[] text, root text, wanted map[text] bool, names[] text) -> 
 	var selected[] text = [] text {}
 	let found map[text] bool = make(map[text] bool)
 	for var index = 0; index < len(files); index ++ {
-		var relative text = raw.PathRelative(root, files[index])
-		if root == "." { relative = raw.PathClean(files[index])}
+		let relative text = suiteRelative(root, files[index])
 		if wanted[relative]{
 			selected = append(selected, files[index])
 			found[relative] = true

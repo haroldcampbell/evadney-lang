@@ -1,3 +1,4 @@
+raw.AcquireFileLock
 raw.AppendBytes
 raw.AppendText
 raw.ArtifactCall
@@ -8,6 +9,7 @@ raw.ArtifactRun
 raw.ArtifactRunConfigured
 raw.ArtifactTestCall
 raw.AtomicWrite
+raw.AvailableMemory
 raw.CInvoke
 raw.CLIArgs
 raw.CLIErr
@@ -44,14 +46,18 @@ raw.JSONObject
 raw.JSONQuote
 raw.JSONString
 raw.JSONValid
+raw.JobLaunch
+raw.JobObserve
 raw.ListDirectory
 raw.ListFiles
 raw.ListTree
 raw.ListTreeBounded
+raw.LookupEnv
 raw.Mkdir
 raw.MkdirAll
 raw.Mode
 raw.MonotonicMillis
+raw.ParentID
 raw.PathClean
 raw.PathDir
 raw.PathJoin
@@ -70,7 +76,9 @@ raw.PublishFile
 raw.RandomBytes
 raw.ReadBoundedFile
 raw.ReadBytes
+raw.ReadFileRange
 raw.ReadText
+raw.ReleaseFileLock
 raw.Remove
 raw.RemoveAll
 raw.RemoveEntry
@@ -84,6 +92,7 @@ raw.SQLiteConnectionOpen
 raw.SQLiteResourceCounts
 raw.SQLiteStatementExec
 raw.SQLiteStatementQueryText
+raw.SleepMillis
 raw.SortText
 raw.TempDir
 raw.TempFile
@@ -104,6 +113,7 @@ raw.TraceBegin
 raw.TraceEnd
 raw.TransportCancelled
 raw.TransportWait
+raw.UnixMillis
 raw.VerifyRun
 raw.WatchBegin
 raw.WatchEnd

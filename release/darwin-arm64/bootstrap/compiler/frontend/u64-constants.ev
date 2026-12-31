@@ -1,0 +1,58 @@
+module compiler.frontend
+
+// checkU64Constant folds a u64 constant operation, so that a result outside
+// the type is refused when building, as for every other integer type (bug
+// 034). "" is a value left to run time: a division by zero, a shift, or an
+// operand that isn't a u64.
+fn checkU64Constant(context mut SemanticContext, token FrontToken, left text, right text) -> text {
+	let limit text = "18446744073709551615"
+	if left[0] == '-' || right[0] == '-' { return ""}
+	if ! decimalMagnitudeFits(left, limit) || ! decimalMagnitudeFits(right, limit) { return ""}
+	let a u64 = parseU64(left)
+	let b u64 = parseU64(right)
+	let most u64 = parseU64(limit)
+	let symbol text = token.Value
+	var fits bool = true
+	var value u64 = 0
+	if symbol == "+" {
+		fits = b <= most - a
+		if fits { value = a + b}
+	} else if symbol == "-" {
+		fits = b <= a
+		if fits { value = a - b}
+	} else if symbol == "*" {
+		fits = a == 0 || b <= most / a
+		if fits { value = a * b}
+	} else if symbol == "/" && b != 0 { value = a / b
+	} else if symbol == "%" && b != 0 { value = a % b
+	} else if symbol == "&" { value = a & b
+	} else if symbol == "|" { value = a | b
+	} else if symbol == "^" { value = a ^ b
+	} else if symbol == "&^" { value = a & ~b
+	} else { return ""}
+	if ! fits {
+		reject(mut context.Program, context.Function.Path, context.Function.Source, token.Start, token.End, "EV102", "constant overflows u64", "checker")
+		return ""
+	}
+	return decimalU64(value)
+}
+
+fn parseU64(value text) -> u64 {
+	var result u64 = 0
+	for var index = 0; index < len(value); index ++ { result = result * 10 + u64(value[index] - '0')}
+	return result
+}
+
+fn decimalU64(value u64) -> text {
+	let digits text = "0123456789"
+	var rest u64 = value
+	var result text = ""
+	var more bool = true
+	for more {
+		let digit i64 = i64(rest % 10)
+		result = digits[digit: digit + 1] + result
+		rest = rest / 10
+		more = rest != 0
+	}
+	return result
+}

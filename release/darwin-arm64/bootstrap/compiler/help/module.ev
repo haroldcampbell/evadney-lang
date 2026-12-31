@@ -49,13 +49,18 @@ fn Menu(route text, purpose text, children[] Detail) -> text {
 }
 
 fn CheckPage() -> text {
-	return Page("ev check [--hints on|off] INPUT\n" +
+	return Page("ev check [--hints on|off] [--locked] [--offline] [--cache DIR] INPUT\n" +
+	"       ev check --library FILE\n" +
 	"       ev check --records-audit FILE\n" +
 	"       ev check [--scope-policy FILE] INPUT\n" +
 	"       ev check --scope-report [--scope-root MODULE.FUNCTION]... [--scope-policy FILE] INPUT",
 	"Check source without publishing an artifact.", [] Detail{
-		Row("INPUT", "Source .ev file to check, with its imports available, or a package directory to check with its dependencies. A package takes no option but --hints."),
+		Row("INPUT", "Source .ev file to check, with its imports available, or a package directory to check with its dependencies. A file is an executable target unless --library is given."),
 		Row("--hints on|off", "Print advice, such as a repeated from KEY, after a successful check. Default on."),
+		Row("--locked", "Require a current package lockfile."),
+		Row("--offline", "Use locally cached dependencies with the package lockfile."),
+		Row("--cache DIR", "Select the package dependency cache."),
+		Row("--library", "Check declarations and function bodies in a partial source file without requiring an executable entry point."),
 		Row("--records-audit", "Report record writes and recursive fields in a file and its imports as json-v1 advice. Findings keep exit status 0."),
 		Row("--scope-policy FILE", "Apply the executable scope allowlist in a JSON policy file."),
 		Row("--scope-report", "Write a JSON report of reachable effects and policy verdicts after source checking."),

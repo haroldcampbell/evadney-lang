@@ -29,6 +29,14 @@ fn declaredTypeForm(tokens[] FrontToken, position i64) -> text {
 	return tokens[index + 1].Value
 }
 
+// newTypeForm reports a declaration type NAME BASE: a type follows the name.
+fn newTypeForm(tokens[] FrontToken, position i64) -> bool {
+	if position + 2 >= len(tokens) { return false}
+	let next FrontToken = tokens[position + 2]
+	return next.Value != "struct" && next.Value != "enum" && next.Value != "<" && next.Value != "type" && next.Value != "fn" && next.Value != "alias" &&
+	next.Value != "eof" && (next.Class == "identifier" || next.Value == "[" || next.Value == "*" || next.Value == "map")
+}
+
 // readVariantFields reads a variant's (name Type, ...), or nothing.
 fn readVariantFields(cursor mut Cursor, variant text) -> [] FieldInfo{
 	var fields[] FieldInfo = [] FieldInfo{}
@@ -77,15 +85,8 @@ fn DataEnum(record RecordInfo) -> EnumInfo{
 		Start: record.Start, End: record.End, NameStart: record.NameStart, NameEnd: record.NameEnd, Public: record.Public}
 }
 
-// HasDefaultCase reports a data enum whose first variant carries no data.
-fn HasDefaultCase(record RecordInfo) -> bool { return len(record.Variants) > 0 && len(record.Variants[0].Fields) == 0}
-
-// CaseTag is the number stored for a variant. Zero is the default variant,
-// or, in a type without one, a value that was never set.
-fn CaseTag(record RecordInfo, index i64) -> i64 {
-	if HasDefaultCase(record) { return index}
-	return index + 1
-}
+// Tag zero belongs to the absent value, including for recursive enums.
+fn CaseTag(index i64) -> i64 { return index + 1}
 
 fn dataEnum(program FrontProgram, type text) -> bool {
 	return program.HasDataTypes && program.Records[type] && len(program.RecordDecls[type].Variants) > 0
@@ -98,6 +99,7 @@ fn variantIndex(record RecordInfo, name text) -> i64 {
 
 fn registerRecord(program mut FrontProgram, key text, record RecordInfo) {
 	if len(record.Parameters) > 0 || len(record.Variants) > 0 { program.HasDataTypes = true}
+	for var index = 0; index < len(record.Fields) && ! program.HasPointers; index ++ { program.HasPointers = contains(record.Fields[index].Type, "*")}
 	if len(record.Parameters) > 0 {
 		program.GenericNames[key] = true
 		program.Generics[key] = record
@@ -191,7 +193,7 @@ fn completeInstance(program mut FrontProgram, key text) {
 // instantiateWithin makes the instances named inside a canonical type.
 fn instantiateWithin(program mut FrontProgram, type text) {
 	if ! program.HasDataTypes || ! contains(type, "<") || program.Records[type]{
-	} else if hasPrefix(type, "*") { instantiateWithin(mut program, type[1:])
+	} else if pointerType(type) { instantiateWithin(mut program, PointerTarget(type))
 	} else if hasPrefix(type, "mut ") { instantiateWithin(mut program, type[4:])
 	} else if hasPrefix(type, "...") { instantiateWithin(mut program, type[3:])
 	} else if hasPrefix(type, "map[") {
@@ -247,7 +249,7 @@ fn genericEdges(program mut FrontProgram, owner text, field FieldInfo, type text
 		return genericEdges(mut program, owner, field, indexedType(type), mut edges)
 	}
 	if hasPrefix(type, "[") { return genericEdges(mut program, owner, field, indexedType(type), mut edges)}
-	if hasPrefix(type, "*") { return genericEdges(mut program, owner, field, type[1:], mut edges)}
+	if pointerType(type) { return genericEdges(mut program, owner, field, PointerTarget(type), mut edges)}
 	if hasPrefix(type, "mut ") { return genericEdges(mut program, owner, field, type[4:], mut edges)}
 	var arguments[] text = [] text {}
 	if hasPrefix(type, "fn(") {
@@ -332,42 +334,12 @@ fn parameterConstraintFails(program mut FrontProgram, unit UnitInfo, parameter T
 	return program.Failed
 }
 
-// withoutDefault names the data enum that leaves type without a default
-// value, or is "".
-fn withoutDefault(program FrontProgram, type text) -> text {
-	if ! program.HasDataTypes{ return ""}
-	var key text = type
-	for fixedArrayLength(key) > 0 { key = indexedType(key)}
-	if ! program.Records[key]{ return ""}
-	let record RecordInfo = program.RecordDecls[key]
-	if len(record.Variants) > 0 {
-		if HasDefaultCase(record) { return ""}
-		return key
-	}
-	for var index = 0; index < len(record.Fields); index ++ {
-		let found text = withoutDefault(program, record.Fields[index].Type)
-		if found != "" { return found}
-	}
-	return ""
-}
-
-fn requireDefault(context mut SemanticContext, type text, start i64, end i64, hint text) {
-	let missing text = withoutDefault(context.Program, type)
-	if missing != "" { rejectDefault(mut context, type, missing, start, end, hint)}
-}
-
-fn rejectDefault(context mut SemanticContext, type text, missing text, start i64, end i64, hint text) {
-	var message text = sourceName(context.Unit, type) + " has no default value; "
-	if missing == type { message += "its first variant carries data"
-	} else { message += "the first variant of " + sourceName(context.Unit, missing) + " carries data"}
-	if hint != "" { message += "; " + hint}
-	reject(mut context.Program, context.Function.Path, context.Function.Source, start, end, "EV102", message, "checker")
-}
-
 // noteWanted gives a value the type its context expects, so that a generic
 // type's arguments can be left out.
 fn noteWanted(node mut BodyNode, wanted text) {
 	if node.Kind == "parentheses" { noteWanted(mut node.Operands[0], wanted)
+	} else if node.Kind == "unary" && node.Token.Value == "&" { noteWanted(mut node.Operands[0], PointerTarget(wanted))
+	} else if node.Kind == "binary" && node.Operators[0].Value == "??" { node.Wanted = wanted
 	} else if node.Kind == "call" || node.Kind == "select" || node.Kind == "composite" { node.Wanted = wanted}
 }
 
@@ -375,7 +347,7 @@ fn noteWanted(node mut BodyNode, wanted text) {
 // context: a variant of, or a literal of, a generic type written without them.
 fn typeFromContext(context mut SemanticContext, node BodyNode) -> bool {
 	if ! context.Program.HasDataTypes{ return false}
-	if node.Kind == "parentheses" { return typeFromContext(mut context, node.Operands[0])}
+	if node.Kind == "parentheses" || node.Kind == "unary" && node.Token.Value == "&" { return typeFromContext(mut context, node.Operands[0])}
 	if node.Kind == "composite" { return node.Declared.Kind == "named" && genericKey(mut context.Program, context.Unit, node.Declared.Canonical) != ""}
 	var selected BodyNode = node
 	if node.Kind == "call" { selected = node.Operands[0]}
@@ -461,7 +433,7 @@ fn checkVariant(context mut SemanticContext, node mut BodyNode) -> (ExpressionIn
 	if owner == "" { return ExpressionInfo{}, false}
 	let start i64 = firstNameToken(selected).Start
 	let end i64 = node.End
-	var result ExpressionInfo = ExpressionInfo{ Type: "any", Start: start, End: end}
+	var result ExpressionInfo = ExpressionInfo{ Type: "(unknown)", Start: start, End: end}
 	if context.Program.Failed{ return result, true}
 	var declared RecordInfo = context.Program.RecordDecls[owner]
 	if generic { declared = context.Program.Generics[owner]}
@@ -583,7 +555,7 @@ fn caseOperand(program FrontProgram, node BodyNode) -> BodyNode{
 	for inner.Kind == "parentheses" { inner = inner.Operands[0]}
 	let checked ExpressionInfo = ExpressionInfo{ Type: "i64", Start: node.Checked.Start, End: node.Checked.End}
 	if ! plainVariant(inner) { return BodyNode{ Kind: "case", Token: node.Token, End: node.End, Operands: [] BodyNode{ node}, Checked: checked}}
-	let tag i64 = CaseTag(program.RecordDecls[inner.Checked.Type], inner.Variant)
+	let tag i64 = CaseTag(inner.Variant)
 	return BodyNode{ Kind: "literal", Token: FrontToken{ Kind: "number", Class: "number", Value: raw.Decimal(tag), Start: node.Token.Start, End: node.Token.End},
 		End: node.End, Checked: checked}
 }
@@ -616,8 +588,11 @@ fn checkEnumMatch(context mut SemanticContext, node mut BodyNode, type text) -> 
 	var label text = type
 	if hasPrefix(label, "enum:") { label = label[5:]}
 	label = sourceName(context.Unit, label)
+	node.PresentSubject = presentExpression(context, node.Operands[0])
 	let seen map[text] bool = make(map[text] bool)
 	var returned bool = true
+	let entry PointerFlow = context.Flow
+	var merged PointerFlow = PointerFlow{ Dead: true}
 	for var index = 1; index < len(node.Operands) && ! context.Program.Failed; index ++ {
 		let arm BodyNode = node.Operands[index]
 		let name text = arm.Token.Value
@@ -625,14 +600,14 @@ fn checkEnumMatch(context mut SemanticContext, node mut BodyNode, type text) -> 
 		var problem text = ""
 		if seen[name]{ problem = "duplicate match arm " + name}
 		seen[name] = true
-		if name != "default" {
+		if name != "default" && name != "nil" {
 			for var at = 0; at < len(variants); at ++ { if variants[at].Name == name { position = at}}
 			if position < 0 { problem = label + " has no variant " + name
 			} else if problem == "" && len(arm.Names) != len(variants[position].Fields) {
 				if len(variants[position].Fields) == 0 { problem = name + " carries no data; write its arm without parentheses"
 				} else { problem = name + " carries " + counted(len(variants[position].Fields), "value") + "; write " + variantShape(variants[position]) + " with a name or _ for each"}
 			}
-		} else if index != len(node.Operands) - 1 { problem = "default must be the last match arm"}
+		} else if name == "default" && index != len(node.Operands) - 1 { problem = "default must be the last match arm"}
 		if problem != "" {
 			reject(mut context.Program, context.Function.Path, context.Function.Source, arm.Token.Start, arm.Token.End, "EV102", problem, "checker")
 			return false
@@ -640,9 +615,11 @@ fn checkEnumMatch(context mut SemanticContext, node mut BodyNode, type text) -> 
 		node.Operands[index].Variant = position
 		context.Scope ++
 		for var at = 0; at < len(arm.Names); at ++ {
-			if arm.Names[at].Value != "_" { bind(mut context, arm.Names[at], record.Fields[variants[position].First + at].Type, false)}
+			if arm.Names[at].Value != "_" { bind(mut context, arm.Names[at], throughType(node.Operands[0].Checked, record.Fields[variants[position].First + at].Type), false)}
 		}
+		context.Flow = entry
 		if ! checkBlock(mut context, mut node.Operands[index].Operands[0]) { returned = false}
+		merged = mergeFlow(merged, context.Flow)
 		trimBindings(mut context, context.Scope)
 		context.Scope --
 	}
@@ -660,6 +637,9 @@ fn checkEnumMatch(context mut SemanticContext, node mut BodyNode, type text) -> 
 			return false
 		}
 	}
+	requireAbsentArm(mut context, node, seen["default"] || seen["nil"])
+	if hasPrefix(type, "enum:") && ! node.PresentSubject && (seen["default"] || seen["nil"]) { context.Program.TracksPresence = true}
+	context.Flow = merged
 	node.Kind = "enum-match"
 	return returned
 }
@@ -671,6 +651,7 @@ fn displayType(unit UnitInfo, type text) -> text {
 	for var index = 0; index <= len(type); index ++ {
 		if index < len(type) && typeNameByte(type[index]) { continue}
 		var name text = type[start: index]
+		name = withoutBases(name)
 		if hasPrefix(name, "enum:") { name = name[5:]}
 		if prefixName(name) == unit.Module{ name = finalName(name)}
 		result += name

@@ -385,15 +385,33 @@ fn verifyHelp(route[] text) -> text {
 		return help.Menu("verify", "Verify release builds, filesystem modules, and conformance evidence.", [] help.Detail{
 			help.Row("release", "Qualify and retain evidence for a release from its source checkout."),
 			help.Row("modules", "Audit active Evadney sources against directory-owned module identity."),
-			help.Row("syntax", "Check installed test evidence against a syntax inventory."),
+			help.Row("spec", "Verify executable language chapters or read their rule inventory."),
+			help.Row("syntax", "Deprecated: check test evidence against a syntax inventory. Use spec."),
 			help.Row("milestones", "Inventory milestone evidence and validate an exact release ledger."),
 		})
 	}
+	if route[0] == "spec" {
+		return help.Page("ev verify spec [--root DIR] [--chapter N] [--json] [--index [--code CODE] [--rule ID] | --results FILE ...]",
+		"Run trusted examples with EV_CAPABILITIES=process.exec and the matching ev on PATH.", [] help.Detail{
+			help.Row("--root DIR", "Checkout containing spec/. Defaults to the current directory."),
+			help.Row("--chapter N", "Select one numbered chapter."),
+			help.Row("--json", "Emit the schema 1 rule report with results and diagnostics."),
+			help.Row("--index", "Read the JSON inventory without executing examples."),
+			help.Row("--code CODE", "With --index, return every matching rejection rule."),
+			help.Row("--rule ID", "With --index, select an exact rule ID."),
+			help.Row("--results FILE", "Read linked tests from ev test output, plain or --json. Repeat for more files."),
+		}, [] help.Detail{
+			help.Row("0", "Verified, or index read. Pending questions are listed separately."),
+			help.Row("1", "An assertion failed or evidence is missing."),
+			help.Row("2", "Invalid input or unavailable runner."),
+		})
+	}
 	if route[0] == "milestones" {
-		return help.Page("ev verify milestones --root ROOT [--milestone PATH [--ledger FILE --expectations FILE --expectations-sha256 HASH --revision REV --artifact SHA256]]",
+		return help.Page("ev verify milestones --root ROOT [--milestone PATH [--ledger FILE [--code-root DIR] --expectations FILE --expectations-sha256 HASH --revision REV --artifact SHA256]]",
 		"Inventory milestone evidence or check a completion ledger against an exact release.", [] help.Detail{
 			help.Row("--root ROOT", "Planning checkout containing milestone specs and evidence."),
 			help.Row("--milestone PATH", "Select one milestone directory relative to the planning checkout."),
+			help.Row("--code-root DIR", "Code checkout for ledger assertions whose assertionRoot is code."),
 			help.Row("--ledger FILE", "Verify the schema-1 completion ledger for the selected milestone."),
 			help.Row("--expectations FILE", "Reviewed schema-1 outcome map, separate from the replay ledger."),
 			help.Row("--expectations-sha256 HASH", "Trusted digest of the reviewed outcome map."),
@@ -423,7 +441,7 @@ fn verifyHelp(route[] text) -> text {
 	}
 	return help.Page("ev verify syntax --inventory FILE --inventory-revision REV\n" +
 	"       --toolchain-revision REV --results JSONL [--results JSONL ...]",
-	"Match syntax inventory rules to installed test results and report coverage as JSON.", [] help.Detail{
+	"Deprecated and removed in the next release. Use ev verify spec, which checks the rules in the language chapters. Matches syntax inventory rules to installed test results and reports coverage as JSON.", [] help.Detail{
 		help.Row("--inventory FILE", "Versioned JSON syntax inventory with stable rule IDs and mapped test names."),
 		help.Row("--inventory-revision REV", "Source revision identifying the inventory."),
 		help.Row("--toolchain-revision REV", "Source revision of the installed toolchain used to run the tests."),

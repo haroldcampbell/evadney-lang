@@ -18,6 +18,7 @@ type Status enum {
 	Limit
 	Missing
 	WrongType
+	Range
 }
 
 type Limits struct {
@@ -321,4 +322,59 @@ fn writeContainer(writer mut Writer, value Value, depth i64) -> bool {
 	}
 	if object { return writeByte(mut writer, '}')}
 	return writeByte(mut writer, ']')
+}
+
+// The integer functions read a number that is written as an integer:
+// WrongType for another value, 1.0 and 1e3 included, and Range for one that
+// the type does not hold (M71-LIB-02).
+fn I64(value Value) -> (i64, Status) {
+	if value.Kind != Kind.Number{ return 0, Status.WrongType}
+	let parsed, status = text.ParseI64(value.Scalar)
+	if status == text.ParseI64Status.InvalidSyntax{ return 0, Status.WrongType}
+	if status == text.ParseI64Status.OutOfRange{ return 0, Status.Range}
+	return parsed, Status.Ok
+}
+
+fn U64(value Value) -> (u64, Status) {
+	if value.Kind != Kind.Number{ return 0, Status.WrongType}
+	let parsed, status = text.ParseU64(value.Scalar)
+	if status == text.ParseIntStatus.InvalidSyntax{ return 0, Status.WrongType}
+	if status == text.ParseIntStatus.OutOfRange{ return 0, Status.Range}
+	return parsed, Status.Ok
+}
+
+fn within(value Value, low i64, high i64) -> (i64, Status) {
+	let parsed, status = I64(value)
+	if status == Status.Ok && (parsed < low || parsed > high) { return 0, Status.Range}
+	return parsed, status
+}
+
+fn I8(value Value) -> (i8, Status) {
+	let parsed, status = within(value,-128, 127)
+	return i8(parsed), status
+}
+
+fn I16(value Value) -> (i16, Status) {
+	let parsed, status = within(value,-32768, 32767)
+	return i16(parsed), status
+}
+
+fn I32(value Value) -> (i32, Status) {
+	let parsed, status = within(value,-2147483648, 2147483647)
+	return i32(parsed), status
+}
+
+fn U8(value Value) -> (u8, Status) {
+	let parsed, status = within(value, 0, 255)
+	return u8(parsed), status
+}
+
+fn U16(value Value) -> (u16, Status) {
+	let parsed, status = within(value, 0, 65535)
+	return u16(parsed), status
+}
+
+fn U32(value Value) -> (u32, Status) {
+	let parsed, status = within(value, 0, 4294967295)
+	return u32(parsed), status
 }

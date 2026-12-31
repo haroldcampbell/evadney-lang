@@ -52,7 +52,9 @@ fn StartI32(scope Scope, work fn() -> i32) -> (I32Task, Status) {
 
 fn StartResultI32(scope Scope, work fn() -> Result<i32, i32>) -> (I32Task, Status) {
 	return StartSteppedI32(scope, fn() -> I32Step{
-		match work() {
+		let result = work()
+		if isNil(result) { return I32Step{ Next: Step.Failed}}
+		match result {
 			Ok(value) { return I32Step{ Value: value, Next: Step.Complete}}
 			Err(issue) { return I32Step{ Value: issue, Next: Step.Error}}
 		}

@@ -365,6 +365,7 @@ fn canonical(source text) -> text {
 	var level i64 = 0
 	var previous Token
 	var unary bool = false
+	var prefix bool = false
 	var genericDepth i64 = 0
 	var switchLevels[] i64 = [] i64 {}
 	var caseBody bool = false
@@ -392,6 +393,7 @@ fn canonical(source text) -> text {
 			level --
 			if len(switchLevels) > 0 && level == switchLevels[len(switchLevels) - 1]{ switchLevels = switchLevels[: len(switchLevels) - 1]}
 		}
+		let pointer bool = pointerPrefix(tokens, index)
 		var newlines i64 = 0
 		if index > 0 {
 			for var at = previous.End; at < current.Start; at ++ {
@@ -407,7 +409,8 @@ fn canonical(source text) -> text {
 			}
 			for var indent = 0; indent < level; indent ++ { output += "\t"}
 		} else if variadicMarker(tokens, index) ||
-		needsSpace(previous, current, unary, genericDepth, opensGeneric) && ! writableSliceElement(tokens, index) ||
+		! prefix && pointer && spaceBeforePointer(tokens, index, previous, current, unary, genericDepth) ||
+		! prefix && ! pointer && needsSpace(previous, current, unary, genericDepth, opensGeneric) && ! writableSliceElement(tokens, index) ||
 		current.Value == "}" && importBrace && previous.Value != "{" {
 			output += " "
 		}
@@ -427,6 +430,7 @@ fn canonical(source text) -> text {
 		if current.Value == ">" && genericDepth > 0 { genericDepth --}
 		if current.Value == ">>" && genericDepth > 0 { genericDepth -= 2; if genericDepth < 0 { genericDepth = 0}}
 		unary = unaryOperator(previous, current)
+		prefix = pointer
 		previous = current
 	}
 	chunks = append(chunks, output + "\n")
@@ -489,7 +493,7 @@ fn scan(source text) -> [] Token{
 			value = "..."
 		} else if at < len(source) {
 			let pair text = source[start: at + 1]
-			if pair == "->" || pair == ":=" || pair == "==" || pair == "!=" || pair == "<=" || pair == ">=" || pair == "&&" || pair == "||" || pair == "++" || pair == "--" || pair == "+=" || pair == "-=" || pair == "*=" || pair == "/=" || pair == "%=" || pair == "<<" || pair == ">>" || pair == "&^" || pair == "|>" {
+			if pair == "->" || pair == ":=" || pair == "==" || pair == "!=" || pair == "<=" || pair == ">=" || pair == "&&" || pair == "||" || pair == "++" || pair == "--" || pair == "+=" || pair == "-=" || pair == "*=" || pair == "/=" || pair == "%=" || pair == "<<" || pair == ">>" || pair == "&^" || pair == "|>" || pair == "??" {
 				at ++
 				value = pair
 			}
@@ -514,6 +518,50 @@ fn writableSliceElement(tokens[] Token, index i64) -> bool {
 	var prefix i64 = index
 	for prefix >= 2 && tokens[prefix - 2].Value == "[" && tokens[prefix - 1].Value == "]" { prefix -= 2}
 	return prefix < index && prefix > 0 && tokens[prefix - 1].Value == "mut"
+}
+
+// pointerPrefix reports the marks written against what follows them: * and &
+// in *T, *mut T, &x, &mut x and *p, and ? in ?*T. *mut and &mut always are;
+// otherwise the source shows it, with a gap before the mark and none after it,
+// because a * b and p *T have the same tokens.
+fn pointerPrefix(tokens[] Token, index i64) -> bool {
+	let mark text = tokens[index].Value
+	if mark != "*" && mark != "&" && mark != "?" || index + 1 >= len(tokens) { return false}
+	let next Token = tokens[index + 1]
+	let joined bool = next.Start == tokens[index].End
+	if mark == "?" { return next.Value == "*" && startsType(tokens, index) && (joined || index + 2 < len(tokens) && tokens[index + 2].Start == next.End)}
+	if next.Value == "mut" || index > 0 && tokens[index - 1].Value == "?" && pointerPrefix(tokens, index - 1) { return true}
+	if ! joined || next.Kind == "comment" { return false}
+	return startsType(tokens, index) || tokens[index - 1].End == tokens[index].Start && pointerPrefix(tokens, index - 1)
+}
+
+// startsType reports a gap before a token, or a token before it that only a
+// type or an operand follows.
+fn startsType(tokens[] Token, index i64) -> bool {
+	if index == 0 || tokens[index - 1].End != tokens[index].Start{ return true}
+	let previous text = tokens[index - 1].Value
+	if previous == "]" { return typeBracket(tokens, index - 1)}
+	return tokens[index - 1].Kind == "symbol" && previous != ")" && previous != "}" && previous != "?" && previous != "++" && previous != "--"
+}
+
+// typeBracket reports the ] that ends [], [2] or map[K] in a type.
+fn typeBracket(tokens[] Token, index i64) -> bool {
+	if tokens[index].Value != "]" { return false}
+	if index > 0 && tokens[index - 1].Value == "[" { return true}
+	var depth i64 = 0
+	for var at = index; at >= 0; at -- {
+		if tokens[at].Value == "]" { depth ++}
+		if tokens[at].Value == "[" { depth --}
+		if depth == 0 { return at > 0 && tokens[at - 1].Value == "map" || at == 0 || tokens[at - 1].Kind == "symbol" && tokens[at - 1].Value != ")" && tokens[at - 1].Value != "]"}
+	}
+	return false
+}
+
+fn spaceBeforePointer(tokens[] Token, index i64, previous Token, current Token, unary bool, genericDepth i64) -> bool {
+	if unary { return false}
+	if previous.Kind == "comment" { return true}
+	if previous.Value == "(" || previous.Value == "[" || previous.Value == "..." || previous.Value == "!" || previous.Value == "~" || previous.Value == "<" && genericDepth > 0 || typeBracket(tokens, index - 1) { return false}
+	return previous.Value == "," || previous.Value == "mut" || ! unaryOperator(previous, current)
 }
 
 fn needsSpace(previous Token, current Token, previousUnary bool, genericDepth i64, opensGeneric bool) -> bool {

@@ -87,6 +87,7 @@ fn ReportDetail(path text, source text, start i64, end i64, code text, message t
 	let line, column = byteLocation(source, normalizedStart)
 	var rendered text = message
 	if detail.Kind == "parser.binding-name" { rendered = "expected identifier"}
+	if detail.Kind == "type.nil" && detail.Hint != "" { rendered += "; " + detail.Hint}
 	if raw.Getenv("EV_DIAGNOSTIC_STAGE") == "1" { rendered = stage + ": " + rendered}
 	raw.CLIErr(path + ":" + raw.Decimal(line) + ":" + raw.Decimal(column) + ": " + code + ": " + rendered + "\n")
 	return 1

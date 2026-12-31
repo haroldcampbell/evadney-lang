@@ -95,15 +95,15 @@ fn checkSliceTemplate(context mut SemanticContext, result BodyNode) {
 	}
 	if len(state.Bindings) > 0 || context.SlicePermissionNeeded{
 		checkSliceNode(mut context, mut state, result)
-		rejectSliceAccess(mut context, sliceValueRoots(state, result), result, "cannot let a template alias escape from")
+		rejectSliceAccess(mut context, sliceValueRoots(context.Program, state, result), result, "cannot let a template alias escape from")
 	}
 }
 
-fn sliceAccessRoots(state SlicePermissions, node BodyNode) -> [] SliceOrigin{
+fn sliceAccessRoots(program FrontProgram, state SlicePermissions, node BodyNode) -> [] SliceOrigin{
 	if node.Kind == "name" && node.Checked != nil { return state.Roots[node.Checked.Binding]}
 	if node.Kind == "call" && hasPrefix(node.StaticName, "$splice") { return state.Roots[node.StaticName]}
 	if node.Kind == "index" {
-		let roots[] SliceOrigin = sliceAccessRoots(state, node.Operands[0])
+		let roots[] SliceOrigin = sliceAccessRoots(program, state, node.Operands[0])
 		var result[] SliceOrigin = [] SliceOrigin{}
 		for var index = 0; index < len(roots); index ++ {
 			var depth i64 = roots[index].Depth
@@ -113,16 +113,16 @@ fn sliceAccessRoots(state SlicePermissions, node BodyNode) -> [] SliceOrigin{
 		return result
 	}
 	if(node.Kind == "select" || node.Kind == "parentheses") && len(node.Operands) > 0 {
-		return sliceAccessRoots(state, node.Operands[0])
+		return sliceAccessRoots(program, state, node.Operands[0])
 	}
-	if node.Kind == "slice" { return copiedSliceRoots(state, node.Operands[0])}
+	if node.Kind == "slice" { return copiedSliceRoots(program, state, node.Operands[0])}
 	if node.Kind == "composite" {
 		var combined SlicePermissions = slicePermissions()
 		let items[] BodyNode = node.Operands[1].Operands
 		for var index = 0; index < len(items); index ++ {
 			if items[index].Kind != "spread" { continue}
 			var spread SlicePermissions = slicePermissions()
-			setSliceRoots(mut spread, "elements", mut copiedSliceRoots(state, items[index].Operands[0]))
+			setSliceRoots(mut spread, "elements", mut copiedSliceRoots(program, state, items[index].Operands[0]))
 			mergeSlicePermissions(mut combined, spread)
 		}
 		return combined.Roots["elements"]
@@ -131,21 +131,21 @@ fn sliceAccessRoots(state SlicePermissions, node BodyNode) -> [] SliceOrigin{
 		let callee BodyNode = node.Operands[0]
 		let argument BodyNode = node.Operands[1]
 		if callee.Checked != nil && callee.Checked.Type == "builtin:append" {
-			return sliceAccessRoots(state, argument)
+			return sliceAccessRoots(program, state, argument)
 		}
 		// A same-type slice conversion preserves the backing storage.
 		if len(node.Operands) == 2 && callee.Checked != nil && argument.Checked != nil && hasPrefix(callee.Checked.Type, "type:[]") {
-			if callee.Checked.Type == "type:" + argument.Checked.Type{ return sliceAccessRoots(state, argument)}
-			if fixedArrayLength(argument.Checked.Type) > 0 { return copiedSliceRoots(state, argument)}
+			if callee.Checked.Type == "type:" + argument.Checked.Type{ return sliceAccessRoots(program, state, argument)}
+			if fixedArrayLength(argument.Checked.Type) > 0 { return copiedSliceRoots(program, state, argument)}
 		}
 	}
 	return[] SliceOrigin{}
 }
 
-fn copiedSliceRoots(state SlicePermissions, source BodyNode) -> [] SliceOrigin{
+fn copiedSliceRoots(program FrontProgram, state SlicePermissions, source BodyNode) -> [] SliceOrigin{
 	var result[] SliceOrigin = [] SliceOrigin{}
-	if source.Checked != nil && sliceElementSharesReferences(source.Checked.Type) {
-		let roots[] SliceOrigin = sliceAccessRoots(state, source)
+	if source.Checked != nil && sliceElementSharesReferences(program, source.Checked.Type) {
+		let roots[] SliceOrigin = sliceAccessRoots(program, state, source)
 		for var index = 0; index < len(roots); index ++ {
 			var depth i64 = roots[index].Depth
 			if depth == 0 { depth = 1}
@@ -155,11 +155,11 @@ fn copiedSliceRoots(state SlicePermissions, source BodyNode) -> [] SliceOrigin{
 	return result
 }
 
-fn sliceSlotRoots(state SlicePermissions, node BodyNode) -> [] SliceOrigin{
-	if node.Kind == "parentheses" { return sliceSlotRoots(state, node.Operands[0])}
+fn sliceSlotRoots(program FrontProgram, state SlicePermissions, node BodyNode) -> [] SliceOrigin{
+	if node.Kind == "parentheses" { return sliceSlotRoots(program, state, node.Operands[0])}
 	var base BodyNode = node
 	if node.Kind == "index" || node.Kind == "select" { base = node.Operands[0]}
-	return directSliceRoots(mut sliceAccessRoots(state, base))
+	return directSliceRoots(mut sliceAccessRoots(program, state, base))
 }
 
 fn directSliceRoots(origins mut []SliceOrigin) -> [] SliceOrigin{
@@ -171,19 +171,20 @@ fn directSliceRoots(origins mut []SliceOrigin) -> [] SliceOrigin{
 	return result
 }
 
-fn sliceValueRoots(state SlicePermissions, node BodyNode) -> [] SliceOrigin{
+fn sliceValueRoots(program FrontProgram, state SlicePermissions, node BodyNode) -> [] SliceOrigin{
 	if node.Checked == nil || node.Checked.Type == "text" || node.Checked.IntegerParameter != "" ||
-	(!referenceType(node.Checked.Type) && node.Checked.Type != "any") { return[] SliceOrigin{}}
-	if hasPrefix(node.Checked.Type, "*") || fixedArrayLength(node.Checked.Type) > 0 && ! sliceElementSharesReferences(node.Checked.Type) {
+	(!referenceType(node.Checked.Type) && node.Checked.Type != "(unknown)") { return[] SliceOrigin{}}
+	if pointerType(node.Checked.Type) || fixedArrayLength(node.Checked.Type) > 0 && ! sliceElementSharesReferences(program, node.Checked.Type) {
 		return[] SliceOrigin{}
 	}
-	if node.Kind == "parentheses" { return sliceValueRoots(state, node.Operands[0])}
+	if node.Kind == "parentheses" { return sliceValueRoots(program, state, node.Operands[0])}
+	if len(state.Bindings) > 0 && ! sharesWritableStorage(program, node.Checked.Type) { return[] SliceOrigin{}}
 	if node.Kind == "function" {
 		var captures SlicePermissions = slicePermissions()
 		collectSliceCaptures(state, mut captures, node.Operands[0])
 		return captures.Roots["capture"]
 	}
-	return sliceAccessRoots(state, node)
+	return sliceAccessRoots(program, state, node)
 }
 
 fn collectSliceCaptures(state SlicePermissions, captures mut SlicePermissions, node BodyNode) {
@@ -290,18 +291,18 @@ fn checkSliceNode(context mut SemanticContext, state mut SlicePermissions, node 
 	if node.Kind == "incdec" {
 		for var index = 0; index < len(node.Operands); index ++ {
 			let target BodyNode = node.Operands[index]
-			rejectSliceAccess(mut context, sliceSlotRoots(state, target), target, "cannot write through")
+			rejectSliceAccess(mut context, sliceSlotRoots(context.Program, state, target), target, "cannot write through")
 		}
 	}
-	if node.Kind == "unary" && node.Token.Value == "&" {
+	if node.Kind == "unary" && node.Token.Value == "&" && node.Operands[0].Kind == "name" {
 		let target BodyNode = node.Operands[0]
-		rejectSliceAccess(mut context, sliceSlotRoots(state, target), target, "cannot take a writable address through")
-		rejectSliceAccess(mut context, sliceValueRoots(state, target), target, "cannot take the address of an alias of")
+		rejectSliceAccess(mut context, sliceSlotRoots(context.Program, state, target), target, "cannot take a writable address through")
+		rejectSliceAccess(mut context, sliceValueRoots(context.Program, state, target), target, "cannot take the address of an alias of")
 	}
 	if node.Kind == "return" || node.Kind == "throw" {
 		for var index = 0; index < len(node.Operands); index ++ {
 			let value BodyNode = node.Operands[index]
-			rejectSliceAccess(mut context, sliceValueRoots(state, value), value, "cannot let an alias escape from")
+			rejectSliceAccess(mut context, sliceValueRoots(context.Program, state, value), value, "cannot let an alias escape from")
 		}
 	}
 	if node.Kind == "variant" {
@@ -320,15 +321,30 @@ fn checkSliceNode(context mut SemanticContext, state mut SlicePermissions, node 
 	return node.Kind != "return" && node.Kind != "throw"
 }
 
-fn sliceElementSharesReferences(value text) -> bool {
+// A record or data enum is copied wherever it is stored, passed or returned.
+// Its copy can write to the original only through a slice, map, function,
+// interface or writable pointer inside it.
+fn sharesWritableStorage(program FrontProgram, type text) -> bool {
+	if type == "text" { return false}
+	if pointerType(type) { return writablePointer(type)}
+	if fixedArrayLength(type) > 0 { return sharesWritableStorage(program, indexedType(type))}
+	if ! program.Records[type]{ return type == "(unknown)" || referenceType(type)}
+	let fields[] FieldInfo = program.RecordDecls[type].Fields
+	for var index = 0; index < len(fields); index ++ {
+		if sharesWritableStorage(program, fields[index].Type) { return true}
+	}
+	return false
+}
+
+fn sliceElementSharesReferences(program FrontProgram, value text) -> bool {
 	var element text = indexedType(value)
 	for hasPrefix(element, "[") && ! hasPrefix(element, "[]") { element = indexedType(element)}
-	return element == "any" || element != "text" && referenceType(element) && ! hasPrefix(element, "*")
+	return !pointerType(element) && sharesWritableStorage(program, element)
 }
 
 fn checkSliceStorage(context mut SemanticContext, state SlicePermissions, node BodyNode) {
 	if node.Kind != "spread" {
-		rejectSliceAccess(mut context, sliceValueRoots(state, node), node, "cannot store an alias of")
+		rejectSliceAccess(mut context, sliceValueRoots(context.Program, state, node), node, "cannot store an alias of")
 	}
 }
 
@@ -342,10 +358,12 @@ fn checkSliceCall(context mut SemanticContext, state SlicePermissions, node Body
 	}
 	for var index = 1; index < len(node.Operands) && ! context.Program.Failed; index ++ {
 		let argument BodyNode = node.Operands[index]
-		let roots[] SliceOrigin = sliceValueRoots(state, argument)
+		var roots[] SliceOrigin = sliceValueRoots(context.Program, state, argument)
+		// A grant writes to the place itself, even when its value is a copy.
+		if argument.MutStart > 0 { roots = sliceAccessRoots(context.Program, state, argument)}
 		if argument.Kind == "spread" && callable != nil && callable.Type == "builtin:append" {
 			let source BodyNode = argument.Operands[0]
-			rejectSliceAccess(mut context, copiedSliceRoots(state, source), source, "append cannot store an alias of")
+			rejectSliceAccess(mut context, copiedSliceRoots(context.Program, state, source), source, "append cannot store an alias of")
 			continue
 		}
 		if len(roots) == 0 { continue}
@@ -358,7 +376,7 @@ fn checkSliceCall(context mut SemanticContext, state SlicePermissions, node Body
 			if callable.Type == "builtin:append" || callable.Type == "builtin:copy" || callable.Type == "builtin:delete" {
 				if index == 1 {
 					rejectSliceAccess(mut context, directSliceRoots(mut roots), argument, callable.Name + " cannot write through")
-				} else if callable.Type == "builtin:append" || callable.Type == "builtin:copy" && sliceElementSharesReferences(argument.Checked.Type) {
+				} else if callable.Type == "builtin:append" || callable.Type == "builtin:copy" && sliceElementSharesReferences(context.Program, argument.Checked.Type) {
 					rejectSliceAccess(mut context, roots, argument, callable.Name + " cannot store an alias of")
 				}
 				continue
@@ -389,7 +407,7 @@ fn checkSliceAssignment(context mut SemanticContext, state mut SlicePermissions,
 	var origins[][] SliceOrigin = [][] SliceOrigin{}
 	for var index = 0; index < len(values); index ++ {
 		checkSliceNode(mut context, mut state, values[index])
-		origins = append(origins, sliceValueRoots(state, values[index]))
+		origins = append(origins, sliceValueRoots(context.Program, state, values[index]))
 	}
 	// Evaluate every RHS against the incoming state before any binding changes.
 	for var index = 0; index < len(names); index ++ {
@@ -397,7 +415,7 @@ fn checkSliceAssignment(context mut SemanticContext, state mut SlicePermissions,
 		if node.Kind == "assign" {
 			let target BodyNode = targets[index]
 			if target.Kind != "name" {
-				rejectSliceAccess(mut context, sliceSlotRoots(state, target), target, "cannot write through")
+				rejectSliceAccess(mut context, sliceSlotRoots(context.Program, state, target), target, "cannot write through")
 				if index < len(origins) { rejectSliceAccess(mut context, origins[index], values[index], "cannot store an alias of")}
 				continue
 			}
@@ -408,7 +426,7 @@ fn checkSliceAssignment(context mut SemanticContext, state mut SlicePermissions,
 		if node.Kind == "declare" { targetType = node.Declared.Canonical
 		} else if targets[index].Checked != nil { targetType = targets[index].Checked.Type}
 		if index < len(origins) {
-			if targetType == "any" || targetType == "interface" {
+			if targetType == "interface" {
 				rejectSliceAccess(mut context, origins[index], values[index], "cannot box an alias of")
 			}
 			setSliceRoots(mut state, key, mut origins[index])
@@ -449,12 +467,12 @@ fn checkSliceLoop(context mut SemanticContext, state mut SlicePermissions, node 
 // A name bound by a match arm refers into the matched value, so it keeps
 // the read-only origin that value has.
 fn bindVariantRoots(context SemanticContext, state mut SlicePermissions, value BodyNode, arm BodyNode) {
-	let roots[] SliceOrigin = sliceAccessRoots(state, value)
+	let roots[] SliceOrigin = sliceAccessRoots(context.Program, state, value)
 	if len(roots) > 0 && arm.Variant >= 0 && dataEnum(context.Program, value.Checked.Type) {
 		let record RecordInfo = context.Program.RecordDecls[value.Checked.Type]
 		for var index = 0; index < len(arm.Names); index ++ {
 			let type text = record.Fields[record.Variants[arm.Variant].First + index].Type
-			if type != "text" && referenceType(type) && ! hasPrefix(type, "*") { setSliceRoots(mut state, raw.Decimal(arm.Names[index].Start), mut roots)}
+			if ! pointerType(type) && sharesWritableStorage(context.Program, type) { setSliceRoots(mut state, raw.Decimal(arm.Names[index].Start), mut roots)}
 		}
 	}
 }

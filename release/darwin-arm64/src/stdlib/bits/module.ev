@@ -139,3 +139,27 @@ fn TrailingZerosI64(value i64) -> i64 {
 	}
 	return 64
 }
+
+// The functions below give arithmetic that does not stop on overflow, for
+// every integer type (M71-LIB-01). Wrapping keeps the low bits.
+fn WrappingAdd<T: Integer>(left T, right T) -> T{ return raw.WrappingAdd(left, right)}
+fn WrappingSub<T: Integer>(left T, right T) -> T{ return raw.WrappingSub(left, right)}
+fn WrappingMul<T: Integer>(left T, right T) -> T{ return raw.WrappingMul(left, right)}
+
+// Checked returns the result and true, or 0 and false if it does not fit.
+fn CheckedAdd<T: Integer>(left T, right T) -> (T, bool) {
+	let result, fits = raw.CheckedAdd(left, right)
+	return result, fits
+}
+fn CheckedSub<T: Integer>(left T, right T) -> (T, bool) {
+	let result, fits = raw.CheckedSub(left, right)
+	return result, fits
+}
+fn CheckedMul<T: Integer>(left T, right T) -> (T, bool) {
+	let result, fits = raw.CheckedMul(left, right)
+	return result, fits
+}
+
+// Saturating stops at the type's least or greatest value.
+fn SaturatingAdd<T: Integer>(left T, right T) -> T{ return raw.SaturatingAdd(left, right)}
+fn SaturatingSub<T: Integer>(left T, right T) -> T{ return raw.SaturatingSub(left, right)}

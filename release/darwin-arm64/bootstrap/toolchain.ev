@@ -16,6 +16,7 @@ use tooling.semantic
 use tooling.verify
 use tooling.qualification
 use tooling.syntaxcoverage
+use tooling.spec
 use tooling.milestoneaudit
 use tooling.pipeline
 use tooling.common
@@ -45,6 +46,7 @@ fn command(args[] text) -> i64 {
 	if args[0] == "fmt" { return format.Command(args[1:], checkFile)}
 	if args[0] == "test" { return testing.Command(args[1:], compiler.BuildTest)}
 	if args[0] == "verify" {
+		if len(args) > 1 && args[1] == "spec" { return spec.Command(args[2:])}
 		if len(args) > 1 && args[1] == "syntax" { return syntaxcoverage.Command(args[2:])}
 		if len(args) > 1 && args[1] == "milestones" { return milestoneaudit.Command(args[2:])}
 		return verify.Command(args[1:])
@@ -61,24 +63,30 @@ fn command(args[] text) -> i64 {
 	if args[0] == "semantic" { return semantic.Command(args[1:])}
 	if args[0] == "cost" { return contracts.CostCommand(args[1:])}
 	if args[0] == "run" { return runCommand(args[1:])}
-	if args[0] == "check" { return package.CheckCommand(args[1:], checkPackage, checkHintsOn, checkHintsOff)}
-	if args[0] == "build" { return package.BuildCommand(args[1:], compiler.BuildWithOptions, checkPackage)}
+	if args[0] == "check" { return package.CheckCommand(args[1:], checkPackage)}
+	if args[0] == "build" { return package.BuildCommand(args[1:], compilePackageFile, checkPackage)}
 	cli.Err("ev: unknown command " + args[0] + "\nTry 'ev --help'.\n")
 	return 2
 }
 
-fn checkFile(path text, replaced text) -> i64 { return package.CheckFile(path, replaced, false, compiler.Check, checkPackage)}
+fn checkFile(path text, replaced text) -> i64 { return package.CheckFile(path, replaced, false, compiler.CheckLibrary, checkLibraryPackage)}
 
-// checkHintsOn and checkHintsOff check one file for ev check --hints.
-fn checkHintsOn(path text) -> i64 { return package.CheckFile(path, "", true, checkWithHints, checkPackage)}
-fn checkHintsOff(path text) -> i64 { return package.CheckFile(path, "", false, checkWithoutHints, checkPackage)}
-fn checkWithHints(path text) -> i64 { return compiler.CheckHinted(path, true)}
-fn checkWithoutHints(path text) -> i64 { return compiler.CheckHinted(path, false)}
+fn checkLibraryPackage(path text, output text, policies mut []frontend.PackagePolicy, policy text, request frontend.BuildOptions) -> (i64, frontend.BuildOptions) {
+	var options frontend.BuildOptions = request
+	options.Library = true
+	return checkPackage(path, output, mut policies, policy, options)
+}
+
+// The package driver validates every module before publishing its entry.
+fn compilePackageFile(path text, output text, policies mut []frontend.PackagePolicy, policy text, request frontend.BuildOptions) -> (i64, frontend.BuildOptions) {
+	if output == "" { return checkPackage(path, output, mut policies, policy, request)}
+	return compiler.BuildWithOptions(path, output, mut policies, policy, request)
+}
 
 // checkPackage has the shape of a build that writes no artifact.
 fn checkPackage(path text, output text, policies mut []frontend.PackagePolicy, policy text, request frontend.BuildOptions) -> (i64, frontend.BuildOptions) {
 	var options frontend.BuildOptions = request
-	let status i64 = compiler.CheckWithOptions(path, mut policies, mut options)
+	let status i64 = compiler.CheckWithOptions(path, mut policies, policy, mut options)
 	return status, options
 }
 
@@ -123,7 +131,7 @@ fn validHelpRoute(route[] text) -> bool {
 		len(route) == 3 && (route[2] == "emit" || route[2] == "check"))
 	}
 	if route[0] == "api" { return len(route) == 2 && (child == "emit" || child == "check")}
-	if route[0] == "verify" { return len(route) == 2 && (child == "release" || child == "syntax" || child == "modules" || child == "milestones")}
+	if route[0] == "verify" { return len(route) == 2 && (child == "release" || child == "syntax" || child == "spec" || child == "modules" || child == "milestones")}
 	if route[0] == "pipeline" { return len(route) == 2 && (child == "plan" || child == "run")}
 	if route[0] == "qualify" {
 		return len(route) == 2 && (child == "plan" || child == "preflight" || child == "build" || child == "release" || child == "compare-build" || child == "cache" || child == "conformance")

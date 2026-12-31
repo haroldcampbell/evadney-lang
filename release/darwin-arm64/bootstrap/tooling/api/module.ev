@@ -350,7 +350,17 @@ constraints[] frontend.ConstraintInfo) -> (Symbol, bool, text) {
 		var message text = ""
 		declared, message = frontend.PublishedEnum(source, moduleName, name)
 		if message != "" { return Symbol{}, false, message}
-		if declared.Name == "" { return genericRecordSymbol(packageName, moduleName, name, source, visible, constraints)}
+		if declared.Name == "" {
+			// A new type's base is part of the contract: another base takes and
+			// gives other values.
+			let base text = frontend.PublishedNewType(source, name)
+			if base != "" {
+				let spelled, known, problem = signatureType(base, moduleName, packageName, visible)
+				if ! known { return Symbol{}, false, problem}
+				return Symbol{ Package: packageName, Module: moduleName, Kind: "type", Name: name, Signature: "{\"base\":" + json.Quote(spelled) + "}"}, true, ""
+			}
+			return genericRecordSymbol(packageName, moduleName, name, source, visible, constraints)
+		}
 		for var index = 0; index < len(declared.Variants); index ++ {
 			// A variant's data is part of the contract, so its types must be
 			// visible, as a record's field types are.
@@ -500,7 +510,6 @@ fn signatureType(source text, moduleName text, packageName text, visible[] text)
 	if value == "bool" { return "Bool", true, ""}
 	if value == "byte" { return "Byte", true, ""}
 	if value == "char" { return "Char", true, ""}
-	if value == "any" { return "Any", true, ""}
 	if text.HasPrefix(value, "fn(") {
 		let parameters, results = frontend.FunctionTypeParts(value)
 		let normalizedParameters, parametersOK, parameterError = signatureTypes(parameters, moduleName, packageName, visible)
@@ -508,6 +517,10 @@ fn signatureType(source text, moduleName text, packageName text, visible[] text)
 		let normalizedResults, resultsOK, resultError = signatureTypes(results, moduleName, packageName, visible)
 		if ! resultsOK { return "", false, resultError}
 		return "fn(" + common.Join(normalizedParameters, ",") + ")->(" + common.Join(normalizedResults, ",") + ")", true, ""
+	}
+	if text.HasPrefix(value, "?*") {
+		let nested, ok, message = signatureType(value[1:], moduleName, packageName, visible)
+		return "?" + nested, ok, message
 	}
 	if text.HasPrefix(value, "mut ") || text.HasPrefix(value, "...") {
 		var prefixLength i64 = 3

@@ -2,6 +2,7 @@ module compiler.cache
 use compiler.frontend
 
 type Context struct {
+	ValidateExecutable bool
 	Route text
 	RequireEntry bool
 	Testing bool
@@ -18,6 +19,8 @@ type Context struct {
 // again. Reuse and Reasons are per unit in both; a build gives every unit
 // the program entry's result.
 type Plan struct {
+	ValidationKey text
+	Validated bool
 	Keys[] text
 	Reuse[] bool
 	Reasons[] text
@@ -71,6 +74,13 @@ fn Prepare(directory text, program frontend.FrontProgram, context Context) -> Pl
 		}
 		return plan
 	}
+	if context.ValidateExecutable{
+		// Unit analysis can be reused across programs. Lowerability is a
+		// property of a complete executable, including its instantiations.
+		plan.ValidationKey = digest(frame("validated-executable") + material)
+		let marker, valid, reason = load(directory, plan.ValidationKey)
+		plan.Validated = valid && marker == "checked"
+	}
 	for var index = 0; index < len(program.Units); index ++ {
 		let payload, valid, reason = load(directory, plan.Keys[index])
 		plan.Reuse = append(plan.Reuse, valid && payload == "")
@@ -111,6 +121,7 @@ fn Save(plan Plan, payload text) {
 				if ! plan.Reuse[index]{ store(plan.Directory, plan.Keys[index], "")}
 			}
 		}
+		if plan.ValidationKey != "" { store(plan.Directory, plan.ValidationKey, "checked")}
 		evict(plan.Directory)
 	}
 }

@@ -2042,6 +2042,14 @@ fn qualifyChange(requestedRoot text, runner text, evidence text, cache text, cha
 		return common.Operational("qualify", "change evidence directory must be empty and the cache writable")
 	}
 	let token text = raw.CapabilityToken("process.exec")
+	var auditModules bool = len(changed) == 0
+	for var index = 0; index < len(changed); index ++ {
+		if changed[index] == "toolchain/active-sources.txt" || text.HasPrefix(changed[index], "bootstrap/") && common.IsSource(changed[index]) { auditModules = true}
+	}
+	if auditModules {
+		let status i64 = verify.ModuleAudit([] text { "--root", root})
+		if status != 0 { return status}
+	}
 	let suiteSettings qualificationrecipe.InstalledJob = settings.InstalledJobs[0]
 	let scratch text = raw.PathJoin(evidence, "scratch")
 	let compilerCache text = "EV_COMPILER_CACHE=" + raw.PathJoin(cache, "compiler")
@@ -2098,7 +2106,8 @@ fn qualifyChange(requestedRoot text, runner text, evidence text, cache text, cha
 	let report verify.Evidence = verify.Evidence{ Root: evidence, MemoryFloor: 25, Lanes: localrunner.AutoLanes(cores), Durations: durations, Resume: ""}
 	let began i64 = raw.MonotonicMillis()
 	let passed bool = verify.RunReleaseJobs(root, report, mut jobs, true) &&
-	verify.MergeRegressionEvidence(report, suite, files.ByPath) && verify.RecordDurations(report, files)
+	verify.MergeRegressionEvidence(report, suite, files.ByPath) && verify.RecordDurations(report, files) &&
+	verify.VerifyChapters(report, runner, root, testEnvironment)
 	let elapsed i64 = raw.MonotonicMillis() - began
 	raw.RemoveAll(scratch)
 	if ! passed {
@@ -2396,7 +2405,7 @@ fn recipeConformance(requestedRoot text, selected text, evidence text) -> i64 {
 	return 0
 }
 
-fn matchingPathRunner() -> text {
+fn MatchingPathRunner() -> text {
 	let directories, parsed = text.Split(raw.Getenv("PATH"), ":", 1024)
 	if parsed != text.EditStatus.Ok{ return ""}
 	for var index = 0; index < len(directories); index ++ {
@@ -2416,7 +2425,7 @@ fn matchingPathRunner() -> text {
 }
 
 fn matchingPathSeed(config qualificationrecipe.Graph) -> text {
-	let runner text = matchingPathRunner()
+	let runner text = MatchingPathRunner()
 	if runner == "" { return ""}
 	let bin text = raw.PathDir(runner)
 	var root text = raw.PathDir(bin)
@@ -2455,7 +2464,7 @@ fn configuredPreflight(args[] text) -> i64 {
 		} else { return common.Operational("usage", "unknown or duplicate preflight option " + key)}
 	}
 	if root == "" { root = "."}
-	if runner == "" { runner = matchingPathRunner()}
+	if runner == "" { runner = MatchingPathRunner()}
 	if runner == "" { return common.Operational("qualify", "could not identify a matching ev on PATH; supply --runner")}
 	let physical, resolved = fs.ResolvePath(root)
 	if resolved != fs.Status.Ok || evidence == "" { return common.Operational("qualify", "preflight requires a checkout and an evidence directory")}

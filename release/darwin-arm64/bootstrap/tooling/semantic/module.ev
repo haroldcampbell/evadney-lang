@@ -1178,6 +1178,13 @@ fn inventory(program frontend.FrontProgram, root text, sourcePrefix text, option
 				let location text = inventoryLocation(path, lines, declared.Start, declared.End)
 				values = append(values, inventorySymbol(unit.Module, declared.Name, "enum", location))
 			}
+			for var index = 0; index < len(unit.Aliases); index ++ {
+				let declared frontend.AliasInfo = unit.Aliases[index]
+				let location text = inventoryLocation(path, lines, declared.Start, declared.End)
+				var kind text = "alias"
+				if declared.New{ kind = "type"}
+				values = append(values, inventorySymbol(unit.Module, declared.Name, kind, location))
+			}
 		}
 	}
 	values = raw.SortText(values)
@@ -1199,7 +1206,7 @@ fn sliceParameterModes(declared frontend.FunctionInfo) -> text {
 		var mode text = "read"
 		if parameter.WriteGrant{ mode = "write"}
 		modes = append(modes, "{\"position\":" + raw.Decimal(index) + ",\"mode\":" + json.Quote(mode) +
-		",\"type\":" + json.Quote(parameter.Type) + "}")
+		",\"type\":" + json.Quote(frontend.PublishedSpelling(parameter.Type)) + "}")
 	}
 	if len(modes) == 0 { return ""}
 	return ",\"sliceParameterModes\":" + renderRawArray(modes)
@@ -1337,19 +1344,19 @@ fn declarationRecords(input SnapshotInput, program mut frontend.FrontProgram) ->
 			var sourceParameters[] text = [] text {}
 			var enrichedSignature bool = len(declared.TypeParameters) > 0
 			for var index = 0; index < len(declared.Params); index ++ {
-				parameters = append(parameters, json.Quote(frontend.ParameterSpelling(declared.Params[index], declared.Params[index].Type)))
+				parameters = append(parameters, json.Quote(frontend.PublishedSpelling(frontend.ParameterSpelling(declared.Params[index], declared.Params[index].Type))))
 				var sourceType text = declared.Params[index].SourceType
 				if sourceType == "" { sourceType = declared.Params[index].Type}
-				sourceParameters = append(sourceParameters, json.Quote(frontend.ParameterSpelling(declared.Params[index], sourceType)))
+				sourceParameters = append(sourceParameters, json.Quote(frontend.PublishedSpelling(frontend.ParameterSpelling(declared.Params[index], sourceType))))
 				if sourceType != declared.Params[index].Type{ enrichedSignature = true}
 			}
 			var results[] text = [] text {}
-			for var index = 0; index < len(declared.Results); index ++ { results = append(results, json.Quote(declared.Results[index]))}
+			for var index = 0; index < len(declared.Results); index ++ { results = append(results, json.Quote(frontend.PublishedSpelling(declared.Results[index])))}
 			var sourceResults[] text = [] text {}
 			for var index = 0; index < len(declared.Results); index ++ {
 				var sourceType text = declared.Results[index]
 				if index < len(declared.SourceResults) { sourceType = declared.SourceResults[index]}
-				sourceResults = append(sourceResults, json.Quote(sourceType))
+				sourceResults = append(sourceResults, json.Quote(frontend.PublishedSpelling(sourceType)))
 				if sourceType != declared.Results[index]{ enrichedSignature = true}
 			}
 			var visibility text = "private"
@@ -1388,6 +1395,19 @@ fn declarationRecords(input SnapshotInput, program mut frontend.FrontProgram) ->
 			let record text = "{\"entry\":false,\"fingerprints\":{\"checked\":{\"algorithm\":\"ev-checked-body-v1\",\"coverage\":\"unavailable\"}," +
 			"\"selected\":\"ev-token-v1\",\"token\":{\"algorithm\":\"ev-token-v1\",\"coverage\":\"unavailable\"}}," +
 			"\"key\":" + key + ",\"parameters\":[],\"results\":[],\"signature\":" + common.EnumSignature(declared) +
+			",\"span\":" + span(path, declared.NameStart, declared.NameEnd) + ",\"visibility\":" + json.Quote(visibility) + "}"
+			values = append(values, key + "\x00" + pad(declared.NameStart) + "@semantic-payload@" + record)
+		}
+		for var index = 0; index < len(unit.Aliases); index ++ {
+			let declared frontend.AliasInfo = unit.Aliases[index]
+			// Signatures already show what an alias names.
+			if ! declared.New{ continue}
+			var visibility text = "private"
+			if declared.Public{ visibility = "public"}
+			let key text = declarationKeyKind(input.Data.Manifest.Package, declared.Module, "type", declared.Name)
+			let record text = "{\"entry\":false,\"fingerprints\":{\"checked\":{\"algorithm\":\"ev-checked-body-v1\",\"coverage\":\"unavailable\"}," +
+			"\"selected\":\"ev-token-v1\",\"token\":{\"algorithm\":\"ev-token-v1\",\"coverage\":\"unavailable\"}}," +
+			"\"key\":" + key + ",\"parameters\":[],\"results\":[],\"signature\":{\"base\":" + json.Quote(declared.Target) + "}" +
 			",\"span\":" + span(path, declared.NameStart, declared.NameEnd) + ",\"visibility\":" + json.Quote(visibility) + "}"
 			values = append(values, key + "\x00" + pad(declared.NameStart) + "@semantic-payload@" + record)
 		}
@@ -1536,7 +1556,8 @@ fn packagePath(input SnapshotInput, path text) -> text {
 
 fn relativeInspectionPath(root text, path text) -> text {
 	if root == "." { return raw.PathClean(path)}
-	let relative text = raw.PathRelative(root, path)
+	// A path outside root has no relative form; ownSource refuses "".
+	let relative, _ = raw.PathRelative(root, path)
 	return relative
 }
 

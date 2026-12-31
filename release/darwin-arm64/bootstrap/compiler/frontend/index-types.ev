@@ -6,20 +6,14 @@ use compiler.diagnostics
 // map's key type. The VM trusts these types: a text map looked up with an
 // integer key reads the integer as a text reference.
 
-// indexTypeKnown is false for a raw host or native result, whose type the
-// checker leaves as any; the emitter finds it in its host result table. A
-// dynamic any is known: its value is boxed, so it is neither a collection,
-// a position nor a key until it is converted.
-fn indexTypeKnown(context SemanticContext, node BodyNode, info ExpressionInfo) -> bool {
-	if info.Type == "" { return false}
-	return info.Type != "any" || dynamicNode(context, node)
-}
+// indexTypeKnown is false for a value whose type was already reported.
+fn indexTypeKnown(info ExpressionInfo) -> bool { return info.Type != "" && info.Type != "(unknown)"}
 
 fn indexTypeName(context SemanticContext, type text) -> text {
 	if hasPrefix(type, "enum:") { return sourceName(context.Unit, type[5:])}
 	if hasPrefix(type, "type:") { return "the type " + sourceName(context.Unit, type[5:])}
 	if hasPrefix(type, "builtin:") { return "the built-in " + type[8:]}
-	return sourceName(context.Unit, type)
+	return sourceName(context.Unit, withoutBases(type))
 }
 
 fn rejectIndex(context mut SemanticContext, info ExpressionInfo, message text) -> bool {
@@ -33,24 +27,36 @@ fn indexableType(value text) -> bool { return value == "text" || hasPrefix(value
 // checkIndexedValue checks the value before the brackets of node, an index
 // or a slice expression. Each check reports whether it passed.
 fn checkIndexedValue(context mut SemanticContext, node BodyNode, base ExpressionInfo) -> bool {
-	if ! indexTypeKnown(context, node.Operands[0], base) { return true}
+	if ! indexTypeKnown(base) { return true}
 	let valueType text = normalizeType(base.Type)
 	let slicing bool = node.Kind == "slice"
 	if indexableType(valueType) && !(slicing && hasPrefix(valueType, "map[")) { return true}
 	var message text = "cannot index "
 	if slicing { message = "cannot slice "}
 	message += indexTypeName(context, valueType)
-	if hasPrefix(valueType, "*") {
-		if indexableType(valueType[1:]) {
+	if pointerType(valueType) {
+		if indexableType(PointerTarget(valueType)) {
 			message += "; dereference the pointer first, as in (*p)[i]"
 		} else { message += "; use a slice for indexed data"}
 	}
+	if newType(valueType) { message += "; convert it first, as in " + newTypeBase(valueType) + "(x)"}
 	return rejectIndex(mut context, base, message)
+}
+
+// checkLength checks the value whose len is taken.
+fn checkLength(context mut SemanticContext, value ExpressionInfo) {
+	var type text = normalizeType(value.Type)
+	if hasPrefix(type, "mut ") { type = type[4:]}
+	if indexTypeKnown(value) && ! indexableType(type) {
+		var message text = "len needs text, a slice, an array or a map, not " + indexTypeName(context, type)
+		if newTypeBase(type) != type && newTypeBase(type) == "text" { message += "; convert it first, as in text(x)"}
+		rejectIndex(mut context, value, message)
+	}
 }
 
 // checkPosition checks an index of a slice, array or text, or a slice bound.
 fn checkPosition(context mut SemanticContext, node BodyNode, position ExpressionInfo, slicing bool) -> bool {
-	if ! indexTypeKnown(context, node, position) { return true}
+	if ! indexTypeKnown(position) { return true}
 	let valueType text = normalizeType(position.Type)
 	if numericFor(context, valueType) || valueType == "wide-number" { return true}
 	var subject text = "index"
@@ -61,12 +67,13 @@ fn checkPosition(context mut SemanticContext, node BodyNode, position Expression
 // checkMapKey checks the key of a map read, write, two-result lookup or
 // delete.
 fn checkMapKey(context mut SemanticContext, wanted text, node mut BodyNode, key ExpressionInfo) -> bool {
-	if ! indexTypeKnown(context, node, key) { return true}
+	if hasPrefix(key.Type, "enum:") && ! presentExpression(context, node) { context.Program.TracksPresence = true}
+	if ! indexTypeKnown(key) { return true}
 	if key.Literal > 0 {
 		fixLiteral(mut context, key.Literal, wanted, key.Start, 0)
 	}
 	if concreteInteger(wanted) && literalNumber(key.Type) && checkIntegerLiteral(mut context, mut node, wanted) { return true}
 	if narrows(wanted, key.Type) && signedDecimal(node) == "" { rejectNarrowing(mut context, wanted, key); return false}
-	if key.Type != "any" && (assignable(wanted, key.Type) || widensEnum(context.Program, wanted, key.Type)) { return true}
+	if assignable(wanted, key.Type) || widensEnum(context.Program, wanted, key.Type) { return true}
 	return rejectIndex(mut context, key, "cannot use " + indexTypeName(context, key.Type) + " as " + indexTypeName(context, wanted) + " map key")
 }

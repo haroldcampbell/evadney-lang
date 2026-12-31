@@ -1,8 +1,8 @@
 {
   "artifactFormat": 3,
   "artifactFormats": [3],
-  "hostABI": 11,
-  "hostABIs": [11],
+  "hostABI": 12,
+  "hostABIs": [11,12],
   "milestone": "M47",
   "target": "darwin/arm64"
 }

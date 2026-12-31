@@ -1,0 +1,119 @@
+module compiler.frontend
+use compiler.diagnostics
+use compiler.intrinsics
+
+// Every value has a type the compiler knows. An expression whose type cannot
+// be worked out is an error where it is written, in a program and in the
+// toolchain's own sources alike, so nothing can be stored, passed or returned
+// without a type.
+
+// HostResults lists the result types of a raw or native function. An empty
+// list is a function without a result.
+fn HostResults(name text) -> [] text {
+	let listed text = intrinsics.ResultTypes(name)
+	if listed == "void" { return[] text {}}
+	return splitTypes(listed)
+}
+
+// hostCallType is the type of a call of the raw or native function name, or
+// "" for any other callee.
+fn hostCallType(program mut FrontProgram, name text, arguments[] ExpressionInfo) -> text {
+	if ! hasPrefix(name, "raw.") && ! hasPrefix(name, "native.") { return ""}
+	if program.CallSignatures == nil { program.CallSignatures = make(map[text] CallSignature)}
+	let saved CallSignature = program.CallSignatures[name]
+	var type text = ""
+	if saved != nil { type = saved.Result} else {
+		type = intrinsics.ResultTypes(name)
+		if contains(type, ",") { type = "tuple(" + type + ")"}
+		program.CallSignatures[name] = CallSignature{ Expected: [] text {}, Result: type}
+	}
+	// std.bits passes values of one integer type and gets that type back.
+	if len(arguments) > 0 {
+		if type == "T" { return arguments[0].Type}
+		if type == "tuple(T,bool)" { return "tuple(" + arguments[0].Type + ",bool)"}
+	}
+	return type
+}
+
+// requireKnown rejects a checked expression without a known type. nil takes
+// its type from its use. A syntax error later in the body is reported instead.
+fn requireKnown(context mut SemanticContext, node BodyNode, result ExpressionInfo) {
+	if result.Type == "(unknown)" && ! context.Program.Failed && ! context.Callee && ! context.Template && ! node.AssignTarget &&
+	context.SyntaxLimit > len(context.Function.Source) && node.Kind != "missing" && ! plainNil(node) {
+		rejectUnknown(mut context, node)
+	}
+	checkBareNil(mut context, node)
+}
+
+fn rejectUnknown(context mut SemanticContext, node BodyNode) {
+	rejectType(mut context, ExpressionInfo{ Type: "unknown", Start: node.Token.Start, End: node.End},
+	"the type of this value is not known; give it a declared type", diagnostics.Detail{ Kind: "type.unknown"})
+}
+
+// checkBareNil rejects nil as an operand that gives it no type. A comparison
+// with == or != and ?? take the type of the other side.
+fn checkBareNil(context mut SemanticContext, node BodyNode) {
+	var typed bool = context.Program.Failed || context.Template || node.Kind != "unary" && node.Kind != "interpolation" && node.Kind != "binary"
+	if ! typed && node.Kind == "binary" {
+		let operator text = node.Operators[0].Value
+		typed = operator == "==" || operator == "!=" || operator == "??"
+	}
+	for var index = 0; ! typed && index < len(node.Operands); index ++ {
+		if plainNil(node.Operands[index]) {
+			rejectUnknown(mut context, node.Operands[index])
+			typed = true
+		}
+	}
+}
+
+// knownBinding rejects a name declared without a type whose value has none:
+// nil, or a call without a result.
+fn knownBinding(context mut SemanticContext, name FrontToken, type text, nodes mut []BodyNode, index i64) -> bool {
+	if name.Value == "_" || type != "(unknown)" && type != "void" || index >= len(nodes) || context.Program.Failed || context.Template{ return true}
+	let node BodyNode = nodes[index]
+	let unknown ExpressionInfo = ExpressionInfo{ Type: "unknown", Start: node.Token.Start, End: node.End}
+	if type == "void" {
+		rejectType(mut context, unknown, "this call has no result to store in " + name.Value, diagnostics.Detail{ Kind: "type.unknown"})
+		return false
+	}
+	if ! plainNil(node) { return true}
+	rejectType(mut context, unknown, "nil has no type of its own; declare the type of " + name.Value, diagnostics.Detail{ Kind: "type.unknown"})
+	return false
+}
+
+// requireKnownArguments rejects a generic call whose type argument was
+// inferred from nil.
+fn requireKnownArguments(context mut SemanticContext, callable ExpressionInfo, node BodyNode) {
+	for var index = 0; index < len(callable.TypeBindings) && ! context.Program.Failed; index ++ {
+		if callable.TypeBindings[index].Type == "(unknown)" && len(node.Operands[0].TypeArguments) == 0 && nilArgument(node) {
+			rejectType(mut context, ExpressionInfo{ Type: "unknown", Start: node.Operands[0].Token.Start, End: node.End},
+			"cannot infer type argument " + callable.TypeBindings[index].Parameter + " from nil; write it", diagnostics.Detail{ Kind: "type.unknown"})
+		}
+	}
+}
+
+fn nilArgument(call BodyNode) -> bool {
+	for var index = 1; index < len(call.Operands); index ++ { if plainNil(call.Operands[index]) { return true}}
+	return false
+}
+
+// PlainParameters marks the type parameters that only ever stand for types
+// a store does not copy, such as numbers and text.
+fn PlainParameters(program mut FrontProgram, unit UnitInfo, function FunctionInfo) -> FunctionInfo{
+	var marked FunctionInfo = function
+	marked.TypeParameters = [] TypeParameterInfo{ function.TypeParameters...}
+	for var index = 0; index < len(marked.TypeParameters); index ++ {
+		let parameter TypeParameterInfo = marked.TypeParameters[index]
+		if parameter.Constraint == "" { continue}
+		let members[] text = constraintMembers(mut program, unit, parameter.Constraint, make(map[text] bool), parameter.Start, parameter.End)
+		var plain bool = len(members) > 0
+		for var at = 0; at < len(members); at ++ { if ! primitive(newTypeBase(members[at])) { plain = false}}
+		marked.TypeParameters[index].Plain = plain
+	}
+	return marked
+}
+
+fn plainNil(node BodyNode) -> bool {
+	if node.Kind == "parentheses" { return plainNil(node.Operands[0])}
+	return node.Kind == "name" && node.Token.Value == "nil"
+}

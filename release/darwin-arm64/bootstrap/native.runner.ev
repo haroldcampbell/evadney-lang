@@ -16,16 +16,16 @@ use native.sys
 fn textAt(value i64) -> i64 { return native.PointerAdd(value, 8)}
 
 // textOf makes a text of a C string.
-fn textOf(value any) -> i64 { return vmTextFrom(value, sys.Length(value))}
+fn textOf<T: sys.Address>(value T) -> i64 { return vmTextFrom(value, sys.Length(value))}
 
 // textWith appends a C string to a text.
-fn textWith(value i64, more any) -> i64 { return vmConcat(value, textOf(more))}
+fn textWith(value i64, more text) -> i64 { return vmConcat(value, textOf(more))}
 
 fn textPart(value i64, from i64, to i64) -> i64 { return vmTextFrom(native.PointerAdd(value, 8 + from), to - from)}
 
 fn textByte(value i64, index i64) -> i64 { return native.LoadU8(native.PointerAdd(value, 8 + index))}
 
-fn textStarts(value i64, prefix any) -> bool {
+fn textStarts(value i64, prefix text) -> bool {
 	let length i64 = sys.Length(prefix)
 	if vmLength(value) < length { return false}
 	return sys.Equal(textAt(value), prefix, length)
@@ -103,7 +103,7 @@ fn cString(value i64) -> i64 {
 }
 
 // bytesFrom makes a []byte of count bytes.
-fn bytesFrom(at any, count i64) -> i64 {
+fn bytesFrom(at i64, count i64) -> i64 {
 	let bytes i64 = vmNewArray(count, 1)
 	if count > 0 { sys.Copy(vmPointer(bytes, 3), at, count)}
 	return bytes
@@ -167,7 +167,7 @@ fn freeList(list i64, owning bool) {
 // A buffer collects bytes outside the heap: [length][capacity][data].
 fn newBuffer() -> i64 { return sys.Allocate(24)}
 
-fn bufferAdd(buffer i64, bytes any, count i64) {
+fn bufferAdd<T: sys.Address>(buffer i64, bytes T, count i64) {
 	let length i64 = vmGet(buffer, 0)
 	if length + count > vmGet(buffer, 1) {
 		var capacity i64 = vmGet(buffer, 1) * 2
@@ -182,7 +182,7 @@ fn bufferAdd(buffer i64, bytes any, count i64) {
 	if count > 0 { sys.Copy(native.PointerAdd(vmPointer(buffer, 2), length), bytes, count)}
 	vmSet(buffer, 0, length + count)
 }
-fn bufferWith(buffer i64, value any) { bufferAdd(buffer, value, sys.Length(value))}
+fn bufferWith(buffer i64, value text) { bufferAdd(buffer, value, sys.Length(value))}
 fn bufferByte(buffer i64, value i64) {
 	bufferAdd(buffer, " ", 1)
 	native.StoreU8(native.PointerAdd(vmPointer(buffer, 2), vmGet(buffer, 0) - 1), value)
@@ -202,16 +202,71 @@ fn takeText(buffer i64) -> i64 {
 	return value
 }
 
+// A blocking open may acquire a descriptor long after dispatch. A private
+// helper performs the syscall, and transfers the descriptor only on success.
+// Reads and writes share the open-file description, including its offset.
+fn fileOpen<T: sys.Address>(path T, way i64, mode i64) -> i64 {
+	if native.GlobalLoad(12) == native.Null() { return sys.Open(path, way, mode)}
+	return httpFileCall(0, native.PointerAdd(path, 0), way, mode)
+}
+fn fileRead(fd i64, at i64, count i64) -> i64 {
+	if native.GlobalLoad(12) == native.Null() { return sys.Read(fd, at, count)}
+	return httpFileCall(1, at, fd, count)
+}
+fn fileWrite(fd i64, at i64, count i64) -> i64 {
+	if native.GlobalLoad(12) == native.Null() { return sys.Write(fd, at, count)}
+	return httpFileCall(2, at, fd, count)
+}
+
+fn httpFileCall(operation i64, at i64, arg i64, count i64) -> i64 {
+	let server i64 = native.GlobalLoad(12)
+	if httpRecoveryExpired(server) { return-1}
+	let ends i64 = sys.Allocate(24)
+	if ! sys.FileSocketPair(ends) { sys.Free(ends); return-1}
+	let reader i64 = vmGet(ends, 0)
+	let sender i64 = vmGet(ends, 1)
+	let pid i64 = sys.DetachOwner()
+	if pid == 0 {
+		native.GlobalStore(12, native.Null())
+		sys.Close(reader)
+		var value i64 =-1
+		if operation == 0 { value = sys.Open(at, arg, count)}
+		if operation == 1 { value = sys.Read(arg, at, count)}
+		if operation == 2 { value = sys.Write(arg, at, count)}
+		sys.FileReply(sender, true, operation == 0, value)
+		if operation == 1 && value > 0 { writeAll(sender, at, value)}
+		sys.ExitChild()
+	}
+	sys.Close(sender)
+	var value i64 =-1
+	if pid > 0 {
+		var complete bool = httpReadable(server, reader)
+		if complete {
+			value = sys.FileReply(reader, false, operation == 0, 0)
+			if operation == 1 && value > 0 {
+				complete = value <= count && readWorkerReply(server, reader, at, value)
+				if ! complete { value =-1}
+			}
+		}
+		if ! complete { sys.Kill(pid, 9)}
+		sys.Wait(pid, true, ends)
+		if operation == 0 && value >= 0 && httpRecoveryExpired(server) { sys.Close(value); value =-1}
+	}
+	sys.Close(reader)
+	sys.Free(ends)
+	return value
+}
+
 fn writeAll(file i64, at i64, count i64) -> i64 {
 	var total i64 = 0
 	for total < count {
-		let written i64 = sys.Write(file, native.PointerAdd(at, total), count - total)
+		let written i64 = fileWrite(file, native.PointerAdd(at, total), count - total)
 		if written > 0 { total = total + written
 		} else if ! sys.Interrupted(written) { return total}
 	}
 	return total
 }
-fn writeCString(file i64, value any) { sys.Write(file, value, sys.Length(value))}
+fn writeCString(file i64, value text) { sys.Write(file, value, sys.Length(value))}
 fn writeText(file i64, value i64) { sys.Write(file, textAt(value), vmLength(value))}
 
 fn hexText(at i64, count i64) -> i64 {
@@ -359,7 +414,7 @@ fn jsonRead(state i64, depth i64) -> i64 {
 
 fn bufferValue(buffer i64, value i64) { bufferAdd(buffer, textAt(value), vmLength(value))}
 
-fn jsonWord(state i64, word any) -> i64 {
+fn jsonWord(state i64, word text) -> i64 {
 	let length i64 = sys.Length(word)
 	let at i64 = vmGet(state, 2)
 	if at + length > vmGet(state, 1) { return jsonFail(state)}
@@ -695,7 +750,7 @@ fn pathJoin(left i64, right i64) -> i64 {
 	if vmLength(left) == 0 { return pathFix(right)}
 	return pathFix(vmConcat(textWith(left, "/"), right))
 }
-fn pathWith(left i64, right any) -> i64 { return pathJoin(left, textOf(right))}
+fn pathWith(left i64, right text) -> i64 { return pathJoin(left, textOf(right))}
 
 fn pathDirectory(value i64) -> i64 {
 	let path i64 = pathFix(value)
@@ -800,8 +855,8 @@ fn readFile(value i64, limit i64) -> i64 {
 	if path == native.Null() { return path}
 	return readFileAt(path, limit)
 }
-fn readFileAt(path any, limit i64) -> i64 {
-	let file i64 = sys.Open(path, 1, 0)
+fn readFileAt(path i64, limit i64) -> i64 {
+	let file i64 = fileOpen(path, 1, 0)
 	if file < 0 { return native.Null()}
 	let stat i64 = vmNewText(80)
 	var size i64 = 0
@@ -817,7 +872,7 @@ fn readFileAt(path any, limit i64) -> i64 {
 			sys.Copy(vmPointer(grown, 3), vmPointer(data, 3), count)
 			data = grown
 		}
-		let observed i64 = sys.Read(file, native.PointerAdd(vmPointer(data, 3), count), vmGet(data, 1) - count)
+		let observed i64 = fileRead(file, native.PointerAdd(vmPointer(data, 3), count), vmGet(data, 1) - count)
 		if observed > 0 { count = count + observed
 		} else if ! sys.Interrupted(observed) {
 			reading = false
@@ -832,8 +887,8 @@ fn readFileAt(path any, limit i64) -> i64 {
 }
 
 // writeNew writes a new file, removing it again when that fails.
-fn writeNew(path any, at i64, count i64, mode i64) -> bool {
-	let file i64 = sys.Open(path, 5, mode)
+fn writeNew(path i64, at i64, count i64, mode i64) -> bool {
+	let file i64 = fileOpen(path, 5, mode)
 	if file < 0 { return false}
 	let written i64 = writeAll(file, at, count)
 	if sys.Close(file) == 0 && written == count { return true}
@@ -886,7 +941,7 @@ fn temporaryTemplate(prefix i64) -> i64 {
 	return cString(pathJoin(textOf(textAt(base)), textWith(prefix, "XXXXXX")))
 }
 // temporaryDirectory makes one and returns its path as a kept text.
-fn temporaryDirectory(prefix any) -> i64 {
+fn temporaryDirectory(prefix text) -> i64 {
 	let template i64 = temporaryTemplate(textOf(prefix))
 	if sys.MakeTemporaryDirectory(template) != 0 { return native.Null()}
 	return keepText(textOf(template))
@@ -937,7 +992,7 @@ fn removeTree(value i64) -> bool {
 	return sys.Remove(path) == 0
 }
 fn unlockDirectory(path i64) -> bool {
-	let directory i64 = sys.Open(path, 3, 0)
+	let directory i64 = fileOpen(path, 3, 0)
 	if directory < 0 { return false}
 	let unlocked bool = sys.SetMode(directory, 448) == 0
 	sys.Close(directory)
@@ -994,7 +1049,7 @@ fn listFiles(files i64, root i64, below i64, suffix i64, relative bool, strict b
 // length][fingerprint, a kept text].
 
 // rejectArtifact keeps the reason in native global 10.
-fn rejectArtifact(message any) -> i64 { return rejectArtifactText(textOf(message))}
+fn rejectArtifact(message text) -> i64 { return rejectArtifactText(textOf(message))}
 fn rejectArtifactText(message i64) -> i64 {
 	native.GlobalStore(10, message)
 	return native.Null()
@@ -1020,7 +1075,7 @@ fn loadProgram(path i64, memo i64) -> i64 {
 	let version i64 = native.LoadU16(native.PointerAdd(bytes, 8))
 	if version != 3 { return rejectArtifactText(textWith(vmConcat(textOf("unsupported Evadney binary version "), vmDecimal(version)), "; rebuild it with this ev"))}
 	let hostABI i64 = native.LoadU16(native.PointerAdd(bytes, 10))
-	if hostABI != 11 { return rejectArtifactText(vmConcat(textOf("unsupported Evadney host ABI "), vmDecimal(hostABI)))}
+	if hostABI != 11 && hostABI != 12 { return rejectArtifactText(vmConcat(textOf("unsupported Evadney host ABI "), vmDecimal(hostABI)))}
 	if native.LoadU64(native.PointerAdd(bytes, 12)) != length - 52 { return rejectArtifact("invalid Evadney binary payload length")}
 	if ! sameBytes(digest(native.PointerAdd(bytes, 52), length - 52), native.PointerAdd(bytes, 20), 32) { return rejectArtifact("invalid Evadney binary checksum")}
 	let program i64 = sys.Allocate(24)
@@ -1061,8 +1116,10 @@ fn freeMemo(memo i64) {
 // root, 18 its workspace, 19 its name, 20 set for ev verify release,
 // 21 the last test artifact (loadProgram's memo), 22 a callback's failure,
 // 23 set when that was an exception, 24 the command arguments (a list),
-// when they are not this process's, 25 C resources (a list).
-fn newHostState() -> i64 { return sys.Allocate(26 * 8)}
+// when they are not this process's, 25 C resources (a list), 26 the active HTTP server,
+// 27 the live lock list, 28 the last issued lock handle, 29 set when SQLite
+// handles name supervised workers.
+fn newHostState() -> i64 { return sys.Allocate(30 * 8)}
 
 fn hostState(vm i64) -> i64 {
 	if vmGet(vm, 14) == 0 { vmSetPointer(vm, 14, newHostState())}
@@ -1087,8 +1144,13 @@ fn endHostState(state i64) {
 	let databases i64 = vmPointer(state, 10)
 	if databases != native.Null() { for var index = 0; index < listCount(databases); index ++ { if listAt(databases, index) != native.Null() { sqliteClose(listAt(databases, index))}}}
 	freeList(databases, false)
-	freeList(vmPointer(state, 16), false)
-	freeList(vmPointer(state, 25), true)
+	freeList(vmPointer(state, 16), true)
+	let resources i64 = vmPointer(state, 25)
+	for var index = 0; index < listCount(resources); index ++ {
+		let resource i64 = listAt(resources, index)
+		for var field = 1; field <= 3; field ++ { sys.Free(vmPointer(resource, field))}
+	}
+	freeList(resources, true)
 	freeList(vmPointer(state, 24), true)
 	sys.Free(vmPointer(state, 7))
 	sys.Free(vmPointer(state, 8))
@@ -1108,7 +1170,7 @@ fn captures(vm i64) -> bool { return vmGet(vm, 14) != 0 && vmGet(vmPointer(vm, 1
 // writeOut writes a run's output (stream 1) or diagnostics (2).
 fn writeOut(vm i64, stream i64, value i64) {
 	if captures(vm) { bufferValue(vmPointer(vmPointer(vm, 14), stream - 1), value)
-	} else { writeText(stream, value)}
+	} else if native.GlobalLoad(12) != native.Null() { writeAll(stream, textAt(value), vmLength(value))} else { writeText(stream, value)}
 }
 
 fn commandArguments(vm i64) -> i64 {
@@ -1132,14 +1194,14 @@ fn grantedScope(vm i64, token i64) -> i64 {
 	for var index = 0; index < listCount(grants); index = index + 2 { if vmTextEqual(listAt(grants, index), token) == 1 { return listAt(grants, index + 1)}}
 	return native.Null()
 }
-fn tokenGrants(vm i64, token i64, scope any) -> bool {
+fn tokenGrants(vm i64, token i64, scope text) -> bool {
 	let granted i64 = grantedScope(vm, token)
 	return granted != native.Null() && vmTextIs(granted, scope)
 }
 
 // launchSetting is an environment variable, or the package manifest's
 // value for it.
-fn launchSetting(vm i64, name any, slot i64) -> i64 {
+fn launchSetting(vm i64, name text, slot i64) -> i64 {
 	let configured i64 = sys.Getenv(name)
 	if configured != native.Null() { return textOf(configured)}
 	return vmPointer(hostState(vm), slot)
@@ -1160,7 +1222,7 @@ fn argumentCode(entry i64, index i64) -> i64 { return vmGet(entry, index + 3)}
 fn describedBy(vm i64, code i64) -> i64 { return vmPointer(vmPointer(vm, 2), code - 256)}
 
 // fieldPlace is the word of a record that holds a named field, or 0.
-fn fieldPlace(descriptor i64, name any) -> i64 {
+fn fieldPlace(descriptor i64, name text) -> i64 {
 	let bytes i64 = textAt(descriptor)
 	let length i64 = vmLength(descriptor)
 	let wanted i64 = sys.Length(name)
@@ -1176,13 +1238,13 @@ fn fieldPlace(descriptor i64, name any) -> i64 {
 }
 // fieldWord is a named field of record argument index: a zero word when
 // the record is nil.
-fn fieldWord(vm i64, entry i64, frame i64, index i64, name any) -> i64 {
+fn fieldWord(vm i64, entry i64, frame i64, index i64, name text) -> i64 {
 	let record i64 = vmPointer(frame, index)
 	let place i64 = fieldPlace(describedBy(vm, argumentCode(entry, index)), name)
 	if record == native.Null() || place == 0 { return native.Null()}
 	return vmWord(record, place)
 }
-fn fieldNumber(vm i64, entry i64, frame i64, index i64, name any) -> i64 { return native.Tag(fieldWord(vm, entry, frame, index, name))}
+fn fieldNumber(vm i64, entry i64, frame i64, index i64, name text) -> i64 { return native.Tag(fieldWord(vm, entry, frame, index, name))}
 
 // newRecord makes a zeroed record of a described type; setField sets one
 // of its fields.
@@ -1191,7 +1253,7 @@ fn newRecord(descriptor i64) -> i64 {
 	for var at = 0; at < vmLength(descriptor); at ++ { if textByte(descriptor, at) == 58 { count = count + 1}}
 	return vmObject(4, count * 8)
 }
-fn setField(descriptor i64, record i64, name any, word i64) {
+fn setField(descriptor i64, record i64, name text, word i64) {
 	let place i64 = fieldPlace(descriptor, name)
 	if place > 0 { vmSetWord(record, place, word)}
 }
@@ -1264,8 +1326,8 @@ fn hostFail(vm i64, message i64) -> bool {
 // hostNumber numbers the host functions; vmLoadHosts resolves a name once
 // and hostInvoke dispatches on the number: 1-17 values, 20-56 files and
 // paths, 60-79 the process and its launch, 80-97 child processes, the
-// network, libraries and std.trace, 100-115 artifacts and tests. 0 is
-// unknown.
+// network, libraries and std.trace, 100-115 artifacts and tests, 116-117
+// detached jobs and 118-122 file locks, environment and time. 0 is unknown.
 fn hostNumber(name i64) -> i64 {
 	if ! textStarts(name, "raw.") { return 0}
 	let short i64 = textPart(name, 4, vmLength(name))
@@ -1378,6 +1440,16 @@ fn hostNumber(name i64) -> i64 {
 	if vmTextIs(short, "TestFixtureRoot") { return 111}
 	if vmTextIs(short, "TestStageFixture") { return 112}
 	if vmTextIs(short, "TestWorkspaceExists") { return 113}
+	if vmTextIs(short, "AcquireFileLock") { return 118}
+	if vmTextIs(short, "LookupEnv") { return 119}
+	if vmTextIs(short, "ReleaseFileLock") { return 120}
+	if vmTextIs(short, "SleepMillis") { return 121}
+	if vmTextIs(short, "ReadFileRange") { return 123}
+	if vmTextIs(short, "ParentID") { return 124}
+	if vmTextIs(short, "AvailableMemory") { return 125}
+	if vmTextIs(short, "UnixMillis") { return 122}
+	if vmTextIs(short, "JobLaunch") { return 116}
+	if vmTextIs(short, "JobObserve") { return 117}
 	if vmTextIs(short, "TestFail") { return 114}
 	if vmTextIs(short, "TestEqualFailure") { return 115}
 	return 0
@@ -1394,6 +1466,34 @@ fn hostInvoke(vm i64, entry i64, frame i64) -> bool {
 	if host < 60 { return hostEntry(vm, host, entry, frame)}
 	if host < 80 { return hostProcess(vm, host, entry, frame)}
 	if host < 100 { return hostOutside(vm, host, entry, frame)}
+	if host == 116 { return returnStatus(frame, launchDetached(vm, entry, frame))}
+	if host == 117 {
+		let report i64 = vmNewArray(6, 8)
+		if mayStart(vm, vmPointer(frame, 1)) { observeDetached(vmPointer(frame, 0), vmGet(frame, 2), vmPointer(report, 3))}
+		return returnPointer(frame, report)
+	}
+	if host == 118 { return returnStatus(frame, acquireFileLock(vm, vmPointer(frame, 0)))}
+	if host == 119 {
+		let key i64 = vmPointer(frame, 0)
+		let name i64 = cString(key)
+		var value i64 = native.Null()
+		if vmLength(key) > 0 && name != native.Null() && sys.Find(name, 61, vmLength(key)) == native.Null() {
+			let found i64 = sys.Getenv(name)
+			if found != native.Null() && textValid(found, sys.Length(found)) { value = textOf(found)}
+		}
+		return returnFound(frame, value, textOf(""))
+	}
+	if host == 120 { return returnTruth(frame, releaseFileLock(hostState(vm), vmGet(frame, 0)))}
+	if host == 121 { return returnTruth(frame, sleepMillis(vmPointer(vm, 67), vmGet(frame, 0)))}
+	if host == 122 { return returnStatus(frame, sys.UnixMS())}
+	if host == 123 { return readRange(frame, vmPointer(frame, 0), vmWord(frame, 1), vmWord(frame, 2))}
+	if host == 124 { return returnStatus(frame, sys.ParentID())}
+	if host == 125 {
+		let bytes i64 = sys.AvailableMemory()
+		returnBool(frame, 1, bytes >= 0)
+		if bytes < 0 { return returnStatus(frame, 0)}
+		return returnStatus(frame, bytes)
+	}
 	return hostTest(vm, host, entry, frame)
 }
 
@@ -1507,7 +1607,7 @@ fn hostFile(vm i64, host i64, entry i64, frame i64) -> bool {
 		if number != 0 { way = 6}
 		let name i64 = cString(path)
 		var file i64 =-1
-		if name != native.Null() { file = sys.Open(name, way, 384)}
+		if name != native.Null() { file = fileOpen(name, way, 384)}
 		returnBool(frame, 1, file >= 0)
 		if file < 0 { return returnStatus(frame, 0)}
 		let files i64 = hostList(vm, 3)
@@ -1539,6 +1639,39 @@ fn hostFile(vm i64, host i64, entry i64, frame i64) -> bool {
 	return returnTruth(frame, fileKind(path, true) != 0)
 }
 
+// Each live lock stores the next node, its handle, and its descriptor.
+fn acquireFileLock(vm i64, path i64) -> i64 {
+	let name i64 = cString(path)
+	if name == native.Null() || vmLength(path) == 0 { return-1}
+	let state i64 = hostState(vm)
+	let token i64 = vmGet(state, 28) + 1
+	if token <= 0 { return-5}
+	let fd i64 = sys.LockRegularFile(name)
+	if fd < 0 { return fd}
+	let node i64 = sys.Allocate(24)
+	vmSetPointer(node, 0, vmPointer(state, 27))
+	vmSet(node, 1, token)
+	vmSet(node, 2, fd)
+	vmSetPointer(state, 27, node)
+	vmSet(state, 28, token)
+	return token
+}
+
+fn releaseFileLock(state i64, token i64) -> bool {
+	var link i64 = native.PointerAdd(state, 27 * 8)
+	for native.LoadWord(link) != native.Null() {
+		let node i64 = native.LoadWord(link)
+		if vmGet(node, 1) == token {
+			native.StoreWord(link, vmPointer(node, 0))
+			let result i64 = sys.Close(vmGet(node, 2))
+			sys.Free(node)
+			return result == 0
+		}
+		link = node
+	}
+	return false
+}
+
 // openFile runs FSClose, IORead and IOWrite on a file handle.
 fn openFile(vm i64, host i64, entry i64, frame i64) -> bool {
 	let files i64 = hostList(vm, 3)
@@ -1558,16 +1691,17 @@ fn openFile(vm i64, host i64, entry i64, frame i64) -> bool {
 	}
 	let limit i64 = vmGet(frame, 1)
 	if file < 0 || limit < 0 || limit > 1048576 { return returnFound(frame, native.Null(), vmNewArray(0, 1))}
-	return returnFound(frame, readStream(file, limit), vmNewArray(0, 1))
+	return returnFound(frame, readStream(file, limit, vmPointer(vm, 67)), vmNewArray(0, 1))
 }
 
 // readStream reads to the end of an open file; Null when it fails or
 // holds more than limit bytes.
-fn readStream(file i64, limit i64) -> i64 {
+fn readStream(file i64, limit i64, server i64) -> i64 {
 	let data i64 = vmNewArray(limit + 1, 1)
 	var count i64 = 0
 	for count <= limit {
-		let observed i64 = sys.Read(file, native.PointerAdd(vmPointer(data, 3), count), limit + 1 - count)
+		if server != native.Null() && ! httpReadable(server, file) { return native.Null()}
+		let observed i64 = fileRead(file, native.PointerAdd(vmPointer(data, 3), count), limit + 1 - count)
 		if observed == 0 {
 			vmSet(data, 0, count)
 			return data
@@ -1611,7 +1745,7 @@ fn openMode(file i64) -> i64 {
 fn setFileMode(path i64, mode i64) -> i64 {
 	let name i64 = cString(path)
 	if name == native.Null() || mode < 0 || mode > 511 { return 1}
-	let file i64 = sys.Open(name, 2, 0)
+	let file i64 = fileOpen(name, 2, 0)
 	if file < 0 { return sys.ErrorKind(file)}
 	let kind i64 = openMode(file)
 	var status i64 = 0
@@ -1625,6 +1759,46 @@ fn setFileMode(path i64, mode i64) -> i64 {
 	return status
 }
 
+fn openReadableRegular(path i64, name i64) -> i64 {
+	let file i64 = fileOpen(name, 2, 0)
+	if file < 0 {
+		// A socket or a link fails to open: the kind says why.
+		let kind i64 = fileKind(path, false)
+		if kind > 1 { return-3}
+		return 0 - sys.ErrorKind(file)
+	}
+	let mode i64 = openMode(file)
+	var status i64 = 0
+	if mode < 0 { status = 0 - mode
+	} else if modeKind(mode) != 1 { status = 3
+	} else if mode & 292 == 0 { status = 4}
+	if status != 0 { sys.Close(file); return 0 - status}
+	return file
+}
+
+fn readRange(frame i64, path i64, offset i64, limitWord i64) -> bool {
+	let name i64 = cString(path)
+	if native.RawLess(offset, native.Null()) || native.RawLess(limitWord, native.Null()) ||
+	native.RawLess(native.Untag(1048576), limitWord) || name == native.Null() { return returnRead(frame, name, 1)}
+	let limit i64 = native.Tag(limitWord)
+	let file i64 = openReadableRegular(path, name)
+	if file < 0 { return returnRead(frame, name, 0 - file)}
+	let data i64 = vmNewArray(limit, 1)
+	var count i64 = 0
+	var status i64 = 0
+	let position i64 = sys.SeekTo(file, offset)
+	if position < 0 { status = sys.ErrorKind(position)}
+	for status == 0 && count < limit {
+		let n i64 = fileRead(file, native.PointerAdd(vmPointer(data, 3), count), limit - count)
+		if n == 0 { break}
+		if n > 0 { count = count + n
+		} else if ! sys.Interrupted(n) { status = sys.ErrorKind(n)}
+	}
+	if sys.Close(file) != 0 && status == 0 { status = 5}
+	vmSet(data, 0, count)
+	return returnRead(frame, data, status)
+}
+
 // readBounded reads (or digests) a regular file, never a symbolic link,
 // of at most limit bytes.
 fn readBounded(frame i64, path i64, limit i64, hash bool) -> bool {
@@ -1632,18 +1806,9 @@ fn readBounded(frame i64, path i64, limit i64, hash bool) -> bool {
 	if hash { most = 16777216}
 	let name i64 = cString(path)
 	if limit < 0 || limit > most || name == native.Null() { return returnRead(frame, name, 1)}
-	let file i64 = sys.Open(name, 2, 0)
-	if file < 0 {
-		// A socket or a link fails to open: the kind says why.
-		let kind i64 = fileKind(path, false)
-		if kind > 1 { return returnRead(frame, name, 3)}
-		return returnRead(frame, name, sys.ErrorKind(file))
-	}
-	let mode i64 = openMode(file)
+	let file i64 = openReadableRegular(path, name)
+	if file < 0 { return returnRead(frame, name, 0 - file)}
 	var status i64 = 0
-	if mode < 0 { status = 0 - mode
-	} else if modeKind(mode) != 1 { status = 3
-	} else if mode & 292 == 0 { status = 4}
 	let result i64 = newBuffer()
 	let chunk i64 = sys.Allocate(65536)
 	let state i64 = sys.Allocate(128)
@@ -1651,7 +1816,7 @@ fn readBounded(frame i64, path i64, limit i64, hash bool) -> bool {
 	var count i64 = 0
 	var reading bool = status == 0
 	for reading {
-		let observed i64 = sys.Read(file, chunk, 65536)
+		let observed i64 = fileRead(file, chunk, 65536)
 		if observed == 0 { reading = false
 		} else if observed < 0 {
 			if ! sys.Interrupted(observed) { status = sys.ErrorKind(observed); reading = false}
@@ -1682,7 +1847,7 @@ fn appendBytes(frame i64, path i64, at i64, count i64) -> bool {
 	if name == native.Null() { return true}
 	vmSet(frame, 1, 7)
 	if count > 1048576 { return true}
-	let file i64 = sys.Open(name, 4, 0)
+	let file i64 = fileOpen(name, 4, 0)
 	if file < 0 {
 		vmSet(frame, 1, sys.ErrorKind(file))
 		return true
@@ -1801,10 +1966,10 @@ fn writeAtomically(path i64, at i64, count i64) -> bool {
 // appendFile appends in one write, so concurrent writers keep their
 // lines whole; it creates the file when it is missing.
 fn appendFile(name i64, at i64, count i64) -> bool {
-	var file i64 = sys.Open(name, 7, 0)
+	var file i64 = fileOpen(name, 7, 0)
 	if sys.NotFound(file) {
-		file = sys.Open(name, 5, 420)
-		if file < 0 { file = sys.Open(name, 7, 0)}
+		file = fileOpen(name, 5, 420)
+		if file < 0 { file = fileOpen(name, 7, 0)}
 	}
 	if file < 0 { return false}
 	let written i64 = writeAll(file, at, count)
@@ -1843,7 +2008,7 @@ fn hostProcess(vm i64, host i64, entry i64, frame i64) -> bool {
 	if host == 60 { return returnPointer(frame, commandArguments(vm))}
 	if host == 61 {
 		if number < 0 || number > 1048576 { return returnFound(frame, native.Null(), vmNewArray(0, 1))}
-		return returnFound(frame, readStream(0, number), vmNewArray(0, 1))
+		return returnFound(frame, readStream(0, number, vmPointer(vm, 67)), vmNewArray(0, 1))
 	}
 	if host == 62 || host == 63 {
 		writeOut(vm, host - 61, value)
@@ -1862,12 +2027,21 @@ fn hostProcess(vm i64, host i64, entry i64, frame i64) -> bool {
 	}
 	if host == 66 { return returnStatus(frame, sys.Monotonic() / 1000000)}
 	if host == 67 {
-		watchBegin()
+		if vmPointer(vm, 67) == native.Null() { watchBegin()}
 		return returnTruth(frame, true)
 	}
-	if host == 68 { return returnTruth(frame, watchWait(number))}
+	if host == 68 {
+		let server i64 = vmPointer(vm, 67)
+		if server != native.Null() {
+			var delay i64 = number
+			if delay < 0 { delay = 0}
+			if delay > 1000 { delay = 1000}
+			return returnTruth(frame, waitHTTP(server, native.Untag(delay)) && observeHTTPShutdown(server) == 0)
+		}
+		return returnTruth(frame, watchWait(number))
+	}
 	if host == 69 {
-		watchEnd()
+		if vmPointer(vm, 67) == native.Null() { watchEnd()}
 		return true
 	}
 	if host == 70 { return returnTruth(frame, launcherGrants(vm, value))}
@@ -1885,6 +2059,10 @@ fn hostProcess(vm i64, host i64, entry i64, frame i64) -> bool {
 	if host == 74 { return returnPointer(frame, textWith(vmConcat(textOf("{\"peakRSSBytes\":"), vmDecimal(sys.PeakMemory())), "}\n"))}
 	if host == 75 { return returnTruth(frame, false)}
 	if host == 76 {
+		let server i64 = vmPointer(hostState(vm), 26)
+		if server != native.Null() && vmGet(server, 4) != 0 {
+			return returnTruth(frame, waitHTTP(server, vmWord(frame, 1)))
+		}
 		let duration i64 = vmGet(frame, 1)
 		if duration < 0 { return returnTruth(frame, false)}
 		sys.SleepMicros(duration * 1000)
@@ -1917,7 +2095,7 @@ fn standardSource(module i64) -> i64 {
 	return standardSourceNamed(module, "module.ev")
 }
 
-fn standardSourceNamed(module i64, name any) -> i64 {
+fn standardSourceNamed(module i64, name text) -> i64 {
 	let directory i64 = pathDirectory(lookupExecutable())
 	let leaf i64 = pathWith(module, name)
 	var data i64 = readFile(pathJoin(pathWith(directory, "src/stdlib"), leaf), 16777216)
@@ -1973,7 +2151,7 @@ fn ownedArtifact(directory i64, file i64, leaf i64) -> bool {
 	if sys.Stat(file, stat) != 0 { return false}
 	let size i64 = vmGet(stat, 1)
 	if size > 16777216 { return false}
-	let data i64 = readStream(file, size)
+	let data i64 = readStream(file, size, native.Null())
 	if data == native.Null() { return false}
 	let owner i64 = vmConcat(textWith(stamp, ":"), hexDigest(vmPointer(data, 3), vmLength(data)))
 	let found i64 = vmNewText(4096)
@@ -1986,19 +2164,21 @@ fn ownedArtifact(directory i64, file i64, leaf i64) -> bool {
 // directory is not the build's, or 130 after an interrupt.
 fn publishArtifact(payload i64, output i64) -> i64 {
 	let length i64 = vmLength(payload)
-	if length < 4 || length > 16777164 || ! textStarts(payload, "ABF3") { return 2}
+	if length < 20 || length > 16777164 || ! textStarts(payload, "ABF3") { return 2}
 	let data i64 = vmNewArray(length + 52, 1)
 	let at i64 = vmPointer(data, 3)
 	sys.Copy(at, "EVADNEYB", 8)
 	native.StoreU16(native.PointerAdd(at, 8), 3)
-	native.StoreU16(native.PointerAdd(at, 10), 11)
+	var abi i64 = 11
+	if textByte(payload, 8) == 2 { abi = 12}
+	native.StoreU16(native.PointerAdd(at, 10), abi)
 	native.StoreU64(native.PointerAdd(at, 12), length)
 	sys.SHA256(textAt(payload), length, native.PointerAdd(at, 20))
 	sys.Copy(native.PointerAdd(at, 52), textAt(payload), length)
 	let leaf i64 = pathLeaf(output)
 	if vmLength(leaf) < 4 || ! (vmTextIs(textPart(leaf, vmLength(leaf) - 4, vmLength(leaf)), ".evb")) || cString(leaf) == native.Null() { return 2}
 	sys.MakeDirectory("build", 493)
-	let directory i64 = sys.Open("build", 3, 0)
+	let directory i64 = fileOpen("build", 3, 0)
 	if directory < 0 { return 3}
 	watchBegin()
 	let status i64 = publishWaiting(directory, leaf, data)
@@ -2057,7 +2237,7 @@ fn publishCommit(directory i64, temporary i64, name i64, replacing bool) -> i64 
 	}
 	if ! watchWait(0) { return 130}
 	// The directory may have been replaced while the file was written.
-	let current i64 = sys.Open("build", 3, 0)
+	let current i64 = fileOpen("build", 3, 0)
 	if current < 0 { return 2}
 	let before i64 = directoryStamp(directory)
 	let after i64 = directoryStamp(current)
@@ -2275,7 +2455,8 @@ fn requestPath(value i64) -> i64 {
 fn requestStream(mode i64, limit i64) -> bool {
 	if mode < 0 || mode > 2 { return false}
 	if mode != 2 { return limit == 0}
-	return limit >= 0 && limit <= 1048576
+	// 1 MiB, and room for std.http to receive a response's headers with it.
+	return limit >= 0 && limit <= 1114144
 }
 // variableName is the text before the first "=".
 fn variableName(value i64) -> i64 { return textPart(value, 0, vmScan(textAt(value), 0, vmLength(value), 61))}
@@ -2321,7 +2502,7 @@ fn startRequest(vm i64, entry i64, frame i64, input i64, blocked i64) -> i64 {
 	let arguments i64 = cStrings(cString(fieldWord(vm, entry, frame, 0, "Executable")), fieldWord(vm, entry, frame, 0, "Args"))
 	let environment i64 = cStrings(native.Null(), fieldWord(vm, entry, frame, 0, "Environment"))
 	let directory i64 = cString(fieldWord(vm, entry, frame, 0, "Directory"))
-	let poll i64 = sys.Allocate(16)
+	let poll i64 = sys.Allocate(24)
 	let child i64 = startChild(arguments, environment, directory, input, fieldNumber(vm, entry, frame, 0, "Stdout"),
 	fieldNumber(vm, entry, frame, 0, "Stderr"), blocked, poll, 0)
 	if child == native.Null() { sys.Free(poll)
@@ -2355,12 +2536,25 @@ fn runRequest(vm i64, entry i64, frame i64, controlled bool) -> bool {
 	if ! mayStart(vm, vmPointer(frame, 1)) { return returnProcess(frame, native.Null(), 0, 1)}
 	if ! requestValid(vm, entry, frame) { return returnProcess(frame, native.Null(), 0, 0)}
 	var input i64 =-1
-	if controlled {
-		if dataLength(frame, 2) > 1048576 { return returnProcess(frame, native.Null(), 0, 0)}
-		if dataLength(frame, 2) > 0 {
-			input = inputFile(dataAt(entry, frame, 2), dataLength(frame, 2))
-			if input < 0 { return returnProcess(frame, native.Null(), 0, 2)}
+	var writer i64 =-1
+	var count i64 = 0
+	var sent i64 = 0
+	var bytes i64 = native.Null()
+	if controlled { count = dataLength(frame, 2)}
+	if count > 1048576 { return returnProcess(frame, native.Null(), 0, 0)}
+	if count > 0 {
+		let ends i64 = sys.Allocate(16)
+		if sys.Pipe(ends) != 0 { sys.Free(ends); return returnProcess(frame, native.Null(), 0, 2)}
+		input = vmGet(ends, 0)
+		writer = vmGet(ends, 1)
+		sys.Free(ends)
+		if ! sys.PreparePipeWriter(writer) {
+			sys.Close(input)
+			sys.Close(writer)
+			return returnProcess(frame, native.Null(), 0, 2)
 		}
+		bytes = sys.Allocate(count)
+		sys.Copy(bytes, dataAt(entry, frame, 2), count)
 	}
 	let before i64 = sys.BlockSignals(stopSignals())
 	let child i64 = startRequest(vm, entry, frame, input, before)
@@ -2369,6 +2563,7 @@ fn runRequest(vm i64, entry i64, frame i64, controlled bool) -> bool {
 	if child == native.Null() { outcome = 2}
 	for outcome == 0 {
 		let left i64 = vmGet(child, 7) + vmGet(child, 8) - milliseconds()
+		if httpRecoveryExpired(vmPointer(vm, 67)) { outcome = 8}
 		if interrupted() { outcome = 7}
 		if outcome == 0 && controlled { outcome = askCancelled(vm, entry, frame)}
 		if outcome == 0 && left <= 0 { outcome = 5}
@@ -2383,9 +2578,24 @@ fn runRequest(vm i64, entry i64, frame i64, controlled bool) -> bool {
 		if outcome == 0 {
 			var delay i64 = left
 			if delay > 20 { delay = 20}
-			outcome = pollOutcome(pollChild(child, delay))
+			if writer < 0 { outcome = pollOutcome(pollChild(child, delay))
+			} else {
+				let poll i64 = vmPointer(child, 3)
+				sys.SetPollOutput(poll, 2, writer)
+				let ready i64 = sys.Poll(poll, 3, delay)
+				if ready < 0 && ! sys.Interrupted(ready) { outcome = 7}
+				if ready > 0 { outcome = pollOutcome(readChild(child))}
+				if ready > 0 && outcome == 0 && sys.PollReady(poll, 2) {
+					let written i64 = sys.Write(writer, native.PointerAdd(bytes, sent), count - sent)
+					if written > 0 { sent += written}
+					if written == - 32 || sent == count { sys.Close(writer); writer =-1
+					} else if written <= 0 && ! sys.WouldBlock(written) && ! sys.Interrupted(written) { outcome = 7}
+				}
+			}
 		}
 	}
+	if writer >= 0 { sys.Close(writer)}
+	sys.Free(bytes)
 	var status i64 = 0
 	if outcome == 3 { status = vmGet(child, 9)}
 	if outcome == 4 { status = vmGet(child, 10)}
@@ -2416,6 +2626,438 @@ fn askCancelled(vm i64, entry i64, frame i64) -> i64 {
 	}
 	if cancelled { return 8}
 	return 0
+}
+
+// Detached job transport. Six words (limits, vector lengths, payload size,
+// protocol version), then NUL-terminated folder, cwd, executable and vectors.
+fn jobString(buffer i64, value i64) {
+	bufferAdd(buffer, textAt(value), vmLength(value))
+	bufferByte(buffer, 0)
+}
+
+fn receiveExactly(fd i64, at i64, length i64) -> bool {
+	var offset i64 = 0
+	for offset < length {
+		let n i64 = fileRead(fd, native.PointerAdd(at, offset), length - offset)
+		if n > 0 { offset += n
+		} else if ! sys.Interrupted(n) { return false}
+	}
+	return true
+}
+
+// Remove trailing slashes so O_NOFOLLOW also covers the final component.
+fn jobFolder(path i64) -> i64 {
+	var end i64 = vmLength(path)
+	for end > 1 && textByte(path, end - 1) == 47 { end = end - 1}
+	return textPart(path, 0, end)
+}
+
+fn launchDetached(vm i64, entry i64, frame i64) -> i64 {
+	if ! mayStart(vm, vmPointer(frame, 1)) { return 2}
+	let folder i64 = jobFolder(vmPointer(frame, 2))
+	let limit i64 = vmGet(frame, 3)
+	let maximum i64 = vmGet(frame, 4)
+	if ! requestValid(vm, entry, frame) || requestPath(vmPointer(frame, 2)) < 0 || limit < 1 || limit > 86400000 || maximum < 0 { return 1}
+	let header i64 = sys.Allocate(48)
+	vmSet(header, 0, limit)
+	vmSet(header, 1, maximum)
+	let payload i64 = newBuffer()
+	jobString(payload, folder)
+	jobString(payload, fieldWord(vm, entry, frame, 0, "Directory"))
+	jobString(payload, fieldWord(vm, entry, frame, 0, "Executable"))
+	for var vector = 0; vector < 2; vector ++ {
+		var values i64 = fieldWord(vm, entry, frame, 0, "Args")
+		if vector == 1 { values = fieldWord(vm, entry, frame, 0, "Environment")}
+		vmSet(header, vector + 2, vmLength(values))
+		for var i = 0; i < vmLength(values); i ++ { jobString(payload, arrayAt(values, i))}
+	}
+	vmSet(header, 4, vmGet(payload, 0))
+	vmSet(header, 5, 1)
+	let ends i64 = sys.Allocate(32)
+	var answer i64 = 4
+	if sys.Pipe(ends) == 0 {
+		if sys.Pipe(native.PointerAdd(ends, 16)) == 0 {
+			let args i64 = sys.Allocate(24)
+			vmSetPointer(args, 0, cString(runningExecutable()))
+			native.StoreWord(native.PointerAdd(args, 8), "--job-supervisor")
+			let env i64 = sys.Allocate(16)
+			native.StoreWord(env, "EV_CAPABILITIES=process.exec")
+			let pid i64 = sys.SpawnSupervisor(args, env, vmGet(ends, 0), vmGet(ends, 3), vmPointer(hostState(vm), 27))
+			sys.Free(args)
+			sys.Free(env)
+			sys.Close(vmGet(ends, 0))
+			sys.Close(vmGet(ends, 3))
+			let writer i64 = vmGet(ends, 1)
+			let server i64 = vmPointer(vm, 67)
+			if pid > 0 && server != native.Null() {
+				if sys.PreparePipeWriter(writer) && sendWorkerBytes(server, writer, header, 48) {
+					sendWorkerBytes(server, writer, vmPointer(payload, 2), vmGet(payload, 0))
+				}
+			} else if pid > 0 && sys.SuppressPipeSignal(writer) && sys.JobPipeIO(writer, header, 48, true) == 48 {
+				sys.JobPipeIO(writer, vmPointer(payload, 2), vmGet(payload, 0), true)
+			}
+			sys.Close(writer)
+			if pid > 0 && server != native.Null() {
+				if readWorkerReply(server, vmGet(ends, 2), header, 8) { answer = vmGet(header, 0)}
+				// The launcher forks the detached owner before the acknowledgement.
+				// Reap only the launcher; a published job has its own lifetime.
+				if httpRecoveryExpired(server) { sys.Kill(pid, 9)}
+				sys.Wait(pid, true, header)
+			} else if pid > 0 {
+				sys.WaitJobChild(pid, header)
+				if sys.JobPipeIO(vmGet(ends, 2), header, 8, false) == 8 { answer = vmGet(header, 0)}
+			}
+			sys.Close(vmGet(ends, 2))
+		} else { sys.Close(vmGet(ends, 0)); sys.Close(vmGet(ends, 1))}
+	}
+	sys.Free(ends)
+	sys.Free(header)
+	freeBuffer(payload)
+	return answer
+}
+
+fn jobAck(status i64) -> i64 {
+	let message i64 = sys.Allocate(8)
+	vmSet(message, 0, status)
+	sys.JobPipeIO(1, message, 8, true)
+	sys.Close(1)
+	sys.Free(message)
+	return status
+}
+
+fn jobFileSize(fd i64, facts i64) -> i64 {
+	if fd < 0 || sys.Stat(fd, facts) < 0 { return 0}
+	return vmGet(facts, 1)
+}
+
+fn jobDirectorySize(dir i64, facts i64) -> i64 {
+	let out i64 = sys.OpenAt(dir, "stdout", 2, 0)
+	let err i64 = sys.OpenAt(dir, "stderr", 2, 0)
+	let total i64 = jobFileSize(out, facts) + jobFileSize(err, facts)
+	sys.Close(out)
+	sys.Close(err)
+	return total
+}
+
+// All persisted fields are integers. One bounded read from an open regular file.
+fn jobRead(fd i64) -> i64 {
+	let facts i64 = sys.Allocate(80)
+	let size i64 = jobFileSize(fd, facts)
+	let regular bool = modeKind(vmGet(facts, 0)) == 1
+	sys.Free(facts)
+	if ! regular || size <= 0 || size > 2048 { return native.Null()}
+	let content i64 = vmNewText(size)
+	if ! receiveExactly(fd, textAt(content), size) { return native.Null()}
+	return content
+}
+
+fn jobNumber(record i64, key text) -> i64 {
+	let part i64 = jsonMember(record, textOf(key))
+	let number i64 = sys.Allocate(8)
+	var value i64 =-1
+	if parseInteger(part, number) { value = vmGet(number, 0)}
+	sys.Free(number)
+	return value
+}
+
+fn jobJSON(record i64, key text, value i64) -> i64 {
+	return vmConcat(textWith(record, key), vmDecimal(value))
+}
+
+fn signalJob(pid i64, birth i64, zombie bool, signal i64) -> bool {
+	if birth <= 0 || sys.ProcessBirth(pid, zombie) != birth { return false}
+	let group bool = sys.Kill(0 - pid, signal) == 0
+	// Always target the live leader on forced termination, even if it
+	// changes group again between the group signal and getpgid.
+	if signal == 9 || ! group || sys.GroupOf(pid) != pid {
+		if sys.ProcessBirth(pid, false) == birth { return sys.Kill(pid, signal) == 0 || group}
+	}
+	return group
+}
+
+// The reserved file is already the final size. Overwrite its JSON plus
+// whitespace in place, flush, then publish with one directory-relative rename.
+fn jobResult(dir i64, reserved i64, state i64, code i64, signal i64, started i64, size i64) -> bool {
+	sys.RemoveIn(dir, cString(textOf(".reserve")))
+	var json i64 = jobJSON(textOf("{"), "\"state\":", state)
+	json = jobJSON(json, ",\"exitCode\":", code)
+	json = jobJSON(json, ",\"signal\":", signal)
+	json = jobJSON(json, ",\"startedAt\":", started)
+	json = jobJSON(json, ",\"endedAt\":", sys.UnixMS())
+	json = textWith(jobJSON(json, ",\"outputBytes\":", size), "}")
+	let page i64 = sys.Allocate(512)
+	for var i = 0; i < 512; i ++ { native.StoreU8(native.PointerAdd(page, i), 32)}
+	sys.Copy(page, textAt(json), vmLength(json))
+	let written bool = sys.Rewind(reserved) == 0 && writeAll(reserved, page, 512) == 512 && sys.Flush(reserved)
+	sys.Free(page)
+	let published bool = written && sys.RenameIn(dir, cString(textOf(".result")), cString(textOf("result.json")), false) == 0
+	if published { sys.RemoveIn(dir, cString(textOf(".stop"))); sys.Flush(dir)}
+	return published
+}
+
+fn superviseJob(folder i64, dir i64, meta i64, control i64, pid i64, birth i64, started i64, deadline i64, maximum i64, out i64, err i64, reserved i64) -> bool {
+	let queue i64 = sys.EventQueue()
+	let watching bool = queue >= 0 && sys.WatchJob(queue, dir,-4, 99) && sys.WatchJob(queue, out,-4, 7) &&
+	sys.WatchJob(queue, control,-4, 7) && sys.WatchJob(queue, err,-4, 7) && sys.WatchJob(queue, pid,-5, 2147483648)
+	if watching { sys.WatchJob(queue, 0,-9, 4)}
+	let facts i64 = sys.Allocate(80)
+	sys.Stat(dir, facts)
+	let device i64 = vmGet(facts, 3)
+	let inode i64 = vmGet(facts, 4)
+	sys.Stat(meta, facts)
+	let metaInode i64 = vmGet(facts, 4)
+	var state i64 = 0
+	var forceAt i64 = 0
+	var size i64 = 0
+	var done bool = false
+	for ! done {
+		let now i64 = sys.Monotonic() / 1000000
+		size = jobFileSize(out, facts) + jobFileSize(err, facts)
+		let alive bool = !sys.ChildEnded(pid)
+		let members bool = !alive && sys.GroupHasChildren(pid)
+		let room i64 = sys.JobDiskRoom(dir)
+		var limitState i64 = 0
+		if size > maximum { limitState = 6
+		} else if room <= 0 || sys.StatPath(folder, false, facts) < 0 || vmGet(facts, 3) != device || vmGet(facts, 4) != inode ||
+		sys.StatIn(dir, "job.json", facts) < 0 || vmGet(facts, 3) != device || vmGet(facts, 4) != metaInode { limitState = 7
+		} else if(alive || members) && now >= deadline { limitState = 5}
+		if limitState != 0 {
+			if state != 4 { state = limitState}
+			forceAt = now
+		} else if ! alive && ! members { done = true
+		} else if sys.Rewind(control) == 0 && receiveExactly(control, facts, 8) && vmGet(facts, 0) > 0 {
+			forceAt = vmGet(facts, 0)
+			if state == 0 && (!sys.ChildEnded(pid) || sys.GroupHasChildren(pid)) {
+				if signalJob(pid, birth, true, 15) { state = 4}
+			}
+		}
+		if ! done && state != 0 && (state != 4 || now >= forceAt) {
+			signalJob(pid, birth, true, 9)
+			done = true
+		}
+		if ! done {
+			var delay i64 = deadline - now
+			if state == 4 && forceAt - now < delay { delay = forceAt - now}
+			if room < 67108864 && delay > 500 { delay = 500}
+			if ! watching || members { if delay > 100 { delay = 100}}
+			if delay > 0 {
+				if watching {
+					let event i64 = sys.WaitJobEvent(queue, delay)
+					if event == out || event == err {
+						var pause i64 = deadline - sys.Monotonic() / 1000000
+						if pause > 100 { pause = 100}
+						if pause > 0 { sys.SleepMicros(pause * 1000)}
+					}
+				} else { sys.SleepMicros(delay * 1000)}
+			}
+		}
+	}
+	if ! sys.WaitJobChild(pid, facts) { sys.Close(queue); sys.Free(facts); return false}
+	let code i64 = vmGet(facts, 0)
+	let signal i64 = vmGet(facts, 1)
+	if state == 0 { state = 2; if signal != 0 { state = 3}}
+	size = jobFileSize(out, facts) + jobFileSize(err, facts)
+	jobResult(dir, reserved, state, code, signal, started, size)
+	sys.Close(queue)
+	sys.Free(facts)
+	return true
+}
+
+// job.json is published with its lock already held. pid and birth
+// identify the leader; supervisor is the lock owner and startedAt is Unix
+// milliseconds. The job inherits only its three configured streams.
+// No signal follows Wait: the unreaped leader pins the group number.
+fn jobSupervisor() -> i64 {
+	let configured i64 = sys.Getenv("EV_CAPABILITIES")
+	if configured == native.Null() || ! sys.SameString(configured, "process.exec") { return 2}
+	let facts i64 = sys.Allocate(80)
+	if sys.Stat(0, facts) != 0 || vmGet(facts, 0) & 61440 != 4096 || sys.Stat(1, facts) != 0 || vmGet(facts, 0) & 61440 != 4096 { return 2}
+	let forked i64 = sys.DetachOwner()
+	if forked > 0 { return 0}
+	if forked < 0 || sys.ChangeDirectory(cString(textOf("/"))) != 0 || ! sys.SuppressPipeSignal(1) { return 4}
+	let h i64 = sys.Allocate(48)
+	if sys.JobPipeIO(0, h, 48, false) != 48 || vmGet(h, 5) != 1 { return 4}
+	let length i64 = vmGet(h, 4)
+	let argc i64 = vmGet(h, 2)
+	let envc i64 = vmGet(h, 3)
+	if length <= 0 || length > 69634 || argc < 0 || argc > 256 || envc < 0 || envc > 256 { return 4}
+	let data i64 = sys.Allocate(length)
+	if sys.JobPipeIO(0, data, length, false) != length { return 4}
+	sys.Close(0)
+	let fields i64 = sys.Allocate((argc + envc + 5) * 8)
+	var offset i64 = 0
+	for var i = 0; i < argc + envc + 3; i ++ {
+		let at i64 = native.PointerAdd(data, offset)
+		let end i64 = sys.Find(at, 0, length - offset)
+		if end == native.Null() { return 4}
+		var slot i64 = i
+		if i >= 3 + argc { slot ++}
+		vmSetPointer(fields, slot, at)
+		offset += sys.Length(at) + 1
+	}
+	if offset != length { return 4}
+	let folder i64 = vmPointer(fields, 0)
+	let made i64 = sys.MakeDirectory(folder, 448)
+	if made == - 17 { return jobAck(3)}
+	if made != 0 { return jobAck(4)}
+	let dir i64 = fileOpen(folder, 3, 0)
+	if dir < 0 { sys.Remove(folder); return jobAck(4)}
+	let meta i64 = sys.OpenAt(dir, ".job", 5, 384)
+	let control i64 = sys.OpenAt(dir, ".stop", 8, 384)
+	let spare i64 = sys.OpenAt(dir, ".reserve", 5, 384)
+	let reserved i64 = sys.OpenAt(dir, ".result", 5, 384)
+	let out i64 = sys.OpenAt(dir, "stdout", 5, 384)
+	let err i64 = sys.OpenAt(dir, "stderr", 5, 384)
+	let gate i64 = sys.Allocate(32)
+	var pid i64 = 0
+	if control >= 0 && writeAll(control, sys.Allocate(8), 8) == 8 && meta >= 0 && reserved >= 0 && out >= 0 && err >= 0 && sys.JobLock(meta, true) == 0 &&
+	spare >= 0 && writeAll(spare, sys.Allocate(65536), 65536) == 65536 && sys.Flush(spare) &&
+	writeAll(reserved, sys.Allocate(512), 512) == 512 && sys.Flush(reserved) {
+		pid = sys.ForkJob(native.PointerAdd(fields, 16), native.PointerAdd(fields, (argc + 4) * 8), vmPointer(fields, 1), out, err, gate)
+	}
+	sys.Close(spare)
+	if pid > 0 {
+		let started i64 = sys.UnixMS()
+		let deadline i64 = sys.Monotonic() / 1000000 + vmGet(h, 0)
+		let birth i64 = sys.ProcessBirth(pid, true)
+		var json i64 = jobJSON(textOf("{"), "\"pid\":", pid)
+		json = jobJSON(json, ",\"birth\":", birth)
+		json = jobJSON(json, ",\"supervisor\":", sys.SupervisorPID())
+		json = textWith(jobJSON(json, ",\"startedAt\":", started), "}")
+		let published bool = birth > 0 && writeAll(meta, textAt(json), vmLength(json)) == vmLength(json) && sys.Flush(meta) &&
+		sys.RenameIn(dir, cString(textOf(".job")), cString(textOf("job.json")), false) == 0 && sys.Flush(dir)
+		if sys.ReleaseJob(gate, published) {
+			jobAck(0)
+			superviseJob(folder, dir, meta, control, pid, birth, started, deadline, vmGet(h, 1), out, err, reserved)
+			return 0
+		}
+		if birth > 0 { signalJob(pid, birth, true, 9)}
+		if ! sys.WaitJobChild(pid, facts) && published { return jobAck(4)}
+		sys.RemoveIn(dir, cString(textOf("job.json")))
+	}
+	sys.RemoveIn(dir, cString(textOf(".reserve")))
+	sys.RemoveIn(dir, cString(textOf(".stop")))
+	sys.RemoveIn(dir, cString(textOf(".job")))
+	sys.RemoveIn(dir, cString(textOf(".result")))
+	sys.RemoveIn(dir, cString(textOf("stdout")))
+	sys.RemoveIn(dir, cString(textOf("stderr")))
+	sys.Remove(folder)
+	return jobAck(4)
+}
+
+fn readJobResult(dir i64, report i64) -> bool {
+	let file i64 = sys.OpenAt(dir, "result.json", 2, 0)
+	if file < 0 { return false}
+	let record i64 = jobRead(file)
+	sys.Close(file)
+	let state i64 = jobNumber(record, "state")
+	if state < 2 || state > 7 { return false}
+	vmSet(report, 0, state)
+	vmSet(report, 1, jobNumber(record, "exitCode"))
+	vmSet(report, 2, jobNumber(record, "signal"))
+	vmSet(report, 3, jobNumber(record, "startedAt"))
+	vmSet(report, 4, jobNumber(record, "endedAt"))
+	vmSet(report, 5, jobNumber(record, "outputBytes"))
+	return true
+}
+
+// The mailbox stores the earliest requested force deadline. Each writer
+// opens its own file description; its short lock never affects CheckJob.
+fn requestJobStop(dir i64, forceAt i64) -> bool {
+	let fd i64 = sys.OpenAt(dir, ".stop", 9, 0)
+	if fd < 0 { return false}
+	let word i64 = sys.Allocate(8)
+	let until i64 = sys.Monotonic() / 1000000 + 1000
+	var locked i64 = sys.TryLock(fd)
+	for sys.WouldBlock(locked) && sys.Monotonic() / 1000000 < until && ! httpRecoveryExpired(native.GlobalLoad(12)) {
+		sys.SleepMicros(1000)
+		locked = sys.TryLock(fd)
+	}
+	var sent bool = locked == 0 && receiveExactly(fd, word, 8)
+	if sent && (vmGet(word, 0) == 0 || forceAt < vmGet(word, 0)) {
+		vmSet(word, 0, forceAt)
+		sent = sys.Rewind(fd) == 0 && writeAll(fd, word, 8) == 8
+	}
+	sys.Free(word)
+	sys.Close(fd)
+	return sent
+}
+
+// Without an owner, register for exit status before signalling a matching
+// leader. Losing it before the first signal gives Lost, even if descendants
+// are still present. Each signal repeats the identity check.
+fn stopWithoutOwner(dir i64, pid i64, birth i64, started i64, forceAt i64, report i64) {
+	let queue i64 = sys.EventQueue()
+	let watching bool = queue >= 0 && sys.WatchJob(queue, pid,-5, 2214592512) && sys.ProcessBirth(pid, false) == birth
+	let delivered bool = signalJob(pid, birth, false, 15)
+	for delivered && sys.ProcessBirth(pid, false) == birth && sys.Monotonic() / 1000000 < forceAt && ! httpRecoveryExpired(native.GlobalLoad(12)) { sys.SleepMicros(10000)}
+	if delivered && sys.ProcessBirth(pid, false) == birth { signalJob(pid, birth, false, 9)}
+	for delivered && sys.ProcessBirth(pid, false) == birth && sys.Monotonic() / 1000000 < forceAt + 2000 && ! httpRecoveryExpired(native.GlobalLoad(12)) { sys.SleepMicros(10000)}
+	if sys.ProcessBirth(pid, false) != birth {
+		vmSet(report, 0, 7)
+		var status i64 = sys.ZombieStatus(pid, birth)
+		if status < 0 && watching { status = sys.JobExitEvent(queue, pid)}
+		if delivered || status >= 0 {
+			var state i64 = 4
+			if ! delivered { state = 2; if status & 127 != 0 { state = 3}}
+			if status < 0 { status = 0}
+			let reserved i64 = sys.OpenAt(dir, ".result", 10, 0)
+			if reserved >= 0 {
+				if sys.TryLock(reserved) == 0 && ! readJobResult(dir, report) {
+					let facts i64 = sys.Allocate(80)
+					jobResult(dir, reserved, state, status >> 8 & 255, status & 127, started, jobDirectorySize(dir, facts))
+					sys.Free(facts)
+				}
+				sys.Close(reserved)
+			}
+		}
+		readJobResult(dir, report)
+	}
+	sys.Close(queue)
+}
+
+fn observeJobRecord(dir i64, meta i64, grace i64, report i64) -> bool {
+	let record i64 = jobRead(meta)
+	let pid i64 = jobNumber(record, "pid")
+	let birth i64 = jobNumber(record, "birth")
+	let owner i64 = jobNumber(record, "supervisor")
+	let started i64 = jobNumber(record, "startedAt")
+	if pid <= 1 || owner <= 1 || birth <= 0 || started <= 0 { return false}
+	if readJobResult(dir, report) { return true}
+	var lock i64 = sys.JobLock(meta, false)
+	let now i64 = sys.Monotonic() / 1000000
+	// Saturate only a force time outside the runner's numeric range.
+	var forceAt i64 = 1 << 60
+	if grace < forceAt - now { forceAt = now + grace}
+	if lock == owner && grace >= 0 && requestJobStop(dir, forceAt) {
+		for lock == owner && sys.Monotonic() / 1000000 < forceAt + 2000 && ! httpRecoveryExpired(native.GlobalLoad(12)) {
+			sys.SleepMicros(10000)
+			lock = sys.JobLock(meta, false)
+		}
+	}
+	if readJobResult(dir, report) { return true}
+	let facts i64 = sys.Allocate(80)
+	vmSet(report, 3, started)
+	vmSet(report, 5, jobDirectorySize(dir, facts))
+	sys.Free(facts)
+	vmSet(report, 0, 7)
+	if lock == owner { vmSet(report, 0, 1)
+	} else if lock == 0 && sys.ProcessBirth(pid, false) == birth {
+		vmSet(report, 0, 1)
+		if grace >= 0 { stopWithoutOwner(dir, pid, birth, started, forceAt, report)}
+	}
+	return true
+}
+
+fn observeDetached(path i64, grace i64, report i64) -> bool {
+	if requestPath(path) < 0 { return false}
+	let dir i64 = fileOpen(cString(jobFolder(path)), 3, 0)
+	if dir < 0 { return false}
+	let meta i64 = sys.OpenAt(dir, "job.json", 2, 0)
+	var valid bool = false
+	if meta >= 0 { valid = observeJobRecord(dir, meta, grace, report); sys.Close(meta)}
+	sys.Close(dir)
+	return valid
 }
 
 // Jobs are the requests raw.ProcessStart runs beside the program.
@@ -2483,7 +3125,7 @@ fn advanceJob(vm i64, host i64, frame i64) -> bool {
 	if host == 85 { outcome = 8}
 	var waiting bool = outcome == 0
 	for waiting {
-		outcome = advanceChild(child, delay)
+		if httpRecoveryExpired(vmPointer(vm, 67)) { outcome = 8} else { outcome = advanceChild(child, delay)}
 		waiting = outcome == 0 && host == 84
 	}
 	let elapsed i64 = milliseconds() - vmGet(child, 7)
@@ -2545,6 +3187,20 @@ fn endJob(state i64, handle i64, outcome i64) -> i64 {
 
 // stopJobs stops the jobs a run leaves behind.
 fn stopJobs(state i64) {
+	for vmPointer(state, 27) != native.Null() { releaseFileLock(state, vmGet(vmPointer(state, 27), 1))}
+	if vmGet(state, 29) != 0 {
+		let databases i64 = vmPointer(state, 10)
+		for var index = 0; index < listCount(databases); index ++ {
+			let worker i64 = listAt(databases, index)
+			if worker != native.Null() {
+				stopNativeWorker(worker)
+				sys.Free(worker)
+				listSet(databases, index, native.Null())
+			}
+		}
+	}
+	let loaded i64 = vmPointer(state, 16)
+	for var index = 2; index < listCount(loaded); index += 3 { stopNativeWorker(listAt(loaded, index))}
 	let jobs i64 = vmPointer(state, 4)
 	for var handle = 1; handle <= listCount(jobs); handle ++ {
 		let child i64 = listAt(jobs, handle - 1)
@@ -2563,7 +3219,11 @@ fn hostOutside(vm i64, host i64, entry i64, frame i64) -> bool {
 	if host <= 85 { return advanceJob(vm, host, frame)}
 	if host == 86 { return runFilter(vm, entry, frame)}
 	if host == 87 {
-		if ! tokenGrants(vm, vmPointer(frame, 2), "network") { return returnStatus(frame, 2)}
+		if vmGet(entry, 1) != 4 && vmGet(entry, 1) != 5 {
+			vmFail(vm, "raw.HTTPTransport changed; rebuild this program with this ev")
+			return false
+		}
+		if ! tokenGrants(vm, vmPointer(frame, 3), "network") { return returnStatus(frame, 2)}
 		return returnStatus(frame, serveHTTP(vm, entry, frame))
 	}
 	if host == 88 { return foreignInvoke(vm, entry, frame)}
@@ -2620,7 +3280,7 @@ fn runFilter(vm i64, entry i64, frame i64) -> bool {
 		sys.Close(input)
 		if child != native.Null() {
 			limitChild(child, timeout, vmGet(frame, 4), vmGet(frame, 5))
-			outcome = superviseFilter(child)
+			outcome = superviseFilter(vm, child)
 			if outcome > 2 { stopChild(child)}
 			if outcome == 0 { setField(type, result, "Output", bufferText(vmPointer(child, 1)))}
 			setField(type, result, "Diagnostic", bufferText(vmPointer(child, 2)))
@@ -2631,8 +3291,9 @@ fn runFilter(vm i64, entry i64, frame i64) -> bool {
 	setField(type, result, "Outcome", native.Untag(outcome))
 	return returnPointer(frame, result)
 }
-fn superviseFilter(child i64) -> i64 {
+fn superviseFilter(vm i64, child i64) -> i64 {
 	for {
+		if httpRecoveryExpired(vmPointer(vm, 67)) { return 3}
 		if milliseconds() - vmGet(child, 7) >= vmGet(child, 8) { return 3}
 		if streamsClosed(child) {
 			let reaped i64 = reapChild(child, false)
@@ -2650,38 +3311,16 @@ fn superviseFilter(child i64) -> i64 {
 	return 2
 }
 
-// HTTP. The transport serves one request at a time until SIGINT or
-// SIGTERM, which stays blocked: the program still writes its last record.
-
-fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
-	let address i64 = fieldWord(vm, entry, frame, 0, "Address")
-	let most i64 = fieldNumber(vm, entry, frame, 0, "MaxRequestBytes")
-	let parts i64 = textSplit(address, 58)
-	if vmLength(parts) != 2 { return 2}
-	let number i64 = sys.Allocate(8)
-	var port i64 = 0
-	if parseInteger(arrayAt(parts, 1), number) { port = vmGet(number, 0)}
-	sys.Free(number)
-	let host i64 = cString(arrayAt(parts, 0))
-	if port <= 0 || port > 65535 || host == native.Null() { return 2}
-	let socket i64 = sys.Listen(host, port)
-	if socket < 0 { return 0 - socket}
-	sys.BlockSignals(16386)
-	let poll i64 = sys.Allocate(8)
-	sys.SetPoll(poll, 0, socket)
-	for sys.PendingSignals() & 16386 == 0 {
-		if sys.Poll(poll, 1, 50) > 0 {
-			let client i64 = sys.Accept(socket)
-			if client >= 0 {
-				serveClient(vm, entry, frame, client, most)
-				sys.Close(client)
-			}
-		}
-	}
-	sys.Free(poll)
-	sys.Close(socket)
-	return 0
-}
+// HTTP. A connection is twenty-six kept words: file, state (reading,
+// answering, writing, waiting, discarding, handshaking or ending), input, output, read start, header end,
+// body length, error status, bytes sent, whether the request was HEAD,
+// header bytes checked, the Next and stream-State root handles, the next
+// WaitMS, wait deadline, whether the request was HTTP/1.0, the Next
+// descriptor, maximum part bytes, last accepted write time, discard
+// total deadline, discarded byte count, whether discard is needed and the
+// discard idle deadline, SSL, TLS poll interest and the state after TLS shutdown.
+// Heap references live only in the
+// registered roots; this raw block is never assumed to be traced.
 
 // headerEnd is the position after a request's blank line, or -1.
 fn headerEnd(at i64, count i64) -> i64 {
@@ -2690,96 +3329,1051 @@ fn headerEnd(at i64, count i64) -> i64 {
 	}
 	return-1
 }
-// contentLength reads the header's Content-Length, 0 without one.
-fn contentLength(header i64) -> i64 {
-	var at i64 = textFind(header, textOf("Content-Length:"), 0)
-	if at < 0 { return 0}
-	at = at + 15
-	for at < vmLength(header) && textByte(header, at) == 32 { at = at + 1}
+
+fn lineEnd(at i64, from i64, end i64) -> i64 {
+	for var index = from; index + 1 < end; index ++ {
+		if native.LoadU8(native.PointerAdd(at, index)) == 13 && native.LoadU8(native.PointerAdd(at, index + 1)) == 10 { return index}
+	}
+	return-1
+}
+
+fn badHeaderFraming(at i64, from i64, count i64) -> bool {
+	for var index = from; index < count; index ++ {
+		let value i64 = native.LoadU8(native.PointerAdd(at, index))
+		if value == 10 { if index == 0 || native.LoadU8(native.PointerAdd(at, index - 1)) != 13 { return true}}
+		if value == 13 && index + 1 < count { if native.LoadU8(native.PointerAdd(at, index + 1)) != 10 { return true}}
+	}
+	return false
+}
+
+fn lowerHTTP(value i64) -> i64 {
+	if value >= 65 && value <= 90 { return value + 32}
+	return value
+}
+
+fn rawHeaderEqual(at i64, count i64, wanted text) -> bool {
+	if count != sys.Length(wanted) { return false}
+	for var index = 0; index < count; index ++ {
+		if lowerHTTP(native.LoadU8(native.PointerAdd(at, index))) != lowerHTTP(native.LoadU8(native.PointerAdd(wanted, index))) { return false}
+	}
+	return true
+}
+
+fn httpToken(value i64) -> bool {
+	if value >= 48 && value <= 57 || value >= 65 && value <= 90 || value >= 97 && value <= 122 { return true}
+	return value == 33 || value == 35 || value == 36 || value == 37 || value == 38 || value == 39 ||
+	value == 42 || value == 43 || value == 45 || value == 46 || value == 94 || value == 95 || value == 96 || value == 124 || value == 126
+}
+
+// decimalHeader returns -1 for malformed syntax and caps a valid large
+// value so arithmetic cannot overflow.
+fn decimalHeader(at i64, from i64, to i64) -> i64 {
+	if from >= to { return-1}
+	var value i64 = 0
+	for var index = from; index < to; index ++ {
+		let digit i64 = native.LoadU8(native.PointerAdd(at, index))
+		if digit < 48 || digit > 57 { return-1}
+		if value <= 1000000000 { value = value * 10 + digit - 48}
+		if value > 1000000000 { value = 1000000001}
+	}
+	return value
+}
+
+fn trimHeaderLeft(at i64, from i64, to i64) -> i64 {
+	var start i64 = from
+	for start < to && (native.LoadU8(native.PointerAdd(at, start)) == 32 || native.LoadU8(native.PointerAdd(at, start)) == 9) { start = start + 1}
+	return start
+}
+
+fn trimHeaderRight(at i64, from i64, to i64) -> i64 {
+	var end i64 = to
+	for end > from && (native.LoadU8(native.PointerAdd(at, end - 1)) == 32 || native.LoadU8(native.PointerAdd(at, end - 1)) == 9) { end = end - 1}
+	return end
+}
+
+fn parseRequestHeader(connection i64, most i64) -> i64 {
+	let input i64 = vmPointer(connection, 2)
+	let memory i64 = vmPointer(input, 2)
+	let end i64 = headerEnd(memory, vmGet(input, 0))
+	vmSet(connection, 5, end)
+	let firstLine i64 = lineEnd(memory, 0, end)
+	if firstLine < 0 { vmSet(connection, 7, 400); return 0}
+	var firstSpace i64 =-1
+	var secondSpace i64 =-1
+	for var index = 0; index < firstLine; index ++ {
+		if native.LoadU8(native.PointerAdd(memory, index)) == 32 {
+			if firstSpace < 0 { firstSpace = index
+			} else if secondSpace < 0 { secondSpace = index
+			} else { vmSet(connection, 7, 400); return 0}
+		}
+	}
+	if firstSpace <= 0 || secondSpace <= firstSpace + 1 || secondSpace + 1 >= firstLine { vmSet(connection, 7, 400); return 0}
+	for var index = 0; index < firstSpace; index ++ {
+		if ! httpToken(native.LoadU8(native.PointerAdd(memory, index))) { vmSet(connection, 7, 400); return 0}
+	}
+	let targetStart i64 = firstSpace + 1
+	if native.LoadU8(native.PointerAdd(memory, targetStart)) != 47 &&
+	!(secondSpace - targetStart == 1 && native.LoadU8(native.PointerAdd(memory, targetStart)) == 42) { vmSet(connection, 7, 400); return 0}
+	let versionStart i64 = secondSpace + 1
+	if firstLine - versionStart != 8 || ! sys.Equal(native.PointerAdd(memory, versionStart), "HTTP/1.1", 8) {
+		if firstLine - versionStart != 8 || ! sys.Equal(native.PointerAdd(memory, versionStart), "HTTP/1.0", 8) { vmSet(connection, 7, 400); return 0}
+		vmSet(connection, 15, 1)
+	}
+	if rawHeaderEqual(memory, firstSpace, "HEAD") { vmSet(connection, 9, 1)}
 	var length i64 = 0
-	for at < vmLength(header) && textByte(header, at) >= 48 && textByte(header, at) <= 57 && length < 1000000000 {
-		length = length * 10 + textByte(header, at) - 48
-		at = at + 1
+	var sawLength bool = false
+	var conflicting bool = false
+	var transfer bool = false
+	var at i64 = firstLine + 2
+	for at < end - 2 {
+		let line i64 = lineEnd(memory, at, end)
+		if line <= at { vmSet(connection, 7, 400); return 0}
+		var colon i64 =-1
+		for var index = at; index < line; index ++ {
+			let value i64 = native.LoadU8(native.PointerAdd(memory, index))
+			if colon < 0 && value == 58 { colon = index
+			} else if colon < 0 && ! httpToken(value) { vmSet(connection, 7, 400); return 0
+			} else if colon >= 0 && value != 9 && (value < 32 || value == 127) { vmSet(connection, 7, 400); return 0}
+		}
+		if colon <= at { vmSet(connection, 7, 400); return 0}
+		let valueStart i64 = trimHeaderLeft(memory, colon + 1, line)
+		let valueEnd i64 = trimHeaderRight(memory, valueStart, line)
+		if rawHeaderEqual(native.PointerAdd(memory, at), colon - at, "Transfer-Encoding") { transfer = true}
+		if rawHeaderEqual(native.PointerAdd(memory, at), colon - at, "Content-Length") {
+			var part i64 = valueStart
+			for part <= valueEnd {
+				var comma i64 = part
+				for comma < valueEnd && native.LoadU8(native.PointerAdd(memory, comma)) != 44 { comma = comma + 1}
+				let start i64 = trimHeaderLeft(memory, part, comma)
+				let finish i64 = trimHeaderRight(memory, start, comma)
+				let observed i64 = decimalHeader(memory, start, finish)
+				if observed < 0 { vmSet(connection, 7, 400); return 0}
+				if sawLength && observed != length { conflicting = true}
+				if ! sawLength { length = observed; sawLength = true}
+				if comma == valueEnd { part = valueEnd + 1} else { part = comma + 1}
+			}
+		}
+		at = line + 2
 	}
-	return length
+	vmSet(connection, 6, length)
+	if transfer { vmSet(connection, 7, 501)
+	} else if conflicting { vmSet(connection, 7, 400)
+	} else if length > most { vmSet(connection, 7, 413)}
+	return 0
 }
 
-fn serveClient(vm i64, entry i64, frame i64, client i64, most i64) {
-	let capacity i64 = most + 8193
-	let memory i64 = sys.Allocate(capacity)
+// TLS is a raw server block: the two library handles, SSL_CTX, followed by
+// documented OpenSSL-API function addresses. Dynamic calls here are all to
+// fixed-arity functions; in particular SSL_CTX_ctrl takes four arguments.
+fn tlsNumber(tls i64, slot i64, count i64, a i64, b i64, c i64, d i64, e i64) -> i64 {
+	return sys.InvokeNumber(vmPointer(tls, slot), count, a, b, c, d, e)
+}
+fn tlsPointer(tls i64, slot i64, count i64, a i64, b i64, c i64, d i64, e i64) -> i64 {
+	return sys.Invoke(vmPointer(tls, slot), count, a, b, c, d, e)
+}
+fn tlsVoid(tls i64, slot i64, count i64, a i64, b i64, c i64, d i64, e i64) {
+	sys.Invoke(vmPointer(tls, slot), count, a, b, c, d, e)
+}
+
+fn tlsSymbol(tls i64, slot i64, library i64, name text) -> bool {
+	let symbol i64 = sys.Symbol(library, name)
+	vmSetPointer(tls, slot, symbol)
+	return symbol != native.Null()
+}
+
+fn freeHTTPServerTLS(tls i64) {
+	if tls != native.Null() {
+		if vmPointer(tls, 2) != native.Null() && vmPointer(tls, 5) != native.Null() {
+			tlsVoid(tls, 5, 1, vmPointer(tls, 2), native.Null(), native.Null(), native.Null(), native.Null())
+		}
+		if vmPointer(tls, 0) != native.Null() { sys.CloseLibrary(vmPointer(tls, 0))}
+		if vmPointer(tls, 1) != native.Null() { sys.CloseLibrary(vmPointer(tls, 1))}
+		sys.Free(vmPointer(tls, 25))
+		sys.Free(tls)
+	}
+}
+
+// newHTTPServerTLS returns Null and outcome 1 when LibreSSL is unavailable,
+// or outcome 2 when the configured certificate and key are invalid.
+fn newHTTPServerTLS(certificate i64, key i64, outcome i64) -> i64 {
+	vmSet(outcome, 0, 1)
+	let tls i64 = sys.Allocate(26 * 8)
+	if tls == native.Null() { return native.Null()}
+	vmSetPointer(tls, 1, sys.Library("/usr/lib/libcrypto.46.dylib"))
+	vmSetPointer(tls, 0, sys.Library("/usr/lib/libssl.48.dylib"))
+	if vmPointer(tls, 0) == native.Null() || vmPointer(tls, 1) == native.Null() { freeHTTPServerTLS(tls); return native.Null()}
+	var complete bool = true
+	complete = tlsSymbol(tls, 3, vmPointer(tls, 0), "TLS_server_method") && complete
+	complete = tlsSymbol(tls, 4, vmPointer(tls, 0), "SSL_CTX_new") && complete
+	complete = tlsSymbol(tls, 5, vmPointer(tls, 0), "SSL_CTX_free") && complete
+	complete = tlsSymbol(tls, 6, vmPointer(tls, 0), "SSL_CTX_ctrl") && complete
+	complete = tlsSymbol(tls, 7, vmPointer(tls, 0), "SSL_CTX_use_certificate_chain_file") && complete
+	complete = tlsSymbol(tls, 8, vmPointer(tls, 0), "SSL_CTX_use_PrivateKey_file") && complete
+	complete = tlsSymbol(tls, 9, vmPointer(tls, 0), "SSL_CTX_check_private_key") && complete
+	complete = tlsSymbol(tls, 10, vmPointer(tls, 0), "SSL_CTX_set_default_passwd_cb") && complete
+	complete = tlsSymbol(tls, 11, vmPointer(tls, 0), "SSL_CTX_set_default_passwd_cb_userdata") && complete
+	complete = tlsSymbol(tls, 12, vmPointer(tls, 1), "PEM_def_callback") && complete
+	complete = tlsSymbol(tls, 13, vmPointer(tls, 0), "SSL_new") && complete
+	complete = tlsSymbol(tls, 14, vmPointer(tls, 0), "SSL_free") && complete
+	complete = tlsSymbol(tls, 15, vmPointer(tls, 0), "SSL_set_fd") && complete
+	complete = tlsSymbol(tls, 16, vmPointer(tls, 0), "SSL_accept") && complete
+	complete = tlsSymbol(tls, 17, vmPointer(tls, 0), "SSL_read") && complete
+	complete = tlsSymbol(tls, 18, vmPointer(tls, 0), "SSL_write") && complete
+	complete = tlsSymbol(tls, 19, vmPointer(tls, 0), "SSL_shutdown") && complete
+	complete = tlsSymbol(tls, 20, vmPointer(tls, 0), "SSL_get_error") && complete
+	complete = tlsSymbol(tls, 21, vmPointer(tls, 0), "SSL_pending") && complete
+	complete = tlsSymbol(tls, 22, vmPointer(tls, 1), "ERR_clear_error") && complete
+	complete = tlsSymbol(tls, 23, vmPointer(tls, 0), "SSL_CTX_set_min_proto_version") && complete
+	complete = tlsSymbol(tls, 24, vmPointer(tls, 0), "SSL_CTX_set_cipher_list") && complete
+	if ! complete { freeHTTPServerTLS(tls); return native.Null()}
+	clearTLSError(tls)
+	let method i64 = tlsPointer(tls, 3, 0, native.Null(), native.Null(), native.Null(), native.Null(), native.Null())
+	clearTLSError(tls)
+	vmSetPointer(tls, 2, tlsPointer(tls, 4, 1, method, native.Null(), native.Null(), native.Null(), native.Null()))
+	if vmPointer(tls, 2) == native.Null() { freeHTTPServerTLS(tls); return native.Null()}
+	// Partial writes and a moving buffer make every non-blocking retry legal.
+	clearTLSError(tls)
+	let modes i64 = tlsNumber(tls, 6, 4, vmPointer(tls, 2), native.Untag(33), native.Untag(3), native.Null(), native.Null())
+	// Disable tickets and the server session cache: this small server has no
+	// external cache and must not retain one allocation per handshake.
+	// LibreSSL 3.3 names the other option SSL_OP_NO_CLIENT_RENEGOTIATION.
+	clearTLSError(tls)
+	let options i64 = tlsNumber(tls, 6, 4, vmPointer(tls, 2), native.Untag(32), native.Untag(147456), native.Null(), native.Null())
+	clearTLSError(tls)
+	tlsNumber(tls, 6, 4, vmPointer(tls, 2), native.Untag(44), native.Null(), native.Null(), native.Null())
+	clearTLSError(tls)
+	let cacheMode i64 = tlsNumber(tls, 6, 4, vmPointer(tls, 2), native.Untag(45), native.Null(), native.Null(), native.Null())
+	clearTLSError(tls)
+	let minimum i64 = tlsNumber(tls, 23, 2, vmPointer(tls, 2), native.Untag(771), native.Null(), native.Null(), native.Null())
+	let cipherList i64 = cString(textOf("ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:DHE+CHACHA20"))
+	clearTLSError(tls)
+	let ciphers i64 = tlsNumber(tls, 24, 2, vmPointer(tls, 2), cipherList, native.Null(), native.Null(), native.Null())
+	if modes & 3 != 3 || options & 147456 != 147456 || cacheMode != 0 || minimum != 1 || ciphers != 1 {
+		freeHTTPServerTLS(tls); return native.Null()
+	}
+	// PEM_def_callback with non-null empty userdata returns no password and
+	// never consults the terminal.
+	clearTLSError(tls)
+	tlsVoid(tls, 10, 2, vmPointer(tls, 2), vmPointer(tls, 12), native.Null(), native.Null(), native.Null())
+	vmSetPointer(tls, 25, sys.Allocate(1))
+	if vmPointer(tls, 25) == native.Null() { freeHTTPServerTLS(tls); return native.Null()}
+	clearTLSError(tls)
+	tlsVoid(tls, 11, 2, vmPointer(tls, 2), vmPointer(tls, 25), native.Null(), native.Null(), native.Null())
+	vmSet(outcome, 0, 2)
+	let certificatePath i64 = cString(certificate)
+	clearTLSError(tls)
+	if certificatePath == native.Null() || tlsNumber(tls, 7, 2, vmPointer(tls, 2), certificatePath, native.Null(), native.Null(), native.Null()) != 1 {
+		freeHTTPServerTLS(tls); return native.Null()
+	}
+	let keyPath i64 = cString(key)
+	clearTLSError(tls)
+	if keyPath == native.Null() || tlsNumber(tls, 8, 3, vmPointer(tls, 2), keyPath, native.Untag(1), native.Null(), native.Null()) != 1 ||
+	! tlsPrivateKeyMatches(tls) {
+		freeHTTPServerTLS(tls); return native.Null()
+	}
+	vmSet(outcome, 0, 0)
+	return tls
+}
+
+fn tlsPrivateKeyMatches(tls i64) -> bool {
+	clearTLSError(tls)
+	return tlsNumber(tls, 9, 1, vmPointer(tls, 2), native.Null(), native.Null(), native.Null(), native.Null()) == 1
+}
+
+fn clearTLSError(tls i64) { tlsVoid(tls, 22, 0, native.Null(), native.Null(), native.Null(), native.Null(), native.Null())}
+
+// tlsError records the precise poll direction LibreSSL requested.
+fn tlsError(tls i64, connection i64, result i64) -> i64 {
+	let error i64 = tlsNumber(tls, 20, 2, vmPointer(connection, 23), native.Untag(result), native.Null(), native.Null(), native.Null())
+	if error == 2 { vmSet(connection, 24, 1); return-35}
+	if error == 3 { vmSet(connection, 24, 4); return-35}
+	vmSet(connection, 24, 0)
+	if error == 6 || error == 5 && result == 0 { return 0}
+	return-1
+}
+
+fn transportHandshake(tls i64, connection i64) -> bool {
+	clearTLSError(tls)
+	let result i64 = tlsNumber(tls, 16, 1, vmPointer(connection, 23), native.Null(), native.Null(), native.Null(), native.Null())
+	if result == 1 { vmSet(connection, 24, 0); vmSet(connection, 1, 0); return true}
+	return tlsError(tls, connection, result) == - 35
+}
+
+fn transportRead(tls i64, connection i64, at i64, count i64) -> i64 {
+	if tls == native.Null() || vmGet(connection, 1) == 4 { return sys.Receive(vmGet(connection, 0), at, count)}
+	clearTLSError(tls)
+	let result i64 = tlsNumber(tls, 17, 3, vmPointer(connection, 23), at, native.Untag(count), native.Null(), native.Null())
+	if result > 0 { vmSet(connection, 24, 0); return result}
+	return tlsError(tls, connection, result)
+}
+
+fn transportWrite(tls i64, connection i64, at i64, count i64) -> i64 {
+	if tls == native.Null() { return sys.Send(vmGet(connection, 0), at, count)}
+	clearTLSError(tls)
+	let result i64 = tlsNumber(tls, 18, 3, vmPointer(connection, 23), at, native.Untag(count), native.Null(), native.Null())
+	if result > 0 { vmSet(connection, 24, 0); return result}
+	// Nothing was accepted and no direction asked for: the client is gone.
+	if tlsError(tls, connection, result) == - 35 { return-35}
+	return-1
+}
+
+fn transportPending(tls i64, connection i64) -> bool {
+	return tls != native.Null() && vmPointer(connection, 23) != native.Null() &&
+	tlsNumber(tls, 21, 1, vmPointer(connection, 23), native.Null(), native.Null(), native.Null(), native.Null()) > 0
+}
+
+// transportEndSending returns 1 after close_notify is sent, 0 to retry, and
+// -1 on failure. Plain sockets have nothing to negotiate here.
+fn transportEndSending(tls i64, connection i64) -> i64 {
+	if tls == native.Null() { return 1}
+	clearTLSError(tls)
+	let result i64 = tlsNumber(tls, 19, 1, vmPointer(connection, 23), native.Null(), native.Null(), native.Null(), native.Null())
+	if result >= 0 { vmSet(connection, 24, 0); return 1}
+	if tlsError(tls, connection, result) == - 35 { return 0}
+	return-1
+}
+
+fn transportClose(tls i64, connection i64) {
+	if tls != native.Null() && vmPointer(connection, 23) != native.Null() {
+		tlsVoid(tls, 14, 1, vmPointer(connection, 23), native.Null(), native.Null(), native.Null(), native.Null())
+		vmSetPointer(connection, 23, native.Null())
+	}
+	sys.Close(vmGet(connection, 0))
+}
+
+fn transportRetry(tls i64, connection i64, result i64) -> bool {
+	if tls == native.Null() { return sys.WouldBlock(result)}
+	return result < 0 && vmGet(connection, 24) != 0
+}
+
+fn newHTTPConnection(tls i64, file i64) -> i64 {
+	var words i64 = 23
+	if tls != native.Null() { words = 26}
+	let connection i64 = sys.Allocate(words * 8)
+	if connection == native.Null() { return connection}
+	let input i64 = newBuffer()
+	if input == native.Null() { sys.Free(connection); return native.Null()}
+	vmSet(connection, 0, file)
+	vmSet(connection, 1, 0)
+	vmSetPointer(connection, 2, input)
+	vmSet(connection, 4, milliseconds())
+	vmSet(connection, 5,-1)
+	if tls != native.Null() {
+		clearTLSError(tls)
+		let ssl i64 = tlsPointer(tls, 13, 1, vmPointer(tls, 2), native.Null(), native.Null(), native.Null(), native.Null())
+		clearTLSError(tls)
+		if ssl == native.Null() || tlsNumber(tls, 15, 2, ssl, native.Untag(file), native.Null(), native.Null(), native.Null()) != 1 {
+			if ssl != native.Null() { tlsVoid(tls, 14, 1, ssl, native.Null(), native.Null(), native.Null(), native.Null())}
+			freeBuffer(input)
+			sys.Free(connection)
+			return native.Null()
+		}
+		vmSetPointer(connection, 23, ssl)
+		vmSet(connection, 24, 1)
+		vmSet(connection, 1, 5)
+	}
+	return connection
+}
+
+fn dropHTTPStream(vm i64, connection i64) {
+	vmDropHeld(vm, vmGet(connection, 11))
+	vmDropHeld(vm, vmGet(connection, 12))
+	vmSet(connection, 11, 0)
+	vmSet(connection, 12, 0)
+}
+
+fn freeHTTPConnection(vm i64, tls i64, connection i64) {
+	if connection != native.Null() {
+		dropHTTPStream(vm, connection)
+		transportClose(tls, connection)
+		freeBuffer(vmPointer(connection, 2))
+		freeBuffer(vmPointer(connection, 3))
+		sys.Free(connection)
+	}
+}
+
+fn removeHTTPConnection(vm i64, tls i64, connections i64, index i64) {
+	freeHTTPConnection(vm, tls, listAt(connections, index))
+	let last i64 = listCount(connections) - 1
+	if index != last { listSet(connections, index, listAt(connections, last))}
+	vmSet(connections, 0, last)
+}
+
+fn inspectHTTPConnection(connection i64, most i64) -> i64 {
+	let input i64 = vmPointer(connection, 2)
+	let count i64 = vmGet(input, 0)
+	let memory i64 = vmPointer(input, 2)
+	if vmGet(connection, 5) < 0 {
+		let end i64 = headerEnd(memory, count)
+		var checkedTo i64 = count
+		if end >= 0 { checkedTo = end}
+		if badHeaderFraming(memory, vmGet(connection, 10), checkedTo) {
+			vmSet(connection, 7, 400); vmSet(connection, 1, 1); return 0
+		}
+		var checked i64 = checkedTo
+		if end < 0 && checked > 0 && native.LoadU8(native.PointerAdd(memory, checked - 1)) == 13 { checked = checked - 1}
+		vmSet(connection, 10, checked)
+		if end < 0 {
+			if count > 8192 { vmSet(connection, 7, 431); vmSet(connection, 1, 1)}
+			return 0
+		}
+		if end > 8192 { vmSet(connection, 5, end); vmSet(connection, 7, 431); vmSet(connection, 1, 1); return 0}
+		parseRequestHeader(connection, most)
+		if vmGet(connection, 7) != 0 { vmSet(connection, 1, 1); return 0}
+	}
+	if count >= vmGet(connection, 5) + vmGet(connection, 6) { vmSet(connection, 1, 1)}
+	return 0
+}
+
+// Accepted-client reads, writes, end-of-sending and close go only through
+// transportRead, transportWrite, transportEndSending and transportClose.
+fn readHTTPConnection(tls i64, connection i64, most i64) -> bool {
+	let scratch i64 = sys.Allocate(65536)
+	if scratch == native.Null() { return false}
+	var open bool = true
+	// One 64 KiB receive bounds a connection's work in this event-loop turn. This
+	// applies while reading a request, waiting on a stream, and discarding an
+	// early request alike, so an always-readable peer cannot monopolize Serve.
+	let observed i64 = transportRead(tls, connection, scratch, 65536)
+	if observed > 0 {
+		if vmGet(connection, 1) == 0 {
+			bufferAdd(vmPointer(connection, 2), scratch, observed)
+			inspectHTTPConnection(connection, most)
+		} else if vmGet(connection, 1) == 4 {
+			vmSet(connection, 20, vmGet(connection, 20) + observed)
+			vmSet(connection, 22, streamDeadline(milliseconds(), 1000))
+			if vmGet(connection, 20) >= 67108864 { open = false}
+		}
+	} else if observed == 0 {
+		// For a stream, EOF means the peer has left. Ordinary responses are
+		// deliberately allowed to finish after the peer half-closes its writes.
+		open = false
+	} else if ! transportRetry(tls, connection, observed) { open = false}
+	sys.Free(scratch)
+	return open
+}
+
+fn errorHTTPResponse(connection i64, status i64) {
+	var body text = `{"error":"bad_request"}`
+	if status == 504 { body = `{"error":"deadline"}`}
+	if status == 413 { body = `{"error":"request_too_large"}`}
+	if status == 431 { body = `{"error":"headers_too_large"}`}
+	if status == 501 { body = `{"error":"transfer_encoding"}`}
+	let reply i64 = newBuffer()
+	bufferWith(reply, "HTTP/1.1 ")
+	bufferValue(reply, vmDecimal(status))
+	bufferWith(reply, " Evadney\r\nContent-Type: application/json\r\nContent-Length: ")
+	bufferValue(reply, vmDecimal(sys.Length(body)))
+	bufferWith(reply, "\r\nConnection: close\r\n\r\n")
+	if vmGet(connection, 9) == 0 { bufferWith(reply, body)}
+	// Parser answers can precede an arbitrarily large request tail. Complete
+	// the answer, half-close our sending side, then drain within fixed limits.
+	vmSet(connection, 21, 1)
+	vmSetPointer(connection, 3, reply)
+	vmSet(connection, 18, milliseconds())
+	vmSet(connection, 1, 2)
+}
+
+fn bufferHex(buffer i64, value i64) {
+	let digits i64 = sys.Allocate(16)
+	var at i64 = 16
+	var rest i64 = value
+	if rest == 0 {
+		at = at - 1
+		native.StoreU8(native.PointerAdd(digits, at), 48)
+	}
+	for rest > 0 {
+		at = at - 1
+		var digit i64 = rest - rest / 16 * 16
+		if digit < 10 { digit = digit + 48} else { digit = digit + 87}
+		native.StoreU8(native.PointerAdd(digits, at), digit)
+		rest = rest / 16
+	}
+	bufferAdd(buffer, native.PointerAdd(digits, at), 16 - at)
+	sys.Free(digits)
+}
+
+fn bufferHTTPPart(connection i64, output i64, body i64) -> i64 {
+	if vmLength(body) == 0 { return 0}
+	if vmGet(connection, 15) != 0 {
+		bufferAdd(output, bytesAt(body), vmLength(body))
+		return 0
+	}
+	bufferHex(output, vmLength(body))
+	bufferWith(output, "\r\n")
+	bufferAdd(output, bytesAt(body), vmLength(body))
+	bufferWith(output, "\r\n")
+	return 0
+}
+
+fn requestHeaders(memory i64, end i64) -> i64 {
+	let firstLine i64 = lineEnd(memory, 0, end)
 	var count i64 = 0
-	var body i64 =-1
-	var observed i64 = 1
-	for body < 0 && observed > 0 && count < capacity {
-		observed = sys.Receive(client, native.PointerAdd(memory, count), capacity - count)
-		if observed > 0 {
-			count = count + observed
-			body = headerEnd(memory, count)
-		}
+	var at i64 = firstLine + 2
+	for at < end - 2 { count = count + 1; at = lineEnd(memory, at, end) + 2}
+	let headers i64 = vmNewArray(count, 8)
+	at = firstLine + 2
+	for var index = 0; index < count; index ++ {
+		let line i64 = lineEnd(memory, at, end)
+		var colon i64 = at
+		for colon < line && native.LoadU8(native.PointerAdd(memory, colon)) != 58 { colon = colon + 1}
+		let valueStart i64 = trimHeaderLeft(memory, colon + 1, line)
+		let valueEnd i64 = trimHeaderRight(memory, valueStart, line)
+		let header i64 = vmObject(4, 24)
+		vmSetPointer(header, 1, vmTextFrom(native.PointerAdd(memory, at), colon - at))
+		vmSetPointer(header, 2, vmTextFrom(native.PointerAdd(memory, valueStart), valueEnd - valueStart))
+		vmSetPointer(vmPointer(headers, 3), index, header)
+		at = line + 2
 	}
-	if body >= 0 {
-		let length i64 = contentLength(vmTextFrom(memory, body))
-		var status i64 = 0
-		if length > most { status = 1}
-		for status == 0 && count < body + length {
-			observed = sys.Receive(client, native.PointerAdd(memory, count), capacity - count)
-			if observed <= 0 { status = 1} else { count = count + observed}
-		}
-		var size i64 = count - body
-		if size > most { size = most; status = 1}
-		answerClient(vm, entry, frame, client, memory, native.PointerAdd(memory, body), size, status)
-	}
-	sys.Free(memory)
+	return headers
 }
 
-fn answerClient(vm i64, entry i64, frame i64, client i64, memory i64, body i64, size i64, status i64) {
+fn answerHTTPConnection(vm i64, entry i64, frame i64, connection i64, most i64) -> i64 {
+	let status i64 = vmGet(connection, 7)
+	if status != 0 { errorHTTPResponse(connection, status); return 0}
+	let input i64 = vmPointer(connection, 2)
+	let memory i64 = vmPointer(input, 2)
+	let end i64 = vmGet(connection, 5)
+	let firstLine i64 = lineEnd(memory, 0, end)
+	var firstSpace i64 = 0
+	for firstSpace < firstLine && native.LoadU8(native.PointerAdd(memory, firstSpace)) != 32 { firstSpace = firstSpace + 1}
+	var secondSpace i64 = firstSpace + 1
+	for secondSpace < firstLine && native.LoadU8(native.PointerAdd(memory, secondSpace)) != 32 { secondSpace = secondSpace + 1}
+	let targetStart i64 = firstSpace + 1
+	var question i64 = targetStart
+	for question < secondSpace && native.LoadU8(native.PointerAdd(memory, question)) != 63 { question = question + 1}
 	let descriptor i64 = describedBy(vm, argumentCode(entry, 1))
 	let type i64 = callbackType(vm, descriptor, 0)
 	let request i64 = newRecord(type)
-	var method i64 = textOf("OTHER")
-	if size + native.Tag(body) - native.Tag(memory) >= 5 {
-		if sys.Equal(memory, "GET ", 4) { method = textOf("GET")}
-		if sys.Equal(memory, "POST ", 5) { method = textOf("POST")}
-	}
 	let state i64 = hostState(vm)
 	vmSet(state, 15, vmGet(state, 15) + 1)
-	setField(type, request, "Method", method)
-	setField(type, request, "Body", bytesFrom(body, size))
+	setField(type, request, "Method", vmTextFrom(memory, firstSpace))
+	setField(type, request, "Path", vmTextFrom(native.PointerAdd(memory, targetStart), question - targetStart))
+	if question < secondSpace { setField(type, request, "Query", vmTextFrom(native.PointerAdd(memory, question + 1), secondSpace - question - 1))
+	} else { setField(type, request, "Query", textOf(""))}
+	setField(type, request, "Headers", requestHeaders(memory, end))
+	setField(type, request, "Body", bytesFrom(native.PointerAdd(memory, end), vmGet(connection, 6)))
 	setField(type, request, "Handle", native.Untag(vmGet(state, 15)))
-	setField(type, request, "ReadStatus", native.Untag(status))
 	let answer i64 = sys.Allocate(8)
 	var code i64 = 500
 	var content i64 = native.Null()
-	if vmCallback(vm, descriptor, vmPointer(frame, 1), request, answer) {
+	var contentType i64 = native.Null()
+	var headers i64 = native.Null()
+	var next i64 = native.Null()
+	if httpCallback(vm, descriptor, vmPointer(frame, 1), request, answer) {
 		let response i64 = vmPointer(answer, 0)
 		let reply i64 = callbackType(vm, descriptor, 1)
 		if response != native.Null() {
 			code = vmGet(response, fieldPlace(reply, "Status"))
 			content = vmPointer(response, fieldPlace(reply, "Body"))
+			contentType = vmPointer(response, fieldPlace(reply, "ContentType"))
+			headers = vmPointer(response, fieldPlace(reply, "Headers"))
+			next = vmPointer(response, fieldPlace(reply, "Next"))
 		}
+	} else if vmGet(vmPointer(state, 26), 6) != 0 {
+		sys.Free(answer)
+		errorHTTPResponse(connection, 504)
+		return 0
 	} else { nameCallbackFailure(vm, "HTTP transport")}
 	sys.Free(answer)
-	if code == 500 && content == native.Null() { content = textBytes(textOf("{\"error\":\"handler\"}"))}
+	var fallback bool = code == 500 && content == native.Null()
 	let reply i64 = newBuffer()
 	bufferWith(reply, "HTTP/1.1 ")
 	bufferValue(reply, vmDecimal(code))
-	bufferWith(reply, " Evadney\r\nContent-Type: application/json\r\nContent-Length: ")
-	bufferValue(reply, vmDecimal(vmLength(content)))
-	bufferWith(reply, "\r\nConnection: close\r\n\r\n")
-	bufferAdd(reply, bytesAt(content), vmLength(content))
-	var sent i64 = 0
-	var written i64 = 1
-	for sent < vmGet(reply, 0) && written > 0 {
-		written = sys.Send(client, native.PointerAdd(vmPointer(reply, 2), sent), vmGet(reply, 0) - sent)
-		if written > 0 { sent = sent + written}
+	bufferWith(reply, " Evadney\r\nContent-Type: ")
+	if fallback || contentType == native.Null() { bufferWith(reply, "application/json")
+	} else { bufferAdd(reply, textAt(contentType), vmLength(contentType))}
+	for var index = 0; index < vmLength(headers); index ++ {
+		let header i64 = arrayAt(headers, index)
+		bufferWith(reply, "\r\n")
+		bufferAdd(reply, textAt(vmPointer(header, 1)), vmLength(vmPointer(header, 1)))
+		bufferWith(reply, ": ")
+		bufferAdd(reply, textAt(vmPointer(header, 2)), vmLength(vmPointer(header, 2)))
 	}
-	freeBuffer(reply)
+	var size i64 = vmLength(content)
+	if fallback { size = 19}
+	let streamHeaders bool = next != native.Null()
+	let streaming bool = streamHeaders && vmGet(connection, 9) == 0
+	if streamHeaders {
+		if vmGet(connection, 15) == 0 { bufferWith(reply, "\r\nTransfer-Encoding: chunked")}
+		bufferWith(reply, "\r\nConnection: close\r\n\r\n")
+	} else {
+		bufferWith(reply, "\r\nContent-Length: ")
+		bufferValue(reply, vmDecimal(size))
+		bufferWith(reply, "\r\nConnection: close\r\n\r\n")
+	}
+	if vmGet(connection, 9) == 0 && ! streamHeaders {
+		if fallback { bufferWith(reply, `{"error":"handler"}`)
+		} else { bufferAdd(reply, bytesAt(content), vmLength(content))}
+	}
+	if streaming {
+		bufferHTTPPart(connection, reply, content)
+		vmSet(connection, 11, vmHold(vm, next))
+		vmSet(connection, 16, native.Tag(describedBy(vm, argumentCode(entry, 2))))
+		vmSet(connection, 17, most)
+	}
+	vmSetPointer(connection, 3, reply)
+	vmSet(connection, 18, milliseconds())
+	vmSet(connection, 1, 2)
+	return 0
+}
+
+fn streamDeadline(now i64, wait i64) -> i64 {
+	if wait > 2305843009213693951 - now { return 2305843009213693951}
+	return now + wait
+}
+
+// Timeouts arrive as full VM i64 words. Clamp before tagging them for runner arithmetic.
+fn httpMilliseconds(word i64) -> i64 {
+	if native.RawLess(native.Untag(2305843009213693951), word) { return 2305843009213693951}
+	return native.Tag(word)
+}
+
+// A Serve frame holds its listener, handler and shutdown budgets, shutdown deadline,
+// current callback deadline, and enclosing server. A blocked signal stays pending.
+fn startHTTPDrain(server i64, now i64) {
+	vmSet(server, 3, streamDeadline(now, vmGet(server, 2)))
+	if vmGet(server, 0) >= 0 { sys.Close(vmGet(server, 0))}
+	vmSet(server, 0,-1)
+}
+
+fn observeHTTPShutdown(server i64) -> i64 {
+	if vmGet(server, 3) == 0 && sys.PendingSignals() & 16386 != 0 {
+		let now i64 = milliseconds()
+		var active i64 = server
+		for active != native.Null() && vmGet(active, 3) == 0 {
+			startHTTPDrain(active, now)
+			active = vmPointer(active, 5)
+		}
+	}
+	return vmGet(server, 3)
+}
+
+// The VM and host poll loops share the same absolute recovery budget.
+fn httpRecoveryExpired(server i64) -> bool {
+	if server == native.Null() { return false}
+	let now i64 = milliseconds()
+	var active i64 = server
+	for active != native.Null() {
+		// A single handler can occupy the loop for several poll intervals.
+		// Its VM and bounded host calls both yield at this checkpoint.
+		if vmPointer(active, 19) != native.Null() && vmGet(active, 3) == 0 && now >= vmGet(active, 17) {
+			checkHTTPStop(vmPointer(active, 19), vmPointer(active, 20), active)
+		}
+		let drain i64 = observeHTTPShutdown(active)
+		if vmGet(active, 6) != 0 || now >= streamDeadline(vmGet(active, 4), 500) || drain != 0 && now >= streamDeadline(drain, 50) {
+			vmSet(active, 6, 1)
+			vmSet(server, 6, 1)
+			return true
+		}
+		active = vmPointer(active, 5)
+	}
+	return false
+}
+
+// A pipe may stay open without producing bytes. Poll again after every
+// partial read so waiting for the next byte remains interruptible.
+// sleepMillis sleeps in full outside a server. In an HTTP callback it also
+// ends when the callback's recovery deadline passes.
+fn sleepMillis(server i64, ms i64) -> bool {
+	if server == native.Null() || ms < 0 || ms > 86400000 { return sys.SleepMillis(ms)}
+	let end i64 = sys.Monotonic() + ms * 1000000
+	for true {
+		if httpRecoveryExpired(server) { return false}
+		var micros i64 = (end - sys.Monotonic() + 999) / 1000
+		if micros <= 0 { return true}
+		if micros > 10000 { micros = 10000}
+		sys.SleepMicros(micros)
+	}
+	return false
+}
+
+fn httpReadable(server i64, file i64) -> bool {
+	let poll i64 = sys.Allocate(8)
+	sys.SetPoll(poll, 0, file)
+	var ready bool = false
+	for ! httpRecoveryExpired(server) {
+		let observed i64 = sys.Poll(poll, 1, 10)
+		if observed > 0 { ready = true; break}
+		if observed < 0 && ! sys.Interrupted(observed) { break}
+	}
+	sys.Free(poll)
+	return ready
+}
+
+fn waitHTTP(server i64, duration i64) -> bool {
+	if native.RawLess(duration, native.Untag(0)) { return false}
+	let end i64 = streamDeadline(milliseconds(), httpMilliseconds(duration))
+	for true {
+		if httpRecoveryExpired(server) { return false}
+		let shutdown i64 = observeHTTPShutdown(server)
+		var limit i64 = vmGet(server, 4)
+		if shutdown != 0 && shutdown < limit { limit = shutdown}
+		let now i64 = milliseconds()
+		if now >= limit { return false}
+		if now >= end { return true}
+		var delay i64 = nearerHTTPDeadline(50, limit)
+		delay = nearerHTTPDeadline(delay, end)
+		sys.SleepMicros(delay * 1000)
+	}
+	return false
+}
+
+// HTTP runs each callback on a separate VM stack. Its language deadlines
+// and cleanup bookkeeping must leave with that stack, even on hard expiry.
+fn httpDeadlineState(vm i64, server i64, restore bool) {
+	for var slot = 23; slot <= 31; slot ++ {
+		let saved i64 = 8 + slot - 23
+		if slot == 25 {
+			if restore { vmSet(vm, slot, vmGet(server, saved))}
+			else { vmSet(server, saved, vmGet(vm, slot)); vmSet(vm, slot, 0)}
+		} else if slot == 23 || slot == 24 || slot == 26 || slot == 29 || slot == 31 {
+			if restore {
+				let root i64 = vmGet(server, saved)
+				vmSetWord(vm, slot, vmHeld(vm, root))
+				vmDropHeld(vm, root)
+			} else {
+				var root i64 = 0
+				if vmPointer(vm, slot) != native.Null() { root = vmHold(vm, vmWord(vm, slot))}
+				vmSet(server, saved, root)
+				vmSetPointer(vm, slot, native.Null())
+			}
+		}
+	}
+}
+
+fn httpCallback(vm i64, descriptor i64, closure i64, argument i64, answer i64) -> bool {
+	let server i64 = vmPointer(hostState(vm), 26)
+	let saved i64 = vmGet(server, 4)
+	vmSet(server, 4, streamDeadline(milliseconds(), vmGet(server, 1)))
+	let outer i64 = vmPointer(vm, 67)
+	vmSetPointer(vm, 67, server)
+	vmSet(server, 6, 0)
+	vmSet(server, 7, 0)
+	httpDeadlineState(vm, server, false)
+	// File primitives also run below paths without a VM argument. Preserve the
+	// enclosing callback there just as for the VM deadline.
+	let ioOuter i64 = native.GlobalLoad(12)
+	native.GlobalStore(12, server)
+	let called bool = vmCallback(vm, descriptor, closure, argument, answer)
+	native.GlobalStore(12, ioOuter)
+	httpDeadlineState(vm, server, true)
+	vmSetPointer(vm, 67, outer)
+	vmSet(server, 4, saved)
+	return called
+}
+
+fn answerHTTPPart(vm i64, tls i64, connection i64) -> bool {
+	let answer i64 = sys.Allocate(8)
+	if answer == native.Null() { return false}
+	var state i64 = textOf("")
+	if vmGet(connection, 12) > 0 { state = vmHeld(vm, vmGet(connection, 12))}
+	let descriptor i64 = native.Untag(vmGet(connection, 16))
+	let called bool = httpCallback(vm, descriptor, vmHeld(vm, vmGet(connection, 11)), state, answer)
+	if ! called {
+		if vmGet(vmPointer(hostState(vm), 26), 6) == 0 { nameCallbackFailure(vm, "HTTP stream")}
+		sys.Free(answer)
+		dropHTTPStream(vm, connection)
+		return false
+	}
+	let part i64 = vmPointer(answer, 0)
+	let partType i64 = callbackType(vm, descriptor, 1)
+	let body i64 = vmPointer(part, fieldPlace(partType, "Body"))
+	var nextState i64 = vmPointer(part, fieldPlace(partType, "State"))
+	let wait i64 = vmGet(part, fieldPlace(partType, "WaitMS"))
+	let done bool = vmGet(part, fieldPlace(partType, "Done")) != 0
+	if nextState == native.Null() { nextState = textOf("")}
+	if wait < 0 || vmLength(body) > vmGet(connection, 17) {
+		sys.Free(answer)
+		dropHTTPStream(vm, connection)
+		return false
+	}
+	vmSet(connection, 12, vmReplaceHeld(vm, vmGet(connection, 12), nextState))
+	freeBuffer(vmPointer(connection, 3))
+	let output i64 = newBuffer()
+	if output == native.Null() {
+		sys.Free(answer)
+		dropHTTPStream(vm, connection)
+		return false
+	}
+	bufferHTTPPart(connection, output, body)
+	if done {
+		if vmGet(connection, 15) == 0 { bufferWith(output, "0\r\n\r\n")}
+		dropHTTPStream(vm, connection)
+	}
+	vmSetPointer(connection, 3, output)
+	vmSet(connection, 8, 0)
+	vmSet(connection, 13, wait)
+	sys.Free(answer)
+	if vmGet(output, 0) > 0 {
+		vmSet(connection, 18, milliseconds())
+		if tls != native.Null() { vmSet(connection, 24, 0)}
+		vmSet(connection, 1, 2)
+		return true
+	}
+	if done { return false}
+	vmSet(connection, 14, streamDeadline(milliseconds(), wait))
+	vmSet(connection, 1, 3)
+	return true
+}
+
+fn beginHTTPDiscard(connection i64) {
+	sys.ShutdownWrite(vmGet(connection, 0))
+	vmSet(connection, 19, streamDeadline(milliseconds(), 5000))
+	vmSet(connection, 22, streamDeadline(milliseconds(), 1000))
+	vmSet(connection, 1, 4)
+}
+
+fn finishHTTPShutdown(tls i64, connection i64) -> bool {
+	let ended i64 = transportEndSending(tls, connection)
+	if ended < 0 { return false}
+	if ended == 0 { return true}
+	if vmGet(connection, 25) != 4 { return false}
+	beginHTTPDiscard(connection)
+	return true
+}
+
+fn writeHTTPConnection(tls i64, connection i64, timeout i64) -> bool {
+	let output i64 = vmPointer(connection, 3)
+	let sent i64 = vmGet(connection, 8)
+	let written i64 = transportWrite(tls, connection, native.PointerAdd(vmPointer(output, 2), sent), vmGet(output, 0) - sent)
+	if written > 0 { vmSet(connection, 8, sent + written); vmSet(connection, 18, milliseconds())}
+	if written < 0 && ! transportRetry(tls, connection, written) { return false}
+	if vmGet(connection, 8) < vmGet(output, 0) {
+		if milliseconds() - vmGet(connection, 18) >= timeout { return false}
+		return true
+	}
+	freeBuffer(output)
+	vmSetPointer(connection, 3, native.Null())
+	vmSet(connection, 8, 0)
+	if vmGet(connection, 11) == 0 {
+		// Preserve the plain transport's direct close/discard path. TLS alone
+		// needs the extra non-blocking close_notify state.
+		if tls == native.Null() {
+			if vmGet(connection, 21) == 0 { return false}
+			beginHTTPDiscard(connection)
+			return true
+		}
+		vmSet(connection, 25,-1)
+		if vmGet(connection, 21) != 0 { vmSet(connection, 25, 4)}
+		vmSet(connection, 18, milliseconds())
+		vmSet(connection, 1, 6)
+		return finishHTTPShutdown(tls, connection)
+	}
+	vmSet(connection, 14, streamDeadline(milliseconds(), vmGet(connection, 13)))
+	vmSet(connection, 1, 3)
+	return true
+}
+
+fn nearerHTTPDeadline(delay i64, deadline i64) -> i64 {
+	let remaining i64 = deadline - milliseconds()
+	if remaining <= 0 { return 0}
+	if remaining < delay { return remaining}
+	return delay
+}
+
+fn setHTTPPoll(tls i64, poll i64, slot i64, connection i64, output bool) {
+	let state i64 = vmGet(connection, 1)
+	var wanted i64 = vmGet(connection, 24)
+	if state == 4 { wanted = 1}
+	if wanted == 0 { if output { wanted = 4} else { wanted = 1}}
+	if wanted == 4 { sys.SetPollOutput(poll, slot, vmGet(connection, 0))
+	} else { sys.SetPoll(poll, slot, vmGet(connection, 0))}
+}
+
+// Check between connections too: a busy poll may have many ready clients.
+// Read the closure from its VM frame each time, as a callback can collect.
+fn checkHTTPStop(vm i64, frame i64, server i64) {
+	if vmGet(server, 3) != 0 || milliseconds() < vmGet(server, 17) { return}
+	let next i64 = streamDeadline(milliseconds(), 900)
+	// Disable this check while Stop itself runs, including nested Serve.
+	vmSet(server, 17, 2305843009213693951)
+	let answer i64 = native.PointerAdd(server, 18 * 8)
+	let state i64 = hostState(vm)
+	let outer i64 = vmPointer(state, 26)
+	let interrupted bool = vmPointer(vm, 67) != native.Null()
+	var budget i64 = server
+	if interrupted {
+		// Keep both callbacks' saved deadline state independent. The suspended
+		// host can hold temporary VM objects in native locals, so defer GC
+		// until it resumes, as for any protected caller.
+		budget = sys.Allocate(21 * 8)
+		if budget == native.Null() { startHTTPDrain(server, milliseconds()); return}
+		vmSet(budget, 0,-1)
+		vmSet(budget, 1, vmGet(server, 1))
+		vmSet(budget, 2, vmGet(server, 2))
+		vmSetPointer(budget, 5, vmPointer(vm, 67))
+		vmSetPointer(state, 26, budget)
+		vmSet(vm, 55, vmGet(vm, 55) + 1)
+	}
+	let called bool = httpCallback(vm, 0, vmPointer(frame, 4), native.Null(), answer)
+	if ! called && vmGet(budget, 6) == 0 { nameCallbackFailure(vm, "HTTP Stop")}
+	if interrupted {
+		vmSet(vm, 55, vmGet(vm, 55) - 1)
+		vmSetPointer(state, 26, outer)
+		sys.Free(budget)
+	}
+	vmSet(server, 17, next)
+	if(!called || vmGet(answer, 0) != 0) && vmGet(server, 3) == 0 { startHTTPDrain(server, milliseconds())}
+}
+
+fn serveHTTP(vm i64, entry i64, frame i64) -> i64 {
+	let address i64 = fieldWord(vm, entry, frame, 0, "Address")
+	let most i64 = fieldNumber(vm, entry, frame, 0, "MaxRequestBytes")
+	let mostResponse i64 = fieldNumber(vm, entry, frame, 0, "MaxResponseBytes")
+	let maximum i64 = fieldNumber(vm, entry, frame, 0, "MaxConcurrent")
+	if maximum <= 0 || maximum > 1024 { return 2}
+	var timeout i64 = fieldNumber(vm, entry, frame, 0, "ReadTimeoutMS")
+	if timeout == 0 { timeout = 5000}
+	var writeTimeout i64 = fieldNumber(vm, entry, frame, 0, "WriteTimeoutMS")
+	if writeTimeout == 0 { writeTimeout = 30000}
+	let parts i64 = textSplit(address, 58)
+	if vmLength(parts) != 2 { return 2}
+	let number i64 = sys.Allocate(8)
+	var port i64 = 0
+	if parseInteger(arrayAt(parts, 1), number) { port = vmGet(number, 0)}
+	sys.Free(number)
+	let host i64 = cString(arrayAt(parts, 0))
+	if port <= 0 || port > 65535 || host == native.Null() { return 2}
+	var tls i64 = native.Null()
+	let certificate i64 = fieldWord(vm, entry, frame, 0, "TLSCertificate")
+	let key i64 = fieldWord(vm, entry, frame, 0, "TLSKey")
+	if vmLength(certificate) != 0 || vmLength(key) != 0 {
+		if vmLength(certificate) == 0 || vmLength(key) == 0 { return 2}
+		let outcome i64 = sys.Allocate(8)
+		if outcome == native.Null() { return 1}
+		tls = newHTTPServerTLS(certificate, key, outcome)
+		let failed i64 = vmGet(outcome, 0)
+		sys.Free(outcome)
+		if tls == native.Null() { return failed}
+	}
+	let socket i64 = sys.Listen(host, port)
+	if socket < 0 { freeHTTPServerTLS(tls); return 0 - socket}
+	sys.BlockSignals(16386)
+	let poll i64 = sys.Allocate((maximum + 1) * 8)
+	if poll == native.Null() { sys.Close(socket); freeHTTPServerTLS(tls); return 1}
+	let connections i64 = newList()
+	if connections == native.Null() { sys.Free(poll); sys.Close(socket); freeHTTPServerTLS(tls); return 1}
+	let server i64 = sys.Allocate(21 * 8)
+	if server == native.Null() { freeList(connections, false); sys.Free(poll); sys.Close(socket); freeHTTPServerTLS(tls); return 1}
+	let hostData i64 = hostState(vm)
+	vmSetPointer(server, 5, vmPointer(hostData, 26))
+	vmSetPointer(hostData, 26, server)
+	vmSet(server, 0, socket)
+	vmSet(server, 1, httpMilliseconds(fieldWord(vm, entry, frame, 0, "HandlerTimeoutMS")))
+	vmSet(server, 2, httpMilliseconds(fieldWord(vm, entry, frame, 0, "ShutdownTimeoutMS")))
+	let hasStop bool = vmGet(entry, 1) == 5 && vmPointer(frame, 4) != native.Null()
+	if hasStop { vmSetPointer(server, 19, vm); vmSetPointer(server, 20, frame)}
+	for observeHTTPShutdown(server) == 0 || listCount(connections) > 0 {
+		if httpRecoveryExpired(vmPointer(server, 5)) {
+			if vmGet(server, 0) >= 0 { sys.Close(vmGet(server, 0))}
+			for listCount(connections) > 0 { removeHTTPConnection(vm, tls, connections, listCount(connections) - 1)}
+			break
+		}
+		if hasStop { checkHTTPStop(vm, frame, server); if vmGet(server, 3) != 0 && listCount(connections) == 0 { break}}
+		if listCount(connections) < maximum { sys.SetPoll(poll, 0, vmGet(server, 0))} else { sys.SetPoll(poll, 0,-1)}
+		var delay i64 = 100
+		let shutdown i64 = vmGet(server, 3)
+		if shutdown != 0 { delay = nearerHTTPDeadline(delay, shutdown)}
+		for var index = 0; index < listCount(connections); index ++ {
+			let connection i64 = listAt(connections, index)
+			if shutdown != 0 && vmGet(connection, 1) != 0 && vmGet(connection, 1) != 2 && vmGet(connection, 1) != 6 {
+				sys.SetPoll(poll, index + 1,-1)
+				delay = 0
+			} else if vmGet(connection, 1) == 0 {
+				if shutdown != 0 { delay = 0}
+				if tls == native.Null() { sys.SetPoll(poll, index + 1, vmGet(connection, 0))
+				} else { setHTTPPoll(tls, poll, index + 1, connection, false)}
+				delay = nearerHTTPDeadline(delay, vmGet(connection, 4) + timeout)
+				if tls != native.Null() && transportPending(tls, connection) { delay = 0}
+			} else if vmGet(connection, 1) == 2 {
+				if tls == native.Null() { sys.SetPollOutput(poll, index + 1, vmGet(connection, 0))
+				} else { setHTTPPoll(tls, poll, index + 1, connection, true)}
+				delay = nearerHTTPDeadline(delay, vmGet(connection, 18) + writeTimeout)
+			} else if vmGet(connection, 1) == 3 {
+				if tls == native.Null() { sys.SetPoll(poll, index + 1, vmGet(connection, 0))
+				} else { setHTTPPoll(tls, poll, index + 1, connection, false)}
+				delay = nearerHTTPDeadline(delay, vmGet(connection, 14))
+				if tls != native.Null() && transportPending(tls, connection) { delay = 0}
+			} else if vmGet(connection, 1) == 4 {
+				if tls == native.Null() { sys.SetPoll(poll, index + 1, vmGet(connection, 0))
+				} else { setHTTPPoll(tls, poll, index + 1, connection, false)}
+				delay = nearerHTTPDeadline(delay, vmGet(connection, 19))
+				delay = nearerHTTPDeadline(delay, vmGet(connection, 22))
+			} else if vmGet(connection, 1) == 5 {
+				setHTTPPoll(tls, poll, index + 1, connection, false)
+				delay = nearerHTTPDeadline(delay, vmGet(connection, 4) + timeout)
+			} else if vmGet(connection, 1) == 6 {
+				setHTTPPoll(tls, poll, index + 1, connection, true)
+				delay = nearerHTTPDeadline(delay, vmGet(connection, 18) + writeTimeout)
+			} else { sys.SetPoll(poll, index + 1,-1); delay = 0}
+		}
+		let count i64 = listCount(connections)
+		sys.Poll(poll, count + 1, delay)
+		for var index = count - 1; index >= 0; index -- {
+			let connection i64 = listAt(connections, index)
+			let phase i64 = vmGet(connection, 1)
+			if hasStop { checkHTTPStop(vm, frame, server)}
+			let drain i64 = observeHTTPShutdown(server)
+			var open bool = drain == 0 || phase == 1 || (phase == 2 || phase == 6) && milliseconds() < drain
+			// A request can arrive while another client's handler runs. Read what
+			// is here, and close once a poll during shutdown finds nothing more.
+			if ! open && phase == 0 && milliseconds() < drain {
+				open = shutdown == 0 || sys.PollReady(poll, index + 1) || tls != native.Null() && transportPending(tls, connection)
+			}
+			if open && vmGet(connection, 1) == 5 && sys.PollReady(poll, index + 1) { open = transportHandshake(tls, connection)}
+			if open && vmGet(connection, 1) == 5 && milliseconds() - vmGet(connection, 4) >= timeout { open = false}
+			let expired bool = vmGet(connection, 1) == 0 && milliseconds() - vmGet(connection, 4) >= timeout
+			if open && vmGet(connection, 1) == 0 && (sys.PollReady(poll, index + 1) || expired ||
+			tls != native.Null() && transportPending(tls, connection)) {
+				open = readHTTPConnection(tls, connection, most)
+			}
+			if open && vmGet(connection, 1) == 0 && milliseconds() - vmGet(connection, 4) >= timeout { open = false}
+			let answering bool = open && vmGet(connection, 1) == 1
+			if answering {
+				answerHTTPConnection(vm, entry, frame, connection, mostResponse)
+				observeHTTPShutdown(server)
+			}
+			// A fresh answer gets one nonblocking write even if its callback ran late.
+			if open && ! answering && vmGet(connection, 1) == 2 && milliseconds() - vmGet(connection, 18) >= writeTimeout { open = false}
+			if open && vmGet(connection, 1) == 2 && (answering || sys.PollReady(poll, index + 1)) { open = writeHTTPConnection(tls, connection, writeTimeout)}
+			if open && vmGet(connection, 1) == 2 && milliseconds() - vmGet(connection, 18) >= writeTimeout { open = false}
+			if open && vmGet(connection, 1) == 3 && observeHTTPShutdown(server) != 0 { open = false}
+			if open && vmGet(connection, 1) == 3 && (sys.PollReady(poll, index + 1) ||
+			tls != native.Null() && transportPending(tls, connection)) { open = readHTTPConnection(tls, connection, most)}
+			if open && vmGet(connection, 1) == 3 && milliseconds() >= vmGet(connection, 14) {
+				open = answerHTTPPart(vm, tls, connection)
+				if observeHTTPShutdown(server) != 0 && open && vmGet(connection, 1) == 2 {
+					open = writeHTTPConnection(tls, connection, writeTimeout)
+				}
+			}
+			if open && vmGet(connection, 1) == 4 && sys.PollReady(poll, index + 1) { open = readHTTPConnection(tls, connection, most)}
+			if open && vmGet(connection, 1) == 4 &&
+			(milliseconds() >= vmGet(connection, 19) || milliseconds() >= vmGet(connection, 22)) { open = false}
+			if open && vmGet(connection, 1) == 6 && milliseconds() - vmGet(connection, 18) >= writeTimeout { open = false}
+			if open && vmGet(connection, 1) == 6 && sys.PollReady(poll, index + 1) { open = finishHTTPShutdown(tls, connection)}
+			if ! open { removeHTTPConnection(vm, tls, connections, index)}
+		}
+		if observeHTTPShutdown(server) == 0 && listCount(connections) < maximum && sys.PollReady(poll, 0) {
+			let client i64 = sys.Accept(socket)
+			if client >= 0 {
+				let connection i64 = newHTTPConnection(tls, client)
+				if connection == native.Null() { sys.Close(client)} else { listAdd(connections, connection)}
+			}
+		}
+	}
+	vmSetPointer(hostData, 26, vmPointer(server, 5))
+	sys.Free(server)
+	freeList(connections, false)
+	sys.Free(poll)
+	freeHTTPServerTLS(tls)
+	return 0
 }
 
 // SQLite, loaded at the first connection. A handle is an index into the
 // host state's list + 1; a closed one holds Null.
 
-fn sqliteFunction(name any) -> i64 {
+fn sqliteFunction(name text) -> i64 {
 	let library i64 = sys.Library("/usr/lib/libsqlite3.dylib")
 	if library == native.Null() { return library}
 	return sys.Symbol(library, name)
@@ -2792,28 +4386,132 @@ fn sqliteClose(database i64) -> i64 {
 }
 fn sqliteCount(vm i64, slot i64) { vmSet(hostState(vm), slot, vmGet(hostState(vm), slot) + 1)}
 
-// sqlitePrepare compiles one statement, or returns Null.
-fn sqlitePrepare(vm i64, database i64, source i64) -> i64 {
-	let result i64 = sys.Allocate(8)
-	let status i64 = sys.InvokeNumber(sqliteFunction("sqlite3_prepare_v2"), 5, database, textAt(source), native.Untag(vmLength(source)), result, native.Null())
-	let statement i64 = vmPointer(result, 0)
-	sys.Free(result)
-	if status != 0 || statement == native.Null() { return native.Null()}
-	sqliteCount(vm, 13)
-	return statement
-}
-fn sqliteFinalize(vm i64, statement i64) {
+// One result carries the status, whether a statement was prepared, whether
+// the first column was non-null, its byte length, and a private copy.
+fn executeSQLite(database i64, host i64, sql i64, length i64, answer i64) {
+	vmSet(answer, 0, 3)
+	let output i64 = sys.Allocate(8)
+	let status i64 = sys.InvokeNumber(sqliteFunction("sqlite3_prepare_v2"), 5, database, sql, native.Untag(length), output, native.Null())
+	let statement i64 = vmPointer(output, 0)
+	sys.Free(output)
+	if status != 0 || statement == native.Null() { return}
+	vmSet(answer, 1, 1)
+	let stepped i64 = sqliteStep(statement)
+	if host == 93 && stepped == 101 { vmSet(answer, 0, 0)}
+	if host == 94 && stepped == 100 {
+		vmSet(answer, 0, 0)
+		let column i64 = sys.Invoke(sqliteFunction("sqlite3_column_text"), 2, statement, native.Untag(0), native.Null(), native.Null(), native.Null())
+		if column != native.Null() {
+			let size i64 = sys.Length(column)
+			let bytes i64 = sys.Allocate(size + 1)
+			sys.Copy(bytes, column, size)
+			vmSet(answer, 2, 1)
+			vmSet(answer, 3, size)
+			vmSetPointer(answer, 4, bytes)
+		}
+	}
 	sys.InvokeNumber(sqliteFunction("sqlite3_finalize"), 1, statement, native.Null(), native.Null(), native.Null(), native.Null())
-	sqliteCount(vm, 14)
+}
+
+fn sqliteDatabase(path i64) -> i64 {
+	let open i64 = sqliteFunction("sqlite3_open_v2")
+	if open == native.Null() { return open}
+	let output i64 = sys.Allocate(8)
+	let status i64 = sys.InvokeNumber(open, 4, path, output, native.Untag(6), native.Null(), native.Null())
+	let database i64 = vmPointer(output, 0)
+	sys.Free(output)
+	if status == 0 { return database}
+	if database != native.Null() { sqliteClose(database)}
+	return native.Null()
+}
+
+fn sqliteWorkerLoop(path i64, reader i64, sender i64) {
+	let database i64 = sqliteDatabase(path)
+	let request i64 = sys.Allocate(16)
+	if database != native.Null() { vmSet(request, 0, 1)}
+	if sys.Write(sender, request, 8) != 8 || database == native.Null() { return}
+	for receiveExactly(reader, request, 16) {
+		let host i64 = vmGet(request, 0)
+		let length i64 = vmGet(request, 1)
+		let answer i64 = sys.Allocate(40)
+		if host == 92 {
+			vmSet(answer, 0, sqliteClose(database))
+			sys.Write(sender, answer, 32)
+			return
+		}
+		let sql i64 = sys.Allocate(length + 1)
+		if ! receiveExactly(reader, sql, length) { return}
+		executeSQLite(database, host, sql, length, answer)
+		sys.Free(sql)
+		let size i64 = vmGet(answer, 3)
+		let bytes i64 = vmPointer(answer, 4)
+		if sys.Write(sender, answer, 32) != 32 || writeAll(sender, bytes, size) != size { return}
+		sys.Free(bytes)
+		sys.Free(answer)
+	}
+	sqliteClose(database)
+}
+
+// The writer is nonblocking. Large SQL strings may exceed the pipe buffer.
+fn sendWorkerBytes(server i64, fd i64, bytes i64, size i64) -> bool {
+	let poll i64 = sys.Allocate(8)
+	sys.SetPollOutput(poll, 0, fd)
+	var offset i64 = 0
+	for offset < size && ! httpRecoveryExpired(server) {
+		let n i64 = sys.Write(fd, native.PointerAdd(bytes, offset), size - offset)
+		if n > 0 { offset += n}
+		else if sys.WouldBlock(n) { sys.Poll(poll, 1, 10)}
+		else if ! sys.Interrupted(n) { break}
+	}
+	sys.Free(poll)
+	return offset == size
+}
+
+fn requestSQLite(vm i64, worker i64, host i64, source i64, answer i64) -> bool {
+	let server i64 = vmPointer(vm, 67)
+	let writer i64 = vmGet(worker, 1)
+	let reader i64 = vmGet(worker, 2)
+	let request i64 = sys.Allocate(16)
+	vmSet(request, 0, host)
+	vmSet(request, 1, vmLength(source))
+	var ok bool = sendWorkerBytes(server, writer, request, 16) &&
+	sendWorkerBytes(server, writer, textAt(source), vmLength(source)) &&
+	readWorkerReply(server, reader, answer, 32)
+	sys.Free(request)
+	if ok && vmGet(answer, 2) != 0 {
+		let size i64 = vmGet(answer, 3)
+		let bytes i64 = sys.Allocate(size + 1)
+		vmSetPointer(answer, 4, bytes)
+		ok = readWorkerReply(server, reader, bytes, size)
+	}
+	return ok
 }
 
 fn hostSQLite(vm i64, host i64, entry i64, frame i64) -> bool {
+	let state i64 = hostState(vm)
 	let connections i64 = hostList(vm, 10)
-	if host == 91 { return openSQLite(vm, connections, frame)}
+	if host == 91 {
+		let path i64 = cString(vmPointer(frame, 0))
+		var database i64 = native.Null()
+		if tokenGrants(vm, vmPointer(frame, 1), "database") && path != native.Null() {
+			if programServesHTTP(vm) {
+				vmSet(state, 29, 1)
+				database = startNativeWorker(vmPointer(vm, 67), native.Null(), path)
+			} else { database = sqliteDatabase(path)}
+		}
+		vmSet(frame, 0, 0)
+		vmSet(frame, 1, 1)
+		if database != native.Null() {
+			listAdd(connections, database)
+			sqliteCount(vm, 11)
+			vmSet(frame, 0, listCount(connections))
+			vmSet(frame, 1, 0)
+		}
+		return true
+	}
 	if host == 95 {
 		let type i64 = resultType(vm, entry)
 		let result i64 = newRecord(type)
-		let state i64 = hostState(vm)
 		setField(type, result, "DatabasesOpened", vmWord(state, 11))
 		setField(type, result, "DatabasesClosed", vmWord(state, 12))
 		setField(type, result, "StatementsOpened", vmWord(state, 13))
@@ -2823,72 +4521,42 @@ fn hostSQLite(vm i64, host i64, entry i64, frame i64) -> bool {
 	let handle i64 = vmGet(frame, 0)
 	var database i64 = native.Null()
 	if handle > 0 && handle <= listCount(connections) { database = listAt(connections, handle - 1)}
-	if host == 94 { return querySQLite(vm, entry, frame, database)}
-	if database == native.Null() { return returnStatus(frame, 2)}
-	if host == 92 {
-		listSet(connections, handle - 1, native.Null())
-		if sqliteClose(database) != 0 { return returnStatus(frame, 3)}
-		sqliteCount(vm, 12)
-		return returnStatus(frame, 0)
-	}
-	let statement i64 = sqlitePrepare(vm, database, vmPointer(frame, 1))
-	if statement == native.Null() { return returnStatus(frame, 3)}
-	let stepped i64 = sqliteStep(statement)
-	sqliteFinalize(vm, statement)
-	// SQLITE_DONE.
-	if stepped != 101 { return returnStatus(frame, 3)}
-	return returnStatus(frame, 0)
-}
-
-fn openSQLite(vm i64, connections i64, frame i64) -> bool {
-	let path i64 = cString(vmPointer(frame, 0))
-	let open i64 = sqliteFunction("sqlite3_open_v2")
-	vmSet(frame, 0, 0)
-	if ! tokenGrants(vm, vmPointer(frame, 1), "database") || path == native.Null() || open == native.Null() {
-		vmSet(frame, 1, 1)
-		return true
-	}
-	let result i64 = sys.Allocate(8)
-	// SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE.
-	let status i64 = sys.InvokeNumber(open, 4, path, result, native.Untag(6), native.Null(), native.Null())
-	let database i64 = vmPointer(result, 0)
-	sys.Free(result)
-	vmSet(frame, 1, 0)
-	if status != 0 {
-		if database != native.Null() { sqliteClose(database)}
-		vmSet(frame, 1, 1)
-		return true
-	}
-	listAdd(connections, database)
-	sqliteCount(vm, 11)
-	vmSet(frame, 0, listCount(connections))
-	return true
-}
-
-// querySQLite returns the first column of a query's first row.
-fn querySQLite(vm i64, entry i64, frame i64, database i64) -> bool {
-	let type i64 = resultType(vm, entry)
-	let result i64 = newRecord(type)
-	var outcome i64 = 2
+	let answer i64 = sys.Allocate(40)
+	vmSet(answer, 0, 2)
 	if database != native.Null() {
-		outcome = 3
-		let statement i64 = sqlitePrepare(vm, database, vmPointer(frame, 1))
-		if statement != native.Null() {
-			// SQLITE_ROW.
-			if sqliteStep(statement) == 100 {
-				outcome = 0
-				let column i64 = sys.Invoke(sqliteFunction("sqlite3_column_text"), 2, statement, native.Untag(0), native.Null(), native.Null(), native.Null())
-				// A NULL column has no text.
-				if column != native.Null() {
-					setField(type, result, "Value", textOf(column))
-					setField(type, result, "Valid", native.Untag(1))
-				}
+		var source i64 = native.Null()
+		if host != 92 { source = vmPointer(frame, 1)}
+		if vmGet(state, 29) != 0 {
+			let completed bool = requestSQLite(vm, database, host, source, answer)
+			if ! completed || host == 92 {
+				stopNativeWorker(database)
+				sys.Free(database)
+				listSet(connections, handle - 1, native.Null())
+				sqliteCount(vm, 12)
 			}
-			sqliteFinalize(vm, statement)
-		}
+			if ! completed { vmSet(answer, 0, 3)}
+		} else if host == 92 {
+			listSet(connections, handle - 1, native.Null())
+			vmSet(answer, 0, sqliteClose(database))
+			if vmGet(answer, 0) == 0 { sqliteCount(vm, 12)}
+		} else { executeSQLite(database, host, textAt(source), vmLength(source), answer)}
+		if vmGet(answer, 1) != 0 { sqliteCount(vm, 13); sqliteCount(vm, 14)}
 	}
-	setField(type, result, "Outcome", native.Untag(outcome))
-	return returnPointer(frame, result)
+	var outcome i64 = vmGet(answer, 0)
+	if host == 92 && database != native.Null() && outcome != 0 { outcome = 3}
+	if host == 94 {
+		let type i64 = resultType(vm, entry)
+		let result i64 = newRecord(type)
+		setField(type, result, "Outcome", native.Untag(outcome))
+		if outcome == 0 && vmGet(answer, 2) != 0 {
+			setField(type, result, "Value", vmTextFrom(vmPointer(answer, 4), vmGet(answer, 3)))
+			setField(type, result, "Valid", native.Untag(1))
+		}
+		returnPointer(frame, result)
+	} else { returnStatus(frame, outcome)}
+	sys.Free(vmPointer(answer, 4))
+	sys.Free(answer)
+	return true
 }
 
 // The C interface (std.ffi, M19). EV_FFI_POLICY, or the package
@@ -2962,7 +4630,7 @@ fn cInspectImage(data i64) -> i64 {
 // cPrepareImage checks an image and, first, what it depends on; order
 // collects them. seen maps a path to 1 once it is checked.
 fn cPrepareImage(path i64, checksum i64, expected i64, allowed i64, seen i64, order i64) -> bool {
-	if ! cAbsolutePath(path) || vmLength(checksum) != 64 { return false}
+	if httpRecoveryExpired(native.GlobalLoad(12)) || ! cAbsolutePath(path) || vmLength(checksum) != 64 { return false}
 	let known i64 = vmMapFind(seen, path)
 	if known >= 0 { return vmGet(vmMapEntry(seen, known), 2) == 1}
 	if vmGet(seen, 0) >= 16 { return false}
@@ -2987,9 +4655,7 @@ fn cPrepareImage(path i64, checksum i64, expected i64, allowed i64, seen i64, or
 
 // cLoadImages loads the images in order and returns the last library, or
 // Null after unloading them again.
-fn cLoadImages(images i64) -> i64 {
-	let directory i64 = temporaryDirectory("ev-c-image-")
-	if directory == native.Null() { return directory}
+fn cLoadImages(images i64, directory i64) -> i64 {
 	let opened i64 = newList()
 	var ready bool = true
 	for var index = 0; index < vmLength(images); index ++ {
@@ -3010,8 +4676,6 @@ fn cLoadImages(images i64) -> i64 {
 			}
 		}
 	}
-	removeTree(directory)
-	sys.Free(directory)
 	var result i64 = native.Null()
 	if ready { result = listAt(opened, listCount(opened) - 1)
 	} else { for var index = listCount(opened) - 1; index >= 0; index -- { sys.CloseLibrary(listAt(opened, index))}}
@@ -3028,18 +4692,51 @@ fn cLoaded(name i64, library i64) -> bool {
 
 fn cSymbolName(name i64) -> bool { return vmLength(name) <= 128 && variableNameValid(name)}
 
-// cSignature numbers the call forms: 1 ()->i32, 2 ()->u32, 3 (i32)->i32,
-// 4 (u32)->u32, 5 ()->void, 6 (i32)->void, 7 (u32)->void,
+// cScalars reads a (T, ...)->T signature of up to five integer arguments
+// as an array of type codes, the result's (0 for void) first. An argument
+// *T, the address of an integer that C reads and writes, has T's code + 256.
+// It is Null for another form.
+fn cScalars(signature i64) -> i64 {
+	let none i64 = native.Null()
+	let parts i64 = textSplit(signature, 41)
+	if vmLength(parts) != 2 { return none}
+	let left i64 = arrayAt(parts, 0)
+	let right i64 = arrayAt(parts, 1)
+	if ! textStarts(left, "(") || ! textStarts(right, "->") { return none}
+	let types i64 = vmNewArray(0, 8)
+	let result i64 = textPart(right, 2, vmLength(right))
+	let code i64 = cTypeCode(result)
+	if code == 0 && ! vmTextIs(result, "void") { return none}
+	vmAppend(types, code)
+	if vmLength(left) == 1 { return types}
+	let names i64 = textSplit(textPart(left, 1, vmLength(left)), 44)
+	if vmLength(names) > 5 { return none}
+	for var index = 0; index < vmLength(names); index ++ {
+		let name i64 = arrayAt(names, index)
+		var argument i64 = 0
+		if textStarts(name, "*") {
+			argument = cTypeCode(textPart(name, 1, vmLength(name)))
+			if argument != 0 { argument = argument + 256}
+		} else { argument = cTypeCode(name)}
+		if argument == 0 { return none}
+		vmAppend(types, argument)
+	}
+	return types
+}
+
+// cTypeCode is an integer type's code (vmTypeCode) by its name in a C
+// signature.
+fn cTypeCode(name i64) -> i64 {
+	if vmTextIs(name, "u8") { return 5}
+	if vmTextIs(name, "byte") || vmTextIs(name, "int") { return 0}
+	return vmTypeCode(name)
+}
+
+// cSignature numbers the call forms: 1 integers (cScalars),
 // 8 ()->owned:KIND:DESTRUCTOR, 9 (handle)->i32:KIND,
 // 10 (release)->void:KIND; 0 is none of them.
 fn cSignature(signature i64) -> i64 {
-	if vmTextIs(signature, "()->i32") { return 1}
-	if vmTextIs(signature, "()->u32") { return 2}
-	if vmTextIs(signature, "(i32)->i32") { return 3}
-	if vmTextIs(signature, "(u32)->u32") { return 4}
-	if vmTextIs(signature, "()->void") { return 5}
-	if vmTextIs(signature, "(i32)->void") { return 6}
-	if vmTextIs(signature, "(u32)->void") { return 7}
+	if cScalars(signature) != native.Null() { return 1}
 	let fields i64 = textSplit(signature, 58)
 	if vmLength(fields) < 2 { return 0}
 	if vmLength(arrayAt(fields, 1)) == 0 { return 0}
@@ -3051,22 +4748,22 @@ fn cSignature(signature i64) -> i64 {
 	return 0
 }
 
-// cReturn returns a std.ffi Result: its status, value and, for an owned
+// cReturn answers std.ffi: a status, a raw word and, for an owned
 // resource, a handle. A handle is a record whose second word is the
-// resource's place in the host state's list + 1. A resource is a kept
-// block: [pointer, or 0 once released][kind][destructor][library digest].
+// resource's place in the host state's list + 1. A resource stores its
+// worker-local number (zero after release), kind, destructor, digest and owner.
 fn cReturn(vm i64, entry i64, frame i64, status i64, value i64, resource i64) -> bool {
 	let type i64 = resultType(vm, entry)
 	let result i64 = newRecord(type)
 	let handle i64 = vmObject(4, 16)
 	vmSet(handle, 1, resource)
-	setField(type, result, "Value", native.Untag(value))
+	setField(type, result, "Word", value)
 	setField(type, result, "Resource", handle)
 	setField(type, result, "Outcome", native.Untag(status))
 	return returnPointer(frame, result)
 }
 fn cResource(vm i64, handle i64) -> i64 {
-	// A handle the program made itself has no second word.
+	// A handle the program made itself has the place 0.
 	if handle == native.Null() { return handle}
 	if vmGet(vmHeader(handle), 1) < 16 { return native.Null()}
 	let resources i64 = hostList(vm, 25)
@@ -3077,101 +4774,287 @@ fn cResource(vm i64, handle i64) -> i64 {
 
 fn cInvoke(vm i64, entry i64, frame i64) -> bool {
 	let grant i64 = fieldWord(vm, entry, frame, 0, "Token")
-	if ! vmTextIs(fieldWord(vm, entry, frame, 0, "Scope"), "ffi.c") || ! tokenGrants(vm, grant, "ffi.c") || ! cLoaderEnvironmentOK() { return cReturn(vm, entry, frame, 2, 0, 0)}
+	if ! vmTextIs(fieldWord(vm, entry, frame, 0, "Scope"), "ffi.c") || ! tokenGrants(vm, grant, "ffi.c") || ! cLoaderEnvironmentOK() { return cReturn(vm, entry, frame, 2, native.Null(), 0)}
 	let library i64 = fieldWord(vm, entry, frame, 1, "Library")
 	let version i64 = fieldWord(vm, entry, frame, 1, "ABI")
 	let wanted i64 = fieldWord(vm, entry, frame, 1, "Symbol")
 	let signature i64 = fieldWord(vm, entry, frame, 1, "Signature")
 	let mode i64 = cSignature(signature)
-	if ! cSymbolName(wanted) || mode == 0 { return cReturn(vm, entry, frame, 0, 0, 0)}
+	if ! cSymbolName(wanted) || mode == 0 { return cReturn(vm, entry, frame, 0, native.Null(), 0)}
 	let values i64 = vmPointer(frame, 2)
-	var count i64 = 0
-	if mode == 3 || mode == 4 || mode == 6 || mode == 7 { count = 1}
-	if vmLength(values) != count { return cReturn(vm, entry, frame, 5, 0, 0)}
-	var argument i64 = native.Null()
-	if count == 1 {
-		argument = vmElementWord(values, 0)
-		var width i64 = 32
-		if mode == 4 || mode == 7 { width = 33}
-		if width == 33 && native.RawLess(argument, native.Null()) || ! vmWideFits(argument, width) { return cReturn(vm, entry, frame, 5, 0, 0)}
+	let count i64 = vmLength(values)
+	// The arguments, extended to 64 bits as the C convention wants them.
+	let words i64 = vmNewArray(5, 8)
+	var types i64 = native.Null()
+	var expected i64 = 0
+	if mode == 1 {
+		types = cScalars(signature)
+		expected = vmLength(types) - 1
+	}
+	if count != expected { return cReturn(vm, entry, frame, 5, native.Null(), 0)}
+	for var index = 0; index < count; index ++ {
+		let word i64 = vmElementWord(values, index)
+		let type i64 = native.Tag(vmElementWord(types, index + 1)) & 255
+		if type != 8 && ! vmConverts(type, word, false) { return cReturn(vm, entry, frame, 5, native.Null(), 0)}
+		vmSetElementWord(words, index, word)
 	}
 	let policyPath i64 = launchSetting(vm, "EV_FFI_POLICY", 8)
-	if ! cAbsolutePath(policyPath) { return cReturn(vm, entry, frame, 2, 0, 0)}
+	if ! cAbsolutePath(policyPath) { return cReturn(vm, entry, frame, 2, native.Null(), 0)}
 	let source i64 = readFile(policyPath, 65536)
-	if source == native.Null() { return cReturn(vm, entry, frame, 2, 0, 0)}
+	if source == native.Null() { return cReturn(vm, entry, frame, 2, native.Null(), 0)}
 	let policy i64 = jsonCanonical(vmPointer(source, 3), vmLength(source))
 	let approved i64 = jsonMember(jsonMember(policy, textOf("libraries")), library)
-	if ! jsonIsObject(approved) { return cReturn(vm, entry, frame, 2, 0, 0)}
-	if ! sameText(jsonStringMember(approved, textOf("abi")), version) { return cReturn(vm, entry, frame, 3, 0, 0)}
+	if ! jsonIsObject(approved) { return cReturn(vm, entry, frame, 2, native.Null(), 0)}
+	if ! sameText(jsonStringMember(approved, textOf("abi")), version) { return cReturn(vm, entry, frame, 3, native.Null(), 0)}
 	let symbols i64 = jsonMember(approved, textOf("symbols"))
-	if ! sameText(jsonStringMember(symbols, wanted), signature) { return cReturn(vm, entry, frame, 2, 0, 0)}
+	if ! sameText(jsonStringMember(symbols, wanted), signature) { return cReturn(vm, entry, frame, 2, native.Null(), 0)}
 	let checksum i64 = jsonStringMember(approved, textOf("sha256"))
-	if checksum == native.Null() { return cReturn(vm, entry, frame, 3, 0, 0)}
+	if checksum == native.Null() { return cReturn(vm, entry, frame, 3, native.Null(), 0)}
 	let parts i64 = textSplit(signature, 58)
 	let resource i64 = cResource(vm, vmPointer(frame, 3))
 	if mode >= 9 {
-		if resource == native.Null() { return cReturn(vm, entry, frame, 9, 0, 0)}
-		if vmGet(resource, 0) == 0 { return cReturn(vm, entry, frame, 8, 0, 0)}
+		if resource == native.Null() { return cReturn(vm, entry, frame, 9, native.Null(), 0)}
+		if vmGet(resource, 0) == 0 { return cReturn(vm, entry, frame, 8, native.Null(), 0)}
 		var matches bool = sameText(vmPointer(resource, 1), arrayAt(parts, 1)) && sameText(vmPointer(resource, 3), checksum)
 		if mode == 10 && ! sameText(vmPointer(resource, 2), wanted) { matches = false}
-		if ! matches { return cReturn(vm, entry, frame, 9, 0, 0)}
+		if ! matches { return cReturn(vm, entry, frame, 9, native.Null(), 0)}
 	}
 	if mode == 8 {
-		if ! cSymbolName(arrayAt(parts, 2)) { return cReturn(vm, entry, frame, 0, 0, 0)}
+		if ! cSymbolName(arrayAt(parts, 2)) { return cReturn(vm, entry, frame, 0, native.Null(), 0)}
 		let release i64 = vmConcat(textOf("(release)->void:"), arrayAt(parts, 1))
-		if ! sameText(jsonStringMember(symbols, arrayAt(parts, 2)), release) { return cReturn(vm, entry, frame, 2, 0, 0)}
+		if ! sameText(jsonStringMember(symbols, arrayAt(parts, 2)), release) { return cReturn(vm, entry, frame, 2, native.Null(), 0)}
 	}
-	// The list holds, for each library, its name, approval and address.
+	// In a server program each loaded library owns a process. The VM holds the owner
+	// and a resource number. Native addresses stay with the owner.
 	let loaded i64 = hostList(vm, 16)
-	var image i64 = native.Null()
-	for var index = 0; index < listCount(loaded); index = index + 3 {
+	var worker i64 = native.Null()
+	var retired i64 =-1
+	for var index = 0; index < listCount(loaded); index += 3 {
 		if sameText(listAt(loaded, index), library) {
-			if ! sameText(listAt(loaded, index + 1), approved) { return cReturn(vm, entry, frame, 3, 0, 0)}
-			image = listAt(loaded, index + 2)
+			if ! sameText(listAt(loaded, index + 1), approved) { return cReturn(vm, entry, frame, 3, native.Null(), 0)}
+			let candidate i64 = listAt(loaded, index + 2)
+			if vmGet(candidate, 0) != 0 { worker = candidate} else { retired = index + 2}
+			break
 		}
 	}
-	if image == native.Null() {
+	if mode >= 9 && (worker == native.Null() || vmPointer(resource, 4) != worker) { return cReturn(vm, entry, frame, 8, native.Null(), 0)}
+	if worker == native.Null() {
 		let allowed i64 = jsonMember(approved, textOf("dependencies"))
 		let images i64 = vmNewArray(0, 8)
-		if ! jsonIsObject(allowed) { return cReturn(vm, entry, frame, 3, 0, 0)}
-		if ! cPrepareImage(jsonStringMember(approved, textOf("path")), checksum, native.Null(), allowed, vmNewMap(2), images) { return cReturn(vm, entry, frame, 3, 0, 0)}
-		if ! sameText(arrayAt(arrayAt(images, vmLength(images) - 1), 1), version) { return cReturn(vm, entry, frame, 3, 0, 0)}
-		image = cLoadImages(images)
-		if image == native.Null() { return cReturn(vm, entry, frame, 6, 0, 0)}
-		listAdd(loaded, keepText(library))
-		listAdd(loaded, keepText(approved))
-		listAdd(loaded, image)
+		if ! jsonIsObject(allowed) { return cReturn(vm, entry, frame, 3, native.Null(), 0)}
+		if ! cPrepareImage(jsonStringMember(approved, textOf("path")), checksum, native.Null(), allowed, vmNewMap(2), images) { return cReturn(vm, entry, frame, 3, native.Null(), 0)}
+		if ! sameText(arrayAt(arrayAt(images, vmLength(images) - 1), 1), version) { return cReturn(vm, entry, frame, 3, native.Null(), 0)}
+		worker = cStartWorker(vm, images)
+		if worker == native.Null() { return cReturn(vm, entry, frame, 6, native.Null(), 0)}
+		if retired >= 0 {
+			let previous i64 = listAt(loaded, retired)
+			let resources i64 = hostList(vm, 25)
+			for var index = 0; index < listCount(resources); index ++ {
+				let owned i64 = listAt(resources, index)
+				if vmPointer(owned, 4) == previous { vmSet(owned, 0, 0); vmSet(owned, 4, 0)}
+			}
+			listSet(loaded, retired, worker)
+			sys.Free(previous)
+		} else {
+			listAdd(loaded, keepText(library))
+			listAdd(loaded, keepText(approved))
+			listAdd(loaded, worker)
+		}
 	}
-	let function i64 = sys.Symbol(image, cString(wanted))
-	if function == native.Null() { return cReturn(vm, entry, frame, 4, 0, 0)}
+	// The request and reply share this fixed layout. Words 0..4 hold
+	// mode/status, argument count, pointer mask, resource number and result.
+	// Five scalar cells follow, then two NUL-terminated symbol names.
+	let msg i64 = sys.Allocate(344)
+	vmSet(msg, 0, mode)
+	vmSet(msg, 1, count)
+	if mode >= 9 { vmSet(msg, 3, vmGet(resource, 0))}
+	sys.Copy(native.PointerAdd(msg, 80), textAt(wanted), vmLength(wanted))
+	if mode == 8 { let release i64 = arrayAt(parts, 2); sys.Copy(native.PointerAdd(msg, 212), textAt(release), vmLength(release))}
+	for var index = 0; index < count; index ++ {
+		vmSetWord(msg, 5 + index, vmElementWord(words, index))
+		if native.Tag(vmElementWord(types, index + 1)) > 255 { vmSet(msg, 2, vmGet(msg, 2) | (1 << index))}
+	}
+	var status i64 = 6
+	var result i64 = native.Null()
+	var place i64 = 0
+	var completed bool = false
+	if vmGet(worker, 0) < 0 {
+		vmSet(msg, 0, cWorkerInvoke(vmPointer(worker, 1), vmPointer(worker, 2), msg))
+		completed = true
+	} else {
+		completed = sendWorkerBytes(vmPointer(vm, 67), vmGet(worker, 1), msg, 344) && readWorkerReply(vmPointer(vm, 67), vmGet(worker, 2), msg, 80)
+	}
+	if completed {
+		status = vmGet(msg, 0)
+		if status == 1 && mode == 8 {
+			let owned i64 = sys.Allocate(40)
+			vmSet(owned, 0, vmGet(msg, 3))
+			vmSetPointer(owned, 1, keepText(arrayAt(parts, 1)))
+			vmSetPointer(owned, 2, keepText(arrayAt(parts, 2)))
+			vmSetPointer(owned, 3, keepText(checksum))
+			vmSetPointer(owned, 4, worker)
+			let resources i64 = hostList(vm, 25)
+			listAdd(resources, owned)
+			place = listCount(resources)
+		}
+		if status == 1 && mode == 10 { vmSet(resource, 0, 0)}
+		if status == 1 && mode == 9 { result = vmCut(3, vmWord(msg, 4))}
+		if status == 1 && mode == 1 {
+			for var index = 0; index < count; index ++ {
+				let type i64 = native.Tag(vmElementWord(types, index + 1))
+				if type > 255 { vmSetElementWord(values, index, vmCut(type - 256, vmWord(msg, 5 + index)))}
+			}
+			let returned i64 = native.Tag(vmElementWord(types, 0))
+			if returned != 0 { result = vmCut(returned, vmWord(msg, 4))}
+		}
+	} else { stopNativeWorker(worker)}
+	sys.Free(msg)
+	return cReturn(vm, entry, frame, status, result, place)
+}
+
+fn readWorkerReply(server i64, fd i64, msg i64, size i64) -> bool {
+	var offset i64 = 0
+	for offset < size {
+		if server != native.Null() && ! httpReadable(server, fd) { return false}
+		let count i64 = sys.Read(fd, native.PointerAdd(msg, offset), size - offset)
+		if count > 0 { offset += count} else if ! sys.Interrupted(count) { return false}
+	}
+	return !httpRecoveryExpired(server)
+}
+
+fn stopNativeWorker(worker i64) {
+	let pid i64 = vmGet(worker, 0)
+	if pid == 0 { return}
+	if pid < 0 {
+		freeList(vmPointer(worker, 2), false)
+		vmSet(worker, 0, 0)
+		return
+	}
+	sys.Kill(-pid, 9)
+	sys.Kill(pid, 9)
+	let status i64 = sys.Allocate(24)
+	sys.Wait(pid, true, status)
+	sys.Free(status)
+	sys.Close(vmGet(worker, 1))
+	sys.Close(vmGet(worker, 2))
+	vmSet(worker, 0, 0)
+}
+
+// Choose the owner before the first C allocation, including when the
+// program creates a handle before entering Serve. Programs without an
+// HTTP transport keep in-process library globals and process identity.
+fn programServesHTTP(vm i64) -> bool {
+	let hosts i64 = vmPointer(vm, 34)
+	for var index = 0; vmPointer(hosts, index) != native.Null(); index ++ {
+		if vmGet(vmPointer(hosts, index), 0) == 87 { return true}
+	}
+	return false
+}
+
+fn cStartWorker(vm i64, images i64) -> i64 {
+	let directory i64 = temporaryDirectory("ev-c-image-")
+	if directory == native.Null() { return directory}
+	if ! programServesHTTP(vm) {
+		let image i64 = cLoadImages(images, directory)
+		removeTree(directory)
+		sys.Free(directory)
+		if image == native.Null() { return image}
+		let local i64 = sys.Allocate(24)
+		vmSet(local, 0,-1)
+		vmSetPointer(local, 1, image)
+		vmSetPointer(local, 2, newList())
+		return local
+	}
+	let worker i64 = startNativeWorker(vmPointer(vm, 67), images, directory)
+	removeTree(directory)
+	sys.Free(directory)
+	return worker
+}
+
+// Each worker owns either the approved image set or one SQLite connection.
+// A null image set selects SQLite; target is its database path.
+fn startNativeWorker(server i64, images i64, target i64) -> i64 {
+	let pipes i64 = sys.Allocate(32)
+	var worker i64 = native.Null()
+	if sys.Pipe(pipes) == 0 {
+		let reader i64 = vmGet(pipes, 0)
+		let writer i64 = vmGet(pipes, 1)
+		if sys.Pipe(native.PointerAdd(pipes, 16)) == 0 {
+			let reply i64 = vmGet(pipes, 2)
+			let sender i64 = vmGet(pipes, 3)
+			let pid i64 = sys.DetachOwner()
+			if pid == 0 {
+				native.GlobalStore(12, native.Null())
+				if sys.IsolateWorker(reader, sender) {
+					if images == native.Null() { sqliteWorkerLoop(target, reader, sender)}
+					else { cWorkerLoop(images, target, reader, sender)}
+				}
+				sys.ExitChild()
+			}
+			sys.Close(sender)
+			if pid > 0 {
+				worker = sys.Allocate(24)
+				vmSet(worker, 0, pid)
+				vmSet(worker, 1, writer)
+				vmSet(worker, 2, reply)
+				if ! sys.PreparePipeWriter(writer) || ! readWorkerReply(server, reply, pipes, 8) || vmGet(pipes, 0) != 1 {
+					stopNativeWorker(worker)
+					sys.Free(worker)
+					worker = native.Null()
+				}
+			} else { sys.Close(writer); sys.Close(reply)}
+		} else { sys.Close(writer)}
+		sys.Close(reader)
+	}
+	sys.Free(pipes)
+	return worker
+}
+
+fn cWorkerLoop(images i64, directory i64, reader i64, sender i64) {
+	let image i64 = cLoadImages(images, directory)
+	let msg i64 = sys.Allocate(344)
+	if image != native.Null() { vmSet(msg, 0, 1)}
+	if sys.Write(sender, msg, 8) != 8 || image == native.Null() { return}
+	let resources i64 = newList()
+	for receiveExactly(reader, msg, 344) {
+		let status i64 = cWorkerInvoke(image, resources, msg)
+		vmSet(msg, 0, status)
+		if sys.Write(sender, msg, 80) != 80 { return}
+	}
+}
+
+fn cWorkerInvoke(image i64, resources i64, msg i64) -> i64 {
+	let function i64 = sys.Symbol(image, native.PointerAdd(msg, 80))
 	let none i64 = native.Null()
+	if function == none { return 4}
+	let mode i64 = vmGet(msg, 0)
 	if mode == 8 {
-		if sys.Symbol(image, cString(arrayAt(parts, 2))) == none { return cReturn(vm, entry, frame, 4, 0, 0)}
+		if sys.Symbol(image, native.PointerAdd(msg, 212)) == none { return 4}
 		let pointer i64 = sys.Invoke(function, 0, none, none, none, none, none)
-		if pointer == none { return cReturn(vm, entry, frame, 7, 0, 0)}
-		let owned i64 = sys.Allocate(32)
-		vmSetWord(owned, 0, pointer)
-		vmSetPointer(owned, 1, keepText(arrayAt(parts, 1)))
-		vmSetPointer(owned, 2, keepText(arrayAt(parts, 2)))
-		vmSetPointer(owned, 3, keepText(checksum))
-		let resources i64 = hostList(vm, 25)
-		listAdd(resources, owned)
-		return cReturn(vm, entry, frame, 1, 0, listCount(resources))
+		if pointer == none { return 7}
+		listAdd(resources, pointer)
+		vmSet(msg, 3, listCount(resources))
+		return 1
 	}
-	if mode == 10 {
-		// A destructor takes the address of the pointer it releases.
-		let slot i64 = sys.Allocate(8)
-		vmSetWord(slot, 0, vmWord(resource, 0))
-		vmSet(resource, 0, 0)
-		sys.Invoke(function, 1, slot, none, none, none, none)
-		sys.Free(slot)
-		return cReturn(vm, entry, frame, 1, 0, 0)
+	if mode >= 9 {
+		let slot i64 = vmGet(msg, 3) - 1
+		if slot < 0 || slot >= listCount(resources) || listAt(resources, slot) == none { return 8}
+		if mode == 10 {
+			vmSetPointer(msg, 4, listAt(resources, slot))
+			listSet(resources, slot, none)
+			sys.Invoke(function, 1, native.PointerAdd(msg, 32), none, none, none, none)
+		} else { vmSetWord(msg, 4, sys.Invoke(function, 1, listAt(resources, slot), none, none, none, none))}
+		return 1
 	}
-	if mode == 9 { argument = vmWord(resource, 0); count = 1}
-	var result i64 = sys.InvokeNumber(function, count, argument, none, none, none, none)
-	if mode >= 5 && mode <= 7 { result = 0}
-	if(mode == 2 || mode == 4) && result < 0 { result = result + 65536 * 65536}
-	return cReturn(vm, entry, frame, 1, result, 0)
+	let args i64 = sys.Allocate(40)
+	for var index = 0; index < vmGet(msg, 1); index ++ {
+		let cell i64 = native.PointerAdd(msg, (5 + index) * 8)
+		if vmGet(msg, 2) & (1 << index) != 0 { vmSetPointer(args, index, cell)}
+		else { vmSetWord(args, index, vmWord(cell, 0))}
+	}
+	vmSetWord(msg, 4, sys.Invoke(function, vmGet(msg, 1), vmWord(args, 0), vmWord(args, 1), vmWord(args, 2), vmWord(args, 3), vmWord(args, 4)))
+	sys.Free(args)
+	return 1
 }
 fn sameText(left i64, right i64) -> bool { return left != native.Null() && vmTextEqual(left, right) == 1}
 
@@ -3520,7 +5403,7 @@ fn setWorkspaceMode(vm i64, path i64, mode i64) -> bool {
 	let state i64 = hostState(vm)
 	let parts i64 = workspaceParts(path)
 	if mode < 0 || mode > 511 || vmGet(state, 18) == 0 || parts == native.Null() { return false}
-	var file i64 = sys.Open(textAt(vmPointer(state, 18)), 3, 0)
+	var file i64 = fileOpen(textAt(vmPointer(state, 18)), 3, 0)
 	for var index = 0; index < vmLength(parts) && file >= 0; index ++ {
 		var way i64 = 2
 		if index + 1 < vmLength(parts) { way = 3}
@@ -3692,7 +5575,7 @@ fn supervisorWorker(mode i64) -> i64 {
 	}
 	return 7
 }
-fn workerCommand(mode any) -> i64 {
+fn workerCommand(mode text) -> i64 {
 	let arguments i64 = vmNewArray(0, 8)
 	vmAppend(arguments, native.Tag(textOf("--native-test-worker")))
 	vmAppend(arguments, native.Tag(textOf(mode)))
@@ -3754,7 +5637,7 @@ fn callbackType(vm i64, descriptor i64, part i64) -> i64 {
 }
 
 // nameCallbackFailure says at which host function an exception escaped.
-fn nameCallbackFailure(vm i64, boundary any) {
+fn nameCallbackFailure(vm i64, boundary text) {
 	let state i64 = hostState(vm)
 	if vmGet(state, 23) != 0 {
 		let named i64 = keepText(vmConcat(textWith(textOf(boundary), ": exception escaped callback: "), vmPointer(state, 22)))
@@ -3805,12 +5688,17 @@ fn vmCallback(vm i64, descriptor i64, closure i64, argument i64, answer i64) -> 
 	vmSetPointer(vm, 7, calls)
 	vmSet(vm, 8, capacity)
 	vmSet(vm, 9, vmGet(closure, 0))
-	let status i64 = vmExecute(vm)
+	let status i64 = vmExecuteTraced(vm, closure, parameters)
 	vmSet(vm, 5, savedStack)
 	vmSet(vm, 6, savedEnd)
 	vmSet(vm, 7, savedCalls)
 	vmSet(vm, 8, savedCapacity)
 	vmSet(vm, 9, savedEntry)
+	// The next callback on this host invocation must root the caller's
+	// live frame, even if the previous callback made host calls of its own.
+	vmSet(vm, 46, vmGet(segment, 1))
+	vmSet(vm, 47, vmGet(segment, 2))
+	vmSet(vm, 48, vmGet(segment, 3))
 	vmSet(vm, 50, vmGet(vm, 50) - 1)
 	vmSet(vm, 42, savedRoot)
 	if savedRoot != 0 { vmSet(vm, 55, vmGet(vm, 55) - 1)}
@@ -3818,6 +5706,7 @@ fn vmCallback(vm i64, descriptor i64, closure i64, argument i64, answer i64) -> 
 	vmFree(stack)
 	vmFree(calls)
 	if status == 0 { return true}
+	if status == 4 { return false}
 	return callbackFailed(vm, vmFailureText(vm), vmGet(vm, 18))
 }
 
@@ -4382,7 +6271,7 @@ fn prepareTrace(vm i64, settings i64) -> i64 {
 	return state
 }
 // traceList is a setting that is a JSON array of strings, or Null.
-fn traceList(settings i64, name any) -> i64 {
+fn traceList(settings i64, name text) -> i64 {
 	let source i64 = jsonMember(settings, textOf(name))
 	if source == native.Null() { return source}
 	let items i64 = jsonFragments(textAt(source), vmLength(source), false)
@@ -4399,16 +6288,16 @@ fn traceList(settings i64, name any) -> i64 {
 
 // traceField writes a JSON member's name, after a comma unless it is the
 // first; traceNumber and traceWord write whole members.
-fn traceField(line i64, name any) {
+fn traceField(line i64, name text) {
 	if native.LoadU8(native.PointerAdd(vmPointer(line, 2), vmGet(line, 0) - 1)) != 123 { bufferWith(line, ",")}
 	bufferValue(line, jsonQuote(textOf(name)))
 	bufferWith(line, ":")
 }
-fn traceNumber(line i64, name any, value i64) {
+fn traceNumber(line i64, name text, value i64) {
 	traceField(line, name)
 	bufferValue(line, vmDecimal(value))
 }
-fn traceWord(line i64, name any, value i64) {
+fn traceWord(line i64, name text, value i64) {
 	traceField(line, name)
 	bufferValue(line, jsonQuote(value))
 }
@@ -4498,7 +6387,7 @@ fn exportTrace(vm i64, program i64, state i64, file i64) -> bool {
 	return written
 }
 
-fn traceFail(message any) -> i64 {
+fn traceFail(message text) -> i64 {
 	writeCString(2, "scope-trace: ")
 	writeCString(2, message)
 	writeCString(2, "\n")
@@ -4518,7 +6407,7 @@ fn runTraced(vm i64, program i64, path i64) -> i64 {
 	if destination == native.Null() { return traceFail("invalid output path")}
 	let state i64 = prepareTrace(vm, settings)
 	if state == native.Null() { return traceFail("invalid configuration")}
-	let file i64 = sys.Open(destination, 5, 384)
+	let file i64 = fileOpen(destination, 5, 384)
 	if file < 0 {
 		traceFreeNames(vmPointer(traceExtra(state, 5), 0))
 		sys.Free(state)
@@ -4564,12 +6453,12 @@ fn writeFailureDetail(detail i64) {
 //
 // VM state slots: 0 code, 1 functions, 2 texts, 3 ints, 4 function count,
 // 5 stack, 6 stack end, 7 calls, 8 call capacity, 9 entry, 10 failure,
-// 11 result count, 12 result, 16 reference maps; 23-31 are the M23
+// 11 result count, 12 result, 15 retained host roots, 16 reference maps; 23-31 are the M23
 // deadline state (see vmCheckpoint). A call record is [return pc,
 // caller base, deadline the callee owns, 1 when the callee is a defer
 // thunk]. Slots 64 and 65 hold the generation-5 adapter table and count.
 
-fn vmGeneration() -> i64 { return 8}
+fn vmGeneration() -> i64 { return 9}
 fn vmAllocate(bytes i64) -> i64 { return sys.Allocate(bytes + 8)}
 
 // vmFree frees a block from vmAllocate.
@@ -4625,6 +6514,45 @@ fn vmLength(object i64) -> i64 {
 fn vmHeap() -> i64 { return native.GlobalLoad(4)}
 fn vmSetHeap(vm i64) { native.GlobalStore(4, vm)}
 
+// A host operation that keeps a language value after it returns registers
+// that value here. VM slot 15 is itself a collector root, and points to a
+// heap array whose words the collector traces. Kept/native blocks are not
+// scanned. Handles are one-based indexes so those blocks contain no heap
+// address. The collector is non-moving; if that changes, this root table is
+// the single place whose entries must be updated by the moving collector.
+fn vmHold(vm i64, word i64) -> i64 {
+	var roots i64 = vmPointer(vm, 15)
+	if roots == native.Null() {
+		roots = vmNewArray(0, 8)
+		vmSetPointer(vm, 15, roots)
+	}
+	for var index = 0; index < vmLength(roots); index ++ {
+		if vmPointer(vmPointer(roots, 3), index) == native.Null() {
+			vmSetWord(vmPointer(roots, 3), index, word)
+			return index + 1
+		}
+	}
+	vmAppendWord(roots, word)
+	return vmLength(roots)
+}
+
+fn vmHeld(vm i64, handle i64) -> i64 {
+	if handle <= 0 || vmPointer(vm, 15) == native.Null() || handle > vmLength(vmPointer(vm, 15)) { return native.Null()}
+	return vmWord(vmPointer(vmPointer(vm, 15), 3), handle - 1)
+}
+
+fn vmReplaceHeld(vm i64, handle i64, word i64) -> i64 {
+	if handle <= 0 { return vmHold(vm, word)}
+	vmSetWord(vmPointer(vmPointer(vm, 15), 3), handle - 1, word)
+	return handle
+}
+
+fn vmDropHeld(vm i64, handle i64) {
+	if handle > 0 && vmPointer(vm, 15) != native.Null() && handle <= vmLength(vmPointer(vm, 15)) {
+		vmSetPointer(vmPointer(vmPointer(vm, 15), 3), handle - 1, native.Null())
+	}
+}
+
 // vmMinimumThreshold is the allocation that starts the first collection
 // and the least between two (8 MB).
 fn vmMinimumThreshold() -> i64 { return 8388608}
@@ -4632,7 +6560,7 @@ fn vmMinimumThreshold() -> i64 { return 8388608}
 fn vmHeapInit(vm i64) {
 	vmSetPointer(vm, 61, vmHeap())
 	vmSetPointer(vm, 36, vmPageHeap())
-	vmSet(vm, 40, vmMinimumThreshold())
+	vmSet(vm, 40, vmCollectionThreshold(vmPointer(vm, 36), 0))
 	vmSetPointer(vm, 49, vmAllocate(256 * 40))
 	vmSetPointer(vm, 54, vmAllocate(18 * 8))
 	vmSetPointer(vm, 56, vmAllocate(4096 * 8))
@@ -4656,9 +6584,46 @@ fn vmHeapInit(vm i64) {
 	vmSetHeap(vm)
 }
 
-// vmRegionBytes is the address space a heap reserves (32 GB); pages hold
-// memory only once they are used.
+// Largest supported program heap budget. Only touched pages use physical memory.
 fn vmRegionBytes() -> i64 { return 34359738368}
+
+// Parse the budget before allocating the program heap.
+fn vmMemoryLimit() -> i64 {
+	let env i64 = sys.Getenv("EV_MEMORY_LIMIT")
+	if env == native.Null() {
+		let budget i64 = sys.PhysicalMemory() / 2
+		if budget <= 0 { writeCString(2, "runtime: cannot determine physical memory\n"); sys.Exit(2)}
+		if budget > vmRegionBytes() { return vmRegionBytes()}
+		return budget
+	}
+	let end i64 = sys.Length(env)
+	var at i64 = 0
+	var value i64 = 0
+	for at < end {
+		let digit i64 = native.LoadU8(native.PointerAdd(env, at)) - 48
+		if digit < 0 || digit > 9 { break}
+		if value >(vmRegionBytes() - digit) / 10 { break}
+		value = value * 10 + digit
+		at ++
+	}
+	let suffix i64 = native.PointerAdd(env, at)
+	var unit i64 = 0
+	if at == end { unit = 1
+	} else if sys.SameString(suffix, "KiB") { unit = 1024
+	} else if sys.SameString(suffix, "MiB") { unit = 1048576
+	} else if sys.SameString(suffix, "GiB") { unit = 1073741824}
+	if value == 0 || unit == 0 || value > vmRegionBytes() / unit {
+		writeCString(2, "runtime: invalid EV_MEMORY_LIMIT (use bytes, KiB, MiB or GiB, up to 32 GiB)\n")
+		sys.Exit(2)
+	}
+	return value * unit
+}
+
+fn vmClaim(heap i64, bytes i64) {
+	let used i64 = vmGet(heap, 396)
+	if bytes < 0 || bytes > vmGet(heap, 395) - used { vmOutOfMemory()}
+	vmSet(heap, 396, used + bytes)
+}
 
 // vmPageHeap reserves a heap's region and makes its page state: [0] the
 // region's address (a number), [1] pages in use from its start, [2] pages
@@ -4667,13 +6632,17 @@ fn vmRegionBytes() -> i64 { return 34359738368}
 // each slot size s (16 to 2048 bytes, index s / 16): [8 + index] its free
 // list, [137 + index] the next unused slot of its current page and
 // [266 + index] that page's end (numbers).
+// Slots 395 and 396 hold the program budget and the bytes charged to it.
 fn vmPageHeap() -> i64 {
-	let heap i64 = vmAllocate(395 * 8)
-	let base i64 = sys.Reserve(vmRegionBytes())
+	let heap i64 = vmAllocate(397 * 8)
+	let budget i64 = vmMemoryLimit()
+	vmSet(heap, 395, budget)
+	let pages i64 = (budget + 65535) / 65536
+	let base i64 = sys.Reserve(pages * 65536)
 	if base == native.Null() { vmOutOfMemory()}
 	vmSet(heap, 0, native.Tag(base))
-	vmSet(heap, 2, vmRegionBytes() / 65536)
-	vmSetPointer(heap, 3, vmAllocate(vmRegionBytes() / 65536 * 8))
+	vmSet(heap, 2, pages)
+	vmSetPointer(heap, 3, vmAllocate(pages * 8))
 	vmSetPointer(heap, 4, vmAllocate(256 * 16))
 	vmSet(heap, 6, 256)
 	return heap
@@ -4699,6 +6668,8 @@ fn vmPageAddress(heap i64, page i64) -> i64 { return native.Untag(vmGet(heap, 0)
 // vmTakePages returns the first of count free pages in a row, zeroed: a
 // freed run (first fit) or pages past those in use, which are zero already.
 fn vmTakePages(heap i64, count i64) -> i64 {
+	if count > vmGet(heap, 2) { vmOutOfMemory()}
+	vmClaim(heap, count * 65536)
 	let runs i64 = vmPointer(heap, 4)
 	for var index = 0; index < vmGet(heap, 5); index ++ {
 		let first i64 = vmGet(runs, index * 2)
@@ -4726,6 +6697,7 @@ fn vmTakePages(heap i64, count i64) -> i64 {
 // vmFreePages returns count pages from first to the free runs, joined with
 // the runs next to them, and lets the system reclaim their memory.
 fn vmFreePages(heap i64, first i64, count i64) {
+	vmSet(heap, 396, vmGet(heap, 396) - count * 65536)
 	let table i64 = vmPointer(heap, 3)
 	for var page = first; page < first + count; page ++ { vmSet(table, page, 0)}
 	sys.Reclaim(vmPageAddress(heap, first), count * 65536)
@@ -4781,6 +6753,7 @@ fn vmObject(kind i64, bytes i64) -> i64 {
 	} else {
 		let heap i64 = vmPointer(vm, 36)
 		var total i64 = bytes + 16
+		if vmGet(vm, 66) != 0 && (kind == 4 || kind == 5) { total += bytes / 8}
 		if total < 32 { total = 32}
 		if total <= 2048 {
 			let size i64 = vmSlotSize(total)
@@ -4814,14 +6787,42 @@ fn vmObject(kind i64, bytes i64) -> i64 {
 	return native.PointerAdd(block, 16)
 }
 
+// Records and closures in a presence-aware program keep field flags after
+// their payload. The collector scans only the payload length in the header.
+fn vmFieldFlags(object i64) -> i64 { return native.PointerAdd(object, vmGet(vmHeader(object), 1))}
+
+fn vmStackFlags(vm i64, base i64, shadow i64) -> i64 {
+	return native.PointerAdd(shadow, (native.Tag(base) - vmGet(vm, 5)) / 8)
+}
+
+fn vmTracksPresence() -> bool {
+	let vm i64 = vmHeap()
+	return vm != native.Null() && vmGet(vm, 66) != 0
+}
+
 // vmBuffer allocates an owned element or slot buffer and counts it.
 fn vmBuffer(bytes i64) -> i64 {
 	let vm i64 = vmHeap()
+	var heap i64 = native.Null()
 	if vm != native.Null() {
+		heap = vmPointer(vm, 36)
+		vmClaim(heap, bytes + 24)
 		if vmGet(vm, 59) != 0 { vmCountObject(vm, 0, bytes)}
 		vmHeapCharge(vm, bytes)
 	}
-	return vmAllocate(bytes)
+	let block i64 = vmAllocate(bytes + 16)
+	if block == native.Null() { vmOutOfMemory()}
+	vmSetPointer(block, 0, heap)
+	vmSet(block, 1, bytes + 24)
+	return native.PointerAdd(block, 16)
+}
+
+fn vmFreeBuffer(data i64) {
+	if data == native.Null() { return}
+	let block i64 = native.PointerAdd(data, 0 - 16)
+	let heap i64 = vmPointer(block, 0)
+	if heap != native.Null() { vmSet(heap, 396, vmGet(heap, 396) - vmGet(block, 1))}
+	vmFree(block)
 }
 
 fn vmHeapCharge(vm i64, bytes i64) {
@@ -5016,7 +7017,7 @@ fn vmTraceObject(vm i64, object i64) {
 		let end i64 = native.PointerAdd(slots, native.LoadU64(native.PointerAdd(object, 8)) * 24)
 		var entry i64 = slots
 		for native.RawLess(entry, end) {
-			if native.LoadU64(entry) == 1 {
+			if native.LoadU8(entry) == 1 {
 				if textKeys { vmMark(vm, native.LoadWord(native.PointerAdd(entry, 8)))}
 				vmMark(vm, native.LoadWord(native.PointerAdd(entry, 16)))
 			}
@@ -5118,17 +7119,12 @@ fn vmCollect(vm i64, base i64, pc i64, depth i64) {
 	}
 	let marked i64 = vmNow()
 	vmSweep(vm, false)
-	// When survivors are small, leave one live set of slack. After
-	// 46 MiB, aim for 92 MiB before the next mark. Even a large live
-	// set gets a 20 MiB window to amortize full tracing. Keep the
-	// initial floor and the explicit stress and disabled modes.
-	let live i64 = vmGet(vm, 45)
-	var window i64 = 92 * 1048576 - live
-	if window < 20 * 1048576 { window = 20 * 1048576}
-	var threshold i64 = live
-	if threshold > window { threshold = window}
-	if threshold < vmMinimumThreshold() { threshold = vmMinimumThreshold()}
-	if vmGet(vm, 43) == 0 { vmSet(vm, 40, threshold)}
+	// Collect again once the heap has grown by three quarters, so that the
+	// time spent marking stays in proportion to what the program allocates.
+	// Doubling is a little faster, but compiling the toolchain then passes
+	// its 450 MB limit. Keep the initial floor and the explicit stress and
+	// disabled modes.
+	if vmGet(vm, 43) == 0 { vmSet(vm, 40, vmCollectionThreshold(heap, vmGet(vm, 45)))}
 	vmSet(vm, 39, 0)
 	vmSet(vm, 51, 0)
 	vmSet(vm, 41, vmGet(vm, 41) + 1)
@@ -5152,6 +7148,15 @@ fn vmCollect(vm i64, base i64, pc i64, depth i64) {
 		vmWriteDecimal(sys.PeakMemory() / 1048576)
 		writeCString(2, "\n")
 	}
+}
+
+// Leave room to reach the next safepoint even under a small budget.
+fn vmCollectionThreshold(heap i64, live i64) -> i64 {
+	var threshold i64 = live / 4 * 3
+	if threshold < vmMinimumThreshold() { threshold = vmMinimumThreshold()}
+	let headroom i64 = (vmGet(heap, 395) - vmGet(heap, 396)) / 2
+	if threshold > headroom { return headroom}
+	return threshold
 }
 
 // vmSweep frees every unmarked object, unmarks the others and records the
@@ -5193,7 +7198,7 @@ fn vmSweep(vm i64, release bool) {
 						if kind == 3 { live = live + native.LoadU64(native.PointerAdd(object, 8)) * 24}
 					} else {
 						if flags & 32 != 0 { vmSet(stats, 15, vmGet(stats, 15) + 1)}
-						if kind == 2 || kind == 3 { vmFree(native.Untag(native.LoadU64(native.PointerAdd(object, 24))))}
+						if kind == 2 || kind == 3 { vmFreeBuffer(native.Untag(native.LoadU64(native.PointerAdd(object, 24))))}
 						freed = freed + 1
 						if ! release {
 							if size > 65536 { vmFreePages(heap, page, step)
@@ -5220,7 +7225,7 @@ fn vmSweep(vm i64, release bool) {
 fn vmHeapFree(vm i64) {
 	vmSweep(vm, true)
 	let heap i64 = vmPointer(vm, 36)
-	sys.Unreserve(vmPageAddress(heap, 0), vmRegionBytes())
+	sys.Unreserve(vmPageAddress(heap, 0), vmGet(heap, 2) * 65536)
 	vmFree(vmPointer(heap, 3))
 	vmFree(vmPointer(heap, 4))
 	vmFree(heap)
@@ -5281,16 +7286,49 @@ fn vmSetElementWord(array i64, index i64, word i64) {
 	} else { native.StoreU8(native.PointerAdd(data, index), native.Tag(native.RawAnd(word, native.Untag(255))))}
 }
 
+fn vmArrayFlags(array i64) -> i64 {
+	return native.PointerAdd(vmPointer(array, 3), vmGet(array, 1) * vmElementBytes(vmGet(array, 2)))
+}
+
+fn vmFlagBytes(count i64) -> i64 { return(count + 7) / 8}
+
+fn vmFlag(flags i64, index i64) -> i64 {
+	return(native.LoadU8(native.PointerAdd(flags, index / 8)) >>(index & 7)) & 1
+}
+
+fn vmSetFlag(flags i64, index i64, value i64) {
+	let address i64 = native.PointerAdd(flags, index / 8)
+	let mask i64 = 1 << (index & 7)
+	let bits i64 = native.LoadU8(address)
+	if value != 0 { native.StoreU8(address, bits | mask)} else { native.StoreU8(address, bits & (255 - mask))}
+}
+
+// Slices own their buffers. A copy may stop partway through a destination byte.
+fn vmCopyFlags(destination i64, source i64, low i64, count i64) {
+	var first i64 = 0
+	if(low & 7) == 0 && count >= 8 {
+		sys.Move(destination, native.PointerAdd(source, low / 8), count / 8)
+		first = count - (count & 7)
+	}
+	for var index = first; index < count; index ++ { vmSetFlag(destination, index, vmFlag(source, low + index))}
+}
+
+fn vmArrayBuffer(capacity i64, bytes i64) -> i64 {
+	if capacity < 0 || capacity > vmRegionBytes() / bytes { vmOutOfMemory()}
+	if vmTracksPresence() { return vmBuffer(capacity * bytes + vmFlagBytes(capacity))}
+	return vmBuffer(capacity * bytes)
+}
+
 fn vmNewArray(length i64, size i64) -> i64 {
 	let array i64 = vmObject(2, 32)
 	vmSet(array, 0, length)
 	vmSet(array, 1, length)
 	vmSet(array, 2, size)
-	vmSetPointer(array, 3, vmBuffer(length * vmElementBytes(size)))
+	vmSetPointer(array, 3, vmArrayBuffer(length, vmElementBytes(size)))
 	return array
 }
 
-fn vmTextFrom(bytes any, length i64) -> i64 {
+fn vmTextFrom<T: sys.Address>(bytes T, length i64) -> i64 {
 	let object i64 = vmNewText(length)
 	sys.Copy(native.PointerAdd(object, 8), bytes, length)
 	return object
@@ -5307,10 +7345,11 @@ fn vmAppendWord(array i64, word i64) {
 		var capacity i64 = length * 2
 		if capacity < 4 { capacity = 4}
 		let bytes i64 = vmElementBytes(size)
-		let data i64 = vmBuffer(capacity * bytes)
+		let data i64 = vmArrayBuffer(capacity, bytes)
+		if vmTracksPresence() { sys.Copy(native.PointerAdd(data, capacity * bytes), vmArrayFlags(array), vmFlagBytes(length))}
 		let old i64 = vmPointer(array, 3)
 		sys.Copy(data, old, length * bytes)
-		vmFree(old)
+		vmFreeBuffer(old)
 		vmSetPointer(array, 3, data)
 		vmSet(array, 1, capacity)
 	}
@@ -5341,6 +7380,7 @@ fn vmSlice(vm i64, value i64, low i64, high i64, text bool) -> i64 {
 	let copy i64 = vmNewArray(end - low, size)
 	let bytes i64 = vmElementBytes(size)
 	sys.Copy(vmPointer(copy, 3), native.PointerAdd(vmPointer(value, 3), low * bytes), (end - low) * bytes)
+	if vmTracksPresence() { vmCopyFlags(vmArrayFlags(copy), vmArrayFlags(value), low, end - low)}
 	return copy
 }
 
@@ -5392,7 +7432,7 @@ fn vmMapFind(table i64, key i64) -> i64 {
 	var searching bool = true
 	for searching {
 		let entry i64 = vmMapEntry(table, slot)
-		let state i64 = vmGet(entry, 0)
+		let state i64 = native.LoadU8(entry)
 		if state == 0 { searching = false
 		} else if state == 1 {
 			if vmKeyEqual(kind, vmWord(entry, 1), key) {
@@ -5415,7 +7455,7 @@ fn vmMapInsert(table i64, key i64, value i64) {
 	var searching bool = true
 	for searching {
 		let entry i64 = vmMapEntry(table, slot)
-		let state i64 = vmGet(entry, 0)
+		let state i64 = native.LoadU8(entry)
 		if state == 1 { slot = (slot + 1) & (capacity - 1)
 		} else {
 			if state == 2 { vmSet(table, 4, vmGet(table, 4) - 1)}
@@ -5439,9 +7479,14 @@ fn vmMapGrow(table i64) {
 	vmSetPointer(table, 3, vmBuffer(next * 24))
 	for var slot = 0; slot < capacity; slot ++ {
 		let entry i64 = native.PointerAdd(slots, slot * 24)
-		if vmGet(entry, 0) == 1 { vmMapInsert(table, vmWord(entry, 1), vmWord(entry, 2))}
+		if native.LoadU8(entry) == 1 {
+			vmMapInsert(table, vmWord(entry, 1), vmWord(entry, 2))
+			if native.LoadU8(native.PointerAdd(entry, 1)) != 0 {
+				native.StoreU8(native.PointerAdd(vmMapEntry(table, vmMapFind(table, vmWord(entry, 1))), 1), 1)
+			}
+		}
 	}
-	vmFree(slots)
+	vmFreeBuffer(slots)
 }
 
 fn vmMapSet(table i64, key i64, value i64) {
@@ -5496,9 +7541,7 @@ fn vmLoadPayload(payload i64, length i64) -> i64 {
 	if length < 20 { return rejectArtifact("truncated ABF v3 payload")}
 	if ! sys.Equal(payload, "ABF3", 4) { return rejectArtifact("invalid ABF v3 payload")}
 	let generation i64 = vmU32(native.PointerAdd(payload, 4))
-	// The seed that builds this release writes generation 7, which means
-	// the same here.
-	if generation != vmGeneration() && generation != 7 {
+	if generation != vmGeneration() && generation != vmGeneration() + 1 {
 		return rejectArtifactText(textWith(vmConcat(textOf("artifact from compiler generation "), vmDecimal(generation)), " cannot run on this runner; rebuild it with this ev"))
 	}
 	let entry i64 = vmU32(native.PointerAdd(payload, 12))
@@ -5523,7 +7566,8 @@ fn vmLoadPayload(payload i64, length i64) -> i64 {
 	let hosts i64 = vmSectionCount(payload, 6)
 	if vmSectionCount(payload, 9) != functions { return rejectArtifact("invalid ABF v3 names")}
 	if ! vmAdaptersValid(payload, functions) { return rejectArtifact("invalid ABF v3 adapter table")}
-	let vm i64 = vmAllocate(66 * 8)
+	let vm i64 = vmAllocate(69 * 8)
+	if generation == vmGeneration() + 1 { vmSetPointer(vm, 68, vmAllocate(16))}
 	vmHeapInit(vm)
 	let textTable i64 = vmAllocate(texts * 8)
 	var at i64 = vmSectionOffset(payload, 1)
@@ -5533,6 +7577,7 @@ fn vmLoadPayload(payload i64, length i64) -> i64 {
 		let size i64 = vmU32(native.PointerAdd(payload, at))
 		if at + 4 + size > textEnd { return rejectArtifact("truncated ABF v3 text table")}
 		// Literal texts live as long as the VM, outside the heap.
+		vmClaim(vmPointer(vm, 36), size + 8)
 		let object i64 = vmAllocate(size + 8)
 		vmSet(object, 0, size)
 		sys.Copy(native.PointerAdd(object, 8), native.PointerAdd(payload, at + 4), size)
@@ -5557,12 +7602,20 @@ fn vmLoadPayload(payload i64, length i64) -> i64 {
 	let hostTable i64 = vmLoadHosts(payload, hosts, textTable, texts)
 	if hostTable == native.Null() { return rejectArtifact("invalid ABF v3 host-call table")}
 	// HOSTN names a host-call table entry, checked once here.
+	// A physical pointer test can always inspect its target directly. Other
+	// tests need shadow state only if this program can produce an absent slot.
+	var observes bool = false
+	var produces bool = false
 	for var pc = 0; pc < instructions; pc ++ {
 		let named i64 = native.LoadU16(native.PointerAdd(code, pc * 8))
+		if named == 122 && native.LoadU16(native.PointerAdd(code, pc * 8 + 6)) == 0 { observes = true}
+		if named == 121 || named == 123 || named == 51 || named == 89 || named == 28 || named == 56 || named == 57 { produces = true}
+		if named >= 121 && named <= 124 && generation == vmGeneration() { return rejectArtifact("presence instruction requires generation 10")}
 		if named == 53 || named == 108 {
 			if native.LoadU16(native.PointerAdd(code, pc * 8 + 2)) >= hosts { return rejectArtifact("invalid ABF v3 host call")}
 		}
 	}
+	if observes && produces { vmSet(vm, 66, 1)}
 	let stackSlots i64 = 2097152
 	let stack i64 = vmAllocate(stackSlots * 8)
 	let callCapacity i64 = 262144
@@ -5704,8 +7757,10 @@ fn vmTrace(pc i64, op i64) {
 // vmMake runs MAKE (26) outside vmExecuteLoop: a slice of b's length
 // with c-byte elements into a.
 fn vmMake(vm i64, base i64, a i64, b i64, c i64) -> bool {
+	let word i64 = vmWord(base, b)
+	if native.RawLess(native.Untag(vmRegionBytes()), word) { vmOutOfMemory()}
 	let length i64 = vmGet(base, b)
-	if length < 0 {
+	if native.RawLess(word, native.Null()) {
 		vmFail(vm, "make: negative length")
 		return false
 	}
@@ -5791,7 +7846,10 @@ fn vmHost(vm i64, host i64, frame i64) -> bool {
 // callback that failed fails the call, whatever the host function
 // returned.
 fn vmHostNamed(vm i64, entry i64, frame i64) -> bool {
+	let server i64 = vmPointer(vm, 67)
+	if server != native.Null() && httpRecoveryExpired(server) { return true}
 	let done bool = hostInvoke(vm, entry, frame)
+	if server != native.Null() { httpRecoveryExpired(server)}
 	if vmGet(vm, 14) != 0 {
 		let state i64 = vmPointer(vm, 14)
 		if vmGet(state, 22) != 0 {
@@ -5876,7 +7934,7 @@ fn vmFunctionAt(vm i64, pc i64) -> i64 {
 }
 
 // vmFailureChain prefixes a failure that is not an exception with the
-// name of each function on the stack, outermost first
+// names of the outermost and innermost functions, outermost first
 // ("TestX: helper: message").
 // pc is the failing frame's next instruction; each call record holds its
 // caller's. VM slot 33 is set only by a deadline failure.
@@ -5894,7 +7952,13 @@ fn vmFailureChain(vm i64, depth i64, pc i64) {
 				vmSet(vm, 33, 0)
 				if level >= 0 { at = vmGet(native.PointerAdd(calls, level * 32), 0) - 1}
 			}
+			let deepest i64 = level
 			for level >= 0 {
+				if level >= 8 && deepest - level == 8 {
+					message = vmConcat(textOf("...: "), message)
+					level = 7
+					at = vmGet(native.PointerAdd(calls, level * 32), 0) - 1
+				}
 				let name i64 = vmShortName(vm, vmFunctionAt(vm, at))
 				if name != native.Null() { message = vmConcat(textWith(name, ": "), message)}
 				level = level - 1
@@ -5977,6 +8041,7 @@ fn vmCopy(destination i64, source i64) -> i64 {
 	var count i64 = vmLength(destination)
 	if vmLength(source) < count { count = vmLength(source)}
 	if count > 0 {
+		if vmTracksPresence() { vmCopyFlags(vmArrayFlags(destination), vmArrayFlags(source), 0, count)}
 		let size i64 = vmGet(destination, 2)
 		if size == vmGet(source, 2) { sys.Move(vmPointer(destination, 3), vmPointer(source, 3), count * vmElementBytes(size))
 		} else {
@@ -6145,7 +8210,17 @@ fn vmLimit(type i64, low bool) -> i64 {
 fn vmTypedOp(vm i64, base i64, op i64, a i64, b i64, c i64) -> bool {
 	let operator i64 = (op - 128) / 16
 	var type i64 = (op - 128) - operator * 16
-	if type == 0 { type = vmGet(base, c + 1)}
+	if type == 0 {
+		type = vmGet(base, c + 1)
+		if type == 0 - 1 {
+			let leftText i64 = vmPointer(base, b)
+			let rightText i64 = vmPointer(base, c)
+			if operator == 0 { vmSetPointer(base, a, vmConcat(leftText, rightText)); return true}
+			if operator == 10 { vmSet(base, a, vmTextLess(leftText, rightText)); return true}
+			if operator == 11 { vmSet(base, a, 1 - vmTextLess(rightText, leftText)); return true}
+			return vmFail(vm, "invalid text operation") != 0
+		}
+	}
 	let left i64 = vmWord(base, b)
 	var right i64 = native.Null()
 	if operator != 12 && operator != 25 { right = vmWord(base, c)}
@@ -6586,101 +8661,18 @@ fn vmRequire(vm i64, capability i64, descriptor i64) -> bool {
 // fails.
 // vmNativeOp stops the run at an instruction above the fused branches.
 // NATIVE (108) is a native-subset intrinsic, built for the native backend;
-// the VM refuses it as an unknown host function.
-fn vmNativeOp(vm i64, op i64, a i64) -> i64 {
+// the VM refuses it as an unknown host function. FAIL (111) carries its
+// message in register a.
+fn vmNativeOp(vm i64, base i64, op i64, a i64) -> i64 {
 	if op == 108 {
 		vmSetPointer(vm, 10, vmConcat(textOf("unknown host function "), vmPointer(vmPointer(vmPointer(vm, 34), a),-1)))
 		return 0
 	}
-	return vmFail(vm, "unsupported instruction")
-}
-
-// vmAnyOp runs the dynamic any instructions (M55 S05 B1; see the
-// emitter's list): AEQ (109), ATOA (110) and UNBOX (111). A box is a
-// record of its type name (word 1) and its value (word 2); nil is no box.
-fn vmAnyOp(vm i64, base i64, op i64, a i64, b i64, c i64) -> bool {
-	let box i64 = vmPointer(base, b)
-	if op == 109 {
-		vmSet(base, a, vmAnyEqual(box, vmPointer(base, c)))
-		return true
-	}
-	if op == 110 {
-		if box == native.Null() {
-			vmSetPointer(base, a, vmTextFrom("<nil>", 5))
-			return true
-		}
-		let kind i64 = vmAnyKind(vmPointer(box, 1))
-		if kind == 1 { vmSetPointer(base, a, vmTypedText(vmTypeCode(vmPointer(box, 1)), vmWord(box, 2)))
-		} else if kind == 2 {
-			if vmGet(box, 2) == 0 { vmSetPointer(base, a, vmTextFrom("false", 5))} else { vmSetPointer(base, a, vmTextFrom("true", 4))}
-		} else if kind == 3 { vmSetWord(base, a, vmWord(box, 2))
-		} else {
-			vmSetPointer(vm, 10, textWith(vmConcat(textOf("cannot convert any value of type "), vmPointer(box, 1)), " to text"))
-			return false
-		}
-		return true
-	}
 	if op == 111 {
-		let wanted i64 = vmPointer(base, c)
-		if box == native.Null() {
-			// A match on an enum value that was never set (M75) passes the
-			// whole message; a type name has no space.
-			if textStarts(wanted, "no value") {
-				vmSetPointer(vm, 10, wanted)
-				return false
-			}
-			if vmAnyKind(wanted) == 0 {
-				vmSet(base, a, 0)
-				return true
-			}
-			vmSetPointer(vm, 10, vmConcat(textOf("any value is nil, not "), wanted))
-			return false
-		}
-		let tag i64 = vmPointer(box, 1)
-		let word i64 = vmWord(box, 2)
-		if vmTextEqual(tag, wanted) == 1 {
-			vmSetWord(base, a, word)
-			return true
-		}
-		if vmAnyKind(tag) == 1 && vmAnyKind(wanted) == 1 {
-			let type i64 = vmTypeCode(wanted)
-			if ! vmConverts(type, word, vmTypeCode(tag) == 8) { return vmTypeOverflow(vm, type)}
-			vmSetWord(base, a, word)
-			return true
-		}
-		vmSetPointer(vm, 10, vmConcat(textWith(vmConcat(textOf("any value of type "), tag), " is not "), wanted))
-		return false
-	}
-	return vmFail(vm, "unsupported instruction") != 0
-}
-
-// vmAnyKind classifies a box's type name: 1 an integer type, 2 bool,
-// 3 text, 0 any other.
-fn vmAnyKind(tag i64) -> i64 {
-	if vmTypeCode(tag) != 0 { return 1}
-	if vmTextIs(tag, "bool") { return 2}
-	if vmTextIs(tag, "text") { return 3}
-	return 0
-}
-
-// vmAnyEqual compares two boxes: both nil, or the same type (any two
-// integer types count as one) and the same value, texts by content.
-fn vmAnyEqual(left i64, right i64) -> i64 {
-	if left == native.Null() || right == native.Null() {
-		if left == right { return 1}
+		vmSetPointer(vm, 10, vmPointer(base, a))
 		return 0
 	}
-	let leftTag i64 = vmPointer(left, 1)
-	let rightTag i64 = vmPointer(right, 1)
-	let kind i64 = vmAnyKind(leftTag)
-	if vmTextEqual(leftTag, rightTag) == 0 {
-		if kind != 1 || vmAnyKind(rightTag) != 1 { return 0}
-	}
-	if kind == 3 { return vmTextEqual(vmPointer(left, 2), vmPointer(right, 2))}
-	if ! native.RawEqual(vmWord(left, 2), vmWord(right, 2)) { return 0}
-	// A u64 past the i64 range has the bits of a negative number.
-	if native.RawLess(vmWord(left, 2), native.Null()) && kind == 1 { if(vmTypeCode(leftTag) == 8) != (vmTypeCode(rightTag) == 8) { return 0}}
-	return 1
+	return vmFail(vm, "unsupported instruction")
 }
 
 fn vmLateOp(vm i64, base i64, depth i64, op i64, a i64, b i64, c i64, pc i64) -> i64 {
@@ -6841,21 +8833,21 @@ fn vmExecute(vm i64) -> i64 {
 	if vmGet(vm, 59) != 0 {
 		if vmGet(vm, 50) == 0 {
 			// EV_VM_HEAP: report once the outermost run ends.
-			let result i64 = vmExecuteTraced(vm)
+			let result i64 = vmExecuteTraced(vm, native.Null(), 0)
 			vmHeapReport(vm)
 			return result
 		}
 	}
-	return vmExecuteTraced(vm)
+	return vmExecuteTraced(vm, native.Null(), 0)
 }
 
-fn vmExecuteTraced(vm i64) -> i64 {
-	if vmGet(vm, 32) == 0 { return vmExecuteLoop(vm)}
+fn vmExecuteTraced(vm i64, closure i64, parameters i64) -> i64 {
+	if vmGet(vm, 32) == 0 { return vmExecuteLoop(vm, closure, parameters)}
 	let state i64 = vmPointer(vm, 32)
 	let start i64 = vmGet(traceExtra(state, 1), 0)
 	let entry i64 = vmGet(vm, 9)
 	vmTraceCall(vm, entry, vmPointer(vm, 5), vmU32(native.PointerAdd(native.PointerAdd(vmPointer(vm, 1), entry * 16), 4)), 0)
-	let status i64 = vmExecuteLoop(vm)
+	let status i64 = vmExecuteLoop(vm, closure, parameters)
 	// A failed run delivers nothing to observers (depth -1).
 	for vmGet(traceExtra(state, 1), 0) > start { vmTraceLeave(vm, native.Null(), false, 0,-1)}
 	return status
@@ -7005,6 +8997,7 @@ fn vmNarrowOp(vm i64, base i64, op i64, a i64, b i64, c i64) -> bool {
 		}
 		let copy i64 = vmObject(4, bytes)
 		sys.Copy(copy, source, bytes)
+		if vmGet(vm, 66) != 0 { sys.Copy(vmFieldFlags(copy), vmFieldFlags(source), c + 1)}
 		vmSetPointer(base, a, copy)
 		return true
 	}
@@ -7092,10 +9085,106 @@ fn vmNarrowOp(vm i64, base i64, op i64, a i64, b i64, c i64) -> bool {
 
 // vmTraced says whether the loop goes on in a mode other than 1: 0 ends it
 // and 2, EV_VM_TRACE, prints the instruction at pc first.
-fn vmTraced(mode i64, code i64, pc i64) -> bool {
+fn vmTraced(mode i64, code i64, pc i64, vm i64, base i64, shadow i64) -> bool {
 	if mode == 0 { return false}
-	vmTrace(pc, native.Field(vmWord(code, pc), 0))
+	let word i64 = vmWord(code, pc)
+	let op i64 = native.Field(word, 0)
+	if mode == 3 {
+		if op >= 98 && op <= 107 || op == 15 || op == 16 || op == 17 { return true}
+		if op >= 1 && op < 15 && op != 3 || op == 32 || op >= 128 {
+			native.StoreU8(native.PointerAdd(vmStackFlags(vm, base, shadow), native.Field(word, 1)), 0)
+			return true
+		}
+	}
+	var ordinary i64 = mode
+	if mode > 4 {
+		ordinary -= 4
+		let server i64 = vmPointer(vm, 67)
+		if vmGet(server, 6) != 0 { return false}
+		if vmGet(server, 7) == 0 {
+			if httpRecoveryExpired(server) { return false}
+			vmSet(server, 7, 256)
+		}
+		vmSet(server, 7, vmGet(server, 7) - 1)
+	}
+	if ordinary == 2 || ordinary == 4 { vmTrace(pc, op)}
+	if ordinary >= 3 {
+		let frame i64 = vmStackFlags(vm, base, shadow)
+		vmPresenceStep(vm, base, frame, op, native.Field(word, 1), native.Field(word, 2), native.Field(word, 3))
+	}
 	return true
+}
+
+// One shadow byte per stack slot distinguishes implicit zero from every
+// explicit bit pattern, including all i64 and u64 values. CALL already
+// overlaps argument and parameter slots. RET moves both ranges together.
+fn vmPresenceStep(vm i64, base i64, frame i64, op i64, a i64, b i64, c i64) {
+	let target i64 = native.PointerAdd(frame, a)
+	if op == 121 || op == 123 { native.StoreU8(target, 1); return}
+	if op == 124 { native.StoreU8(target, 0); return}
+	if op == 3 || op == 96 || op == 114 || op == 120 {
+		native.StoreU8(target, native.LoadU8(native.PointerAdd(frame, b)))
+		return
+	}
+	if op == 19 { sys.Move(frame, target, b); return}
+	if op == 51 || op == 89 {
+		let object i64 = vmPointer(base, b)
+		var flag i64 = 1
+		if object != native.Null() && object != vmPointer(vm, 68) {
+			var slot i64 = 1
+			if op == 51 { slot += c}
+			flag = native.LoadU8(native.PointerAdd(vmFieldFlags(object), slot))
+		}
+		native.StoreU8(target, flag)
+		return
+	}
+	if op == 52 {
+		let object i64 = vmPointer(base, a)
+		if object != native.Null() && object != vmPointer(vm, 68) {
+			native.StoreU8(native.PointerAdd(vmFieldFlags(object), b + 1), native.LoadU8(native.PointerAdd(frame, c)))
+		}
+		return
+	}
+	if op == 28 || op == 29 {
+		var array i64 = vmPointer(base, b)
+		var index i64 = vmGet(base, c)
+		if op == 29 { array = vmPointer(base, a); index = vmGet(base, b)}
+		if array != native.Null() && index >= 0 && index < vmLength(array) {
+			let flags i64 = vmArrayFlags(array)
+			if op == 29 { vmSetFlag(flags, index, native.LoadU8(native.PointerAdd(frame, c)))
+			} else { native.StoreU8(target, vmFlag(flags, index))}
+		}
+		return
+	}
+	if op == 56 || op == 57 {
+		let table i64 = vmPointer(base, b)
+		var flag i64 = 1
+		if table != native.Null() {
+			let found i64 = vmMapFind(table, vmWord(base, c))
+			if found >= 0 { flag = native.LoadU8(native.PointerAdd(vmMapEntry(table, found), 1))}
+		}
+		native.StoreU8(target, flag)
+		if op == 57 { native.StoreU8(native.PointerAdd(target, 1), 0)}
+		return
+	}
+	if op == 65 {
+		let object i64 = vmPointer(base, a)
+		if object != native.Null() { sys.Copy(native.PointerAdd(frame, b + c), native.PointerAdd(vmFieldFlags(object), 2), vmGet(object, 1))}
+		return
+	}
+	if op == 30 {
+		if a == 3 || a == 4 || a == 5 { native.StoreU8(native.PointerAdd(frame, b), 0)}
+		return
+	}
+	if op == 53 || op == 108 {
+		let descriptor i64 = vmPointer(vmPointer(vm, 34), a)
+		for var index = 0; index < vmGet(descriptor, 2); index ++ { native.StoreU8(native.PointerAdd(frame, b + index), 0)}
+		return
+	}
+	if op >= 1 && op <= 14 || op >= 20 && op <= 28 || op >= 31 && op <= 46 || op >= 48 && op <= 51 ||
+	op >= 55 && op <= 57 || op >= 60 && op <= 64 || op >= 71 && op <= 89 || op >= 112 && op <= 119 || op >= 128 {
+		native.StoreU8(target, 0)
+	}
 }
 
 // vmExecuteLoop is the dispatch loop. The native backend turns the chain
@@ -7104,7 +9193,7 @@ fn vmTraced(mode i64, code i64, pc i64) -> bool {
 // ends in continue goes straight to the next one. Hot instructions are
 // inline; a cold one goes in a helper (vmWide, vmLateOp, vmHostNamed), so
 // that the registers the backend pins stay with the hot values.
-fn vmExecuteLoop(vm i64) -> i64 {
+fn vmExecuteLoop(vm i64, closure i64, parameters i64) -> i64 {
 	let code i64 = vmPointer(vm, 0)
 	let functions i64 = vmPointer(vm, 1)
 	let texts i64 = vmPointer(vm, 2)
@@ -7122,7 +9211,16 @@ fn vmExecuteLoop(vm i64) -> i64 {
 	var handlerCount i64 = 0
 	var raised i64 = native.Null()
 	if sys.Getenv("EV_VM_TRACE") != native.Null() { mode = 2}
-	for mode == 1 || vmTraced(mode, code, pc) {
+	var shadow i64 = native.Null()
+	if vmGet(vm, 66) != 0 {
+		shadow = vmAllocate((native.Tag(stackEnd) - native.Tag(base)) / 8 + 65536)
+		if closure != native.Null() {
+			sys.Copy(native.PointerAdd(shadow, parameters), native.PointerAdd(vmFieldFlags(closure), 2), vmGet(closure, 1))
+		}
+		mode += 2
+	}
+	if vmPointer(vm, 67) != native.Null() { mode += 4}
+	for mode == 1 || vmTraced(mode, code, pc, vm, base, shadow) {
 		let word i64 = vmWord(code, pc)
 		let op i64 = native.Field(word, 0)
 		let a i64 = native.Field(word, 1)
@@ -7232,11 +9330,24 @@ fn vmExecuteLoop(vm i64) -> i64 {
 				continue
 			} else if op > 127 {
 				if ! vmTypedOp(vm, base, native.Field(word, 0), a, b, c) { status = 2; mode = 0}
+			} else if op == 123 { vmSetPointer(base, a, vmPointer(vm, 68)); continue
+			} else if op == 122 {
+				var absent i64 = 0
+				if c != 0 {
+					let ptr i64 = vmPointer(base, b)
+					if ptr == native.Null() || c == 1 && ptr == vmPointer(vm, 68) { absent = 1}
+				}
+				if shadow != native.Null() {
+					let flags i64 = vmStackFlags(vm, base, shadow)
+					if c == 0 { absent = native.LoadU8(native.PointerAdd(flags, b))}
+					native.StoreU8(native.PointerAdd(flags, a), 0)
+				}
+				vmSet(base, a, absent)
+				continue
+			} else if op == 121 || op == 124 { continue
 			} else if op > 111 {
 				if ! vmNarrowOp(vm, base, native.Field(word, 0), a, b, c) { status = 2; mode = 0}
-			} else if op > 108 {
-				if ! vmAnyOp(vm, base, native.Field(word, 0), a, b, c) { status = 2; mode = 0}
-			} else { vmNativeOp(vm, native.Field(word, 0), a); status = 2; mode = 0}
+			} else { vmNativeOp(vm, base, native.Field(word, 0), a); status = 2; mode = 0}
 		} else if op == 97 {
 			// A drop hint only counts for EV_VM_HEAP's report.
 			if vmGet(vm, 59) != 0 { vmDropHint(vm, vmWord(base, a))}
@@ -7353,7 +9464,15 @@ fn vmExecuteLoop(vm i64) -> i64 {
 				vmSet(base, a, vmTextEqual(vmPointer(base, b), vmPointer(base, c)))
 				continue
 			} else if op == 26 {
-				if ! vmMake(vm, base, a, b, c) { status = 2; mode = 0}
+				// A single MAKE can cross the budget before the next periodic collection.
+				let heap i64 = vmPointer(vm, 36)
+				let length i64 = vmGet(base, b)
+				let width i64 = vmElementBytes(c)
+				if vmGet(vm, 43) != 2 && length >= 0 && length <= vmRegionBytes() && length * width + vmFlagBytes(length) + 65536 + 24 > vmGet(heap, 395) - vmGet(heap, 396) {
+					vmSafepoint(vm, base, pc - 1, depth)
+				}
+				if ! vmMake(vm, base, a, b, c) { status = 2; mode = 0
+				} else if shadow != native.Null() { let array i64 = vmPointer(base, a); sys.Fill(vmArrayFlags(array), vmFlagBytes(vmLength(array)), 255)}
 			} else if op == 30 {
 				if ! vmHostCall(vm, a, native.PointerAdd(base, b * 8)) { status = 2; mode = 0}
 			} else {
@@ -7388,9 +9507,11 @@ fn vmExecuteLoop(vm i64) -> i64 {
 					if length < vmGet(array, 1) && vmGet(array, 2) == 8 {
 						vmSetWord(vmPointer(array, 3), length, vmWord(base, b))
 						vmSet(array, 0, length + 1)
+						if shadow != native.Null() { vmSetFlag(vmArrayFlags(array), length, native.LoadU8(native.PointerAdd(vmStackFlags(vm, base, shadow), b)))}
 						continue
 					}
 					vmAppendWord(array, vmWord(base, b))
+					if shadow != native.Null() { vmSetFlag(vmArrayFlags(array), length, native.LoadU8(native.PointerAdd(vmStackFlags(vm, base, shadow), b)))}
 				}
 			} else if op == 45 {
 				let result i64 = vmSlice(vm, vmPointer(base, b), vmGet(base, c), vmGet(base, c + 1), true)
@@ -7414,6 +9535,7 @@ fn vmExecuteLoop(vm i64) -> i64 {
 			} else if op == 52 {
 				let record i64 = vmPointer(base, a)
 				if record == native.Null() { vmFail(vm, "cannot set a field of a missing map entry"); status = 2; mode = 0
+				} else if record == vmPointer(vm, 68) { vmFail(vm, "cannot write through a pointer to a frozen zero value"); status = 2; mode = 0
 				} else {
 					vmSetWord(record, b + 1, vmWord(base, c))
 					continue
@@ -7421,6 +9543,7 @@ fn vmExecuteLoop(vm i64) -> i64 {
 			} else if op == 50 {
 				let record i64 = vmObject(4, b * 8 + 8)
 				vmSet(record, 0, c)
+				if shadow != native.Null() { sys.Fill(native.PointerAdd(vmFieldFlags(record), 1), b, 1)}
 				vmSetPointer(base, a, record)
 			} else if op == 53 {
 				// Where this frame is, in case the host calls back (a segment).
@@ -7431,30 +9554,24 @@ fn vmExecuteLoop(vm i64) -> i64 {
 				} else if ! vmHostNamed(vm, vmPointer(vmPointer(vm, 34), a), native.PointerAdd(base, b * 8)) { status = 2; mode = 0}
 			} else { vmFail(vm, "unsupported instruction"); status = 2; mode = 0}
 		} else {
-			if op == 56 {
+			if op == 56 || op == 57 {
 				let table i64 = vmPointer(base, b)
-				if table == native.Null() { vmFail(vm, "value is not indexable"); status = 2; mode = 0
-				} else {
-					let found i64 = vmMapFind(table, vmWord(base, c))
-					if found >= 0 { vmSetWord(base, a, vmWord(vmMapEntry(table, found), 2))} else { vmSet(base, a, 0)}
-				}
-			} else if op == 57 {
-				let table i64 = vmPointer(base, b)
-				if table == native.Null() { vmFail(vm, "value is not indexable"); status = 2; mode = 0
-				} else {
-					let found i64 = vmMapFind(table, vmWord(base, c))
-					if found >= 0 {
-						vmSetWord(base, a, vmWord(vmMapEntry(table, found), 2))
-						vmSet(base, a + 1, 1)
-					} else {
-						vmSet(base, a, 0)
-						vmSet(base, a + 1, 0)
-					}
+				var slot i64 =-1
+				if table != native.Null() { slot = vmMapFind(table, vmWord(base, c))}
+				if slot >= 0 { vmSetWord(base, a, vmWord(vmMapEntry(table, slot), 2))} else { vmSet(base, a, 0)}
+				if op == 57 {
+					if slot >= 0 { vmSet(base, a + 1, 1)} else { vmSet(base, a + 1, 0)}
 				}
 			} else if op == 58 {
 				let table i64 = vmPointer(base, a)
 				if table == native.Null() { vmFail(vm, "value is not indexable"); status = 2; mode = 0
-				} else { vmMapSet(table, vmWord(base, b), vmWord(base, c))}
+				} else {
+					vmMapSet(table, vmWord(base, b), vmWord(base, c))
+					if shadow != native.Null() {
+						let slot i64 = vmMapFind(table, vmWord(base, b))
+						native.StoreU8(native.PointerAdd(vmMapEntry(table, slot), 1), native.LoadU8(native.PointerAdd(vmStackFlags(vm, base, shadow), c)))
+					}
+				}
 			} else if op == 55 { vmSetPointer(base, a, vmNewMap(b))
 			} else if op == 59 {
 				let table i64 = vmPointer(base, a)
@@ -7465,7 +9582,10 @@ fn vmExecuteLoop(vm i64) -> i64 {
 			} else if op == 62 { vmSet(base, a, vmTextLess(vmPointer(base, b), vmPointer(base, c)))
 			} else if op >= 64 {
 				if op < 66 {
-					if op == 64 { vmSetPointer(base, a, vmClosure(functions, b, native.PointerAdd(base, c * 8)))
+					if op == 64 {
+						let closure i64 = vmClosure(functions, b, native.PointerAdd(base, c * 8))
+						if shadow != native.Null() { sys.Copy(native.PointerAdd(vmFieldFlags(closure), 2), native.PointerAdd(vmStackFlags(vm, base, shadow), c), vmGet(closure, 1))}
+						vmSetPointer(base, a, closure)
 					} else {
 						let object i64 = vmPointer(base, a)
 						if object == native.Null() { vmFail(vm, "value is not callable"); status = 2; mode = 0
@@ -7536,7 +9656,15 @@ fn vmExecuteLoop(vm i64) -> i64 {
 		}
 		if vmGet(vm, 51) != 0 { vmSafepoint(vm, base, pc, depth)}
 	}
-	if status != 0 { vmFailureChain(vm, depth, pc)}
+	if vmPointer(vm, 67) != native.Null() && vmGet(vmPointer(vm, 67), 6) != 0 {
+		status = 4
+		vmSetPointer(vm, 10, native.Null())
+		vmSetPointer(vm, 18, native.Null())
+	}
+	if status != 0 && status != 4 { vmFailureChain(vm, depth, pc)}
+	// A host callback runs a loop of its own, so a server runs one a request.
+	vmFree(handlers)
+	vmFree(shadow)
 	return status
 }
 
@@ -7549,7 +9677,7 @@ fn vmDriverEntry() -> i64 {
 }
 
 // vmFunctionNamed returns the index of main.<name>, or -1.
-fn vmFunctionNamed(vm i64, name any) -> i64 {
+fn vmFunctionNamed<T: sys.Address>(vm i64, name T) -> i64 {
 	let length i64 = sys.Length(name)
 	for var index = 0; index < vmGet(vm, 4); index ++ {
 		let label i64 = vmFunctionName(vm, index)
@@ -7601,12 +9729,13 @@ fn vmSecondaryText(exception i64) -> i64 {
 // VM per test case).
 fn vmRelease(vm i64) {
 	vmHeapFree(vm)
+	vmFree(vmPointer(vm, 68))
 	vmFree(vmPointer(vm, 5))
 	vmFree(vmPointer(vm, 7))
 	vmFree(vm)
 }
 
-fn vmTextIs(object i64, value any) -> bool {
+fn vmTextIs(object i64, value text) -> bool {
 	let length i64 = sys.Length(value)
 	if vmLength(object) != length { return false}
 	if length == 0 { return true}
@@ -7770,7 +9899,7 @@ fn qualifyManifestCapabilities() {
 
 // sidecarPath is an artifact next to the executable or in its
 // installation's lib/ev, or Null.
-fn sidecarPath(name any) -> i64 {
+fn sidecarPath(name text) -> i64 {
 	let directory i64 = pathDirectory(lookupExecutable())
 	let local i64 = pathWith(directory, name)
 	if fileKind(local, true) != 0 { return local}
@@ -7792,7 +9921,7 @@ fn releaseIDCharacter(value i64, index i64) -> bool {
 	return index > 0 && (value == 45 || value == 46 || value == 95)
 }
 
-fn versionFail(message any) -> i64 {
+fn versionFail(message text) -> i64 {
 	writeCString(2, message)
 	return 2
 }
@@ -7841,7 +9970,7 @@ fn runVerifier(payload i64) -> i64 {
 	return status
 }
 
-fn command(name any) -> bool { return sys.SameString(native.Arg(1), name)}
+fn command(name text) -> bool { return sys.SameString(native.Arg(1), name)}
 
 fn runCommandLine() -> i64 {
 	let count i64 = native.ArgCount()
@@ -7851,6 +9980,7 @@ fn runCommandLine() -> i64 {
 	}
 	if count == 2 {
 		if command("--version") { return printVersion()}
+		if command("--job-supervisor") { return jobSupervisor()}
 		if command("--native-self-test") { return 42}
 		if command("--native-test-supervisor") { return supervisorTest()}
 	}
@@ -7867,9 +9997,12 @@ fn runCommandLine() -> i64 {
 	// The compiler inspects one file and runs the scope forms of check; the
 	// toolchain has every other command. It checks a folder, a file in the
 	// package it belongs to, and reads ev check --hints.
-	var compiler bool = command("check") || count == 3 && command("inspect")
-	if count == 3 && command("check") { compiler = false}
-	if command("check") { for var index = 2; index < count; index ++ { if sys.SameString(native.Arg(index), "--hints") { compiler = false}}}
+	var compiler bool = count == 3 && command("inspect")
+	if command("check") {
+		for var index = 2; index < count; index ++ {
+			if sys.SameString(native.Arg(index), "--scope-report") || sys.SameString(native.Arg(index), "--records-audit") { compiler = true}
+		}
+	}
 	var payload i64 = native.Null()
 	if compiler { payload = sidecarPath("compiler.evb")} else { payload = sidecarPath("toolchain.evb")}
 	if payload == native.Null() { return versionFail("payload: compiler/toolchain sidecar unavailable\n")}

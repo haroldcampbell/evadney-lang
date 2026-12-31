@@ -1,0 +1,7 @@
+module stdlib.time
+
+fn NowMS() -> i64 { return raw.UnixMillis()}
+
+fn MonotonicMS() -> i64 { return raw.MonotonicMillis()}
+
+fn SleepMS(ms i64) -> bool { return raw.SleepMillis(ms)}

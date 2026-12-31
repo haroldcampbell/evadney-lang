@@ -119,6 +119,23 @@ fn ListTree(root text, maxEntries i64) -> ([] text, Status) {
 	return files, filesystemStatus(outcome)
 }
 
+// ListDirectory names what one directory holds, of any kind, in byte order.
+fn ListDirectory(path text, maxEntries i64) -> ([] text, Status) {
+	if maxEntries < 0 || maxEntries > 4096 { return[] text {}, Status.Invalid}
+	let info, found = Metadata(path)
+	if found != Status.Ok{ return[] text {}, found}
+	if info.Kind != Kind.Directory{ return[] text {}, Status.WrongKind}
+	let names, listed = raw.ListDirectory(path)
+	if ! listed {
+		// The tree listing reports why a directory can't be opened.
+		let _, outcome = raw.ListTreeBounded(path, 0)
+		if outcome == 0 || outcome == 7 { return[] text {}, Status.IOFailure}
+		return[] text {}, filesystemStatus(outcome)
+	}
+	if len(names) > maxEntries { return[] text {}, Status.LimitExceeded}
+	return names, Status.Ok
+}
+
 fn MakeDirectories(path text) -> Status{
 	let info, status = Metadata(path)
 	if status == Status.Ok{
@@ -181,4 +198,28 @@ fn Copy(source text, destination text, limit i64) -> Status{
 	if status == ReadStatus.InvalidLimit{ return Status.Invalid}
 	if status != ReadStatus.Ok{ return Status.IOFailure}
 	return Publish(destination, value, false)
+}
+
+type Lock struct {
+	handle i64
+}
+
+fn TryLock(path text) -> (Lock, Status) {
+	if ! validPath(path) { return Lock{}, Status.Invalid}
+	let handle i64 = raw.AcquireFileLock(path)
+	if handle <= 0 { return Lock{}, filesystemStatus(0 - handle)}
+	return Lock{ handle: handle}, Status.Ok
+}
+
+fn Unlock(lock Lock) -> bool { return raw.ReleaseFileLock(lock.handle)}
+
+fn ReadRange(path text, offset i64, limit i64) -> ([] byte, ReadStatus) {
+	let data, outcome = raw.ReadFileRange(path, offset, limit)
+	if outcome == 0 { return data, ReadStatus.Ok}
+	if outcome == 1 { return[] byte {}, ReadStatus.InvalidLimit}
+	if outcome == 2 { return[] byte {}, ReadStatus.Missing}
+	if outcome == 3 { return[] byte {}, ReadStatus.NotRegular}
+	if outcome == 4 { return[] byte {}, ReadStatus.Denied}
+	if outcome == 7 { return[] byte {}, ReadStatus.SizeLimit}
+	return[] byte {}, ReadStatus.IOFailure
 }

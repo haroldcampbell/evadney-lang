@@ -13,35 +13,116 @@ type Status enum<i32> {
 	ServeFailed: 4
 }
 
+// TLSFiles enables TLS when both paths are set. The server process reads the
+// files under the network capability, as database paths are read under the
+// database capability.
+type TLSFiles struct {
+	Certificate text
+	Key text
+}
+
 type Config struct {
 	Address text
 	MaxRequestBytes i64
 	MaxResponseBytes i64
 	MaxConcurrent i64
+	ReadTimeoutMS i64
+	WriteTimeoutMS i64
 	HandlerTimeoutMS i64
 	ShutdownTimeoutMS i64
+	TLS TLSFiles
+	// An omitted Stop is nil. A true result starts the graceful shutdown.
+	Stop fn() -> bool
+}
+
+// transportConfig is the runner-facing, flat form of Config.
+type transportConfig struct {
+	Address text
+	MaxRequestBytes i64
+	MaxResponseBytes i64
+	MaxConcurrent i64
+	ReadTimeoutMS i64
+	WriteTimeoutMS i64
+	HandlerTimeoutMS i64
+	ShutdownTimeoutMS i64
+	TLSCertificate text
+	TLSKey text
+}
+
+type Header struct {
+	Name text
+	Value text
+}
+
+type SameSite enum {
+	Lax
+	Strict
+	None
+}
+
+type Cookie struct {
+	Name text
+	Value text
+	Path text
+	MaxAgeSeconds i64
+	AllowScript bool
+	AllowInsecure bool
+	SameSite SameSite
+}
+
+// PathParameter is one decoded {name} value selected by Routes.
+type PathParameter struct {
+	Name text
+	Value text
 }
 
 type Request struct {
+	Method text
+	Path text
+	Query text
+	Headers[] Header
 	Body[] byte
+	PathParameters[] PathParameter
 	Handle i64
+}
+
+type Part struct {
+	Body[] byte
+	State text
+	WaitMS i64
+	Done bool
 }
 
 type Response struct {
 	Status i64
+	ContentType text
+	Headers[] Header
 	Body[] byte
+	Next fn(text) -> Part
 }
 
 type TransportRequest struct {
 	Method text
+	Path text
+	Query text
+	Headers[] Header
 	Body[] byte
 	Handle i64
-	ReadStatus i64
 }
 
 type TransportResponse struct {
 	Status i64
+	ContentType text
+	Headers[] Header
 	Body[] byte
+	Next fn(text) -> TransportPart
+}
+
+type TransportPart struct {
+	Body[] byte
+	State text
+	WaitMS i64
+	Done bool
 }
 
 fn Cancelled(request Request) -> bool {
@@ -57,32 +138,457 @@ fn Wait(request Request, milliseconds i64) -> bool {
 	return raw.TransportWait(request.Handle, milliseconds)
 }
 
+fn equalHeaderName(left text, right text) -> bool {
+	let loweredLeft, leftOK = text.LowerASCII(left)
+	let loweredRight, rightOK = text.LowerASCII(right)
+	return leftOK && rightOK && loweredLeft == loweredRight
+}
+
+fn HeaderValue(request Request, name text) -> (text, bool) {
+	for var i = 0; i < len(request.Headers); i ++ {
+		if equalHeaderName(request.Headers[i].Name, name) { return request.Headers[i].Value, true}
+	}
+	return "", false
+}
+
+fn trimHeaderWhitespace(value text) -> text {
+	var start i64 = 0
+	var end i64 = len(value)
+	for start < end && (value[start] == ' ' || value[start] == '\t') { start ++}
+	for end > start && (value[end - 1] == ' ' || value[end - 1] == '\t') { end --}
+	return value[start: end]
+}
+
+fn cookieHeaderValue(header text, name text) -> (text, bool) {
+	var start i64 = 0
+	for var i = 0; i <= len(header); i ++ {
+		if i != len(header) && header[i] != ';' { continue}
+		let pair text = trimHeaderWhitespace(header[start: i])
+		var equal i64 = 0
+		for equal < len(pair) && pair[equal] != '=' { equal ++}
+		if equal > 0 && equal < len(pair) && validHeaderName(pair[: equal]) && pair[: equal] == name {
+			return pair[equal + 1:], true
+		}
+		start = i + 1
+	}
+	return "", false
+}
+
+fn CookieValue(request Request, name text) -> (text, bool) {
+	for var i = 0; i < len(request.Headers); i ++ {
+		if ! equalHeaderName(request.Headers[i].Name, "Cookie") { continue}
+		let value, found = cookieHeaderValue(request.Headers[i].Value, name)
+		if found { return value, true}
+	}
+	return "", false
+}
+
+fn PathValue(request Request, name text) -> (text, bool) {
+	for var i = 0; i < len(request.PathParameters); i ++ {
+		if request.PathParameters[i].Name == name { return request.PathParameters[i].Value, true}
+	}
+	return "", false
+}
+
+type Route struct {
+	Method text
+	Pattern text
+	Handle fn(Request) -> Response
+}
+
+type routeSegment struct {
+	Value text
+	Parameter bool
+}
+
+type parsedRoute struct {
+	Method text
+	Segments[] routeSegment
+	Handle fn(Request) -> Response
+}
+
+fn hexDigit(value byte) -> (byte, bool) {
+	if value >= '0' && value <= '9' { return value - '0', true}
+	if value >= 'A' && value <= 'F' { return value - 'A' + 10, true}
+	if value >= 'a' && value <= 'f' { return value - 'a' + 10, true}
+	return 0, false
+}
+
+fn decodePathSegment(segment text) -> (text, bool) {
+	var decoded[] byte = [] byte {}
+	for var i = 0; i < len(segment); i ++ {
+		if segment[i] != '%' {
+			decoded = append(decoded, segment[i])
+			continue
+		}
+		if i + 2 >= len(segment) { return "", false}
+		let high, highOK = hexDigit(segment[i + 1])
+		let low, lowOK = hexDigit(segment[i + 2])
+		if ! highOK || ! lowOK { return "", false}
+		decoded = append(decoded, high * 16 + low)
+		i += 2
+	}
+	let result text = text(decoded)
+	return result, text.ValidUTF8(result)
+}
+
+fn splitPath(path text) -> ([] text, bool) {
+	if path == "/" { return[] text {}, true}
+	if len(path) < 2 || path[0] != '/' { return[] text {}, false}
+	var segments[] text = [] text {}
+	var start i64 = 1
+	for var i = 1; i <= len(path); i ++ {
+		if i != len(path) && path[i] != '/' { continue}
+		let segment, ok = decodePathSegment(path[start: i])
+		if ! ok { return[] text {}, false}
+		segments = append(segments, segment)
+		start = i + 1
+	}
+	return segments, true
+}
+
+fn routeMethod(method text) -> bool { return validHeaderName(method)}
+
+fn copyText(value text) -> text { return text([] byte(value))}
+
+fn parsePattern(pattern text) -> ([] routeSegment, bool) {
+	if pattern == "/" { return[] routeSegment {}, true}
+	if len(pattern) < 2 || pattern[0] != '/' { return[] routeSegment {}, false}
+	var segments[] routeSegment = [] routeSegment {}
+	var names[] text = [] text {}
+	var start i64 = 1
+	for var i = 1; i <= len(pattern); i ++ {
+		if i != len(pattern) && pattern[i] != '/' { continue}
+		let value text = pattern[start: i]
+		if value == "" { return[] routeSegment {}, false}
+		if value[0] == '{' || value[len(value) - 1] == '}' {
+			if len(value) < 3 || value[0] != '{' || value[len(value) - 1] != '}' { return[] routeSegment {}, false}
+			let name text = copyText(value[1: len(value) - 1])
+			if text.Index(name, "{") >= 0 || text.Index(name, "}") >= 0 { return[] routeSegment {}, false}
+			for var n = 0; n < len(names); n ++ { if names[n] == name { return[] routeSegment {}, false}}
+			names = append(names, name)
+			segments = append(segments, routeSegment { Value: name, Parameter: true})
+		} else {
+			if text.Index(value, "{") >= 0 || text.Index(value, "}") >= 0 { return[] routeSegment {}, false}
+			segments = append(segments, routeSegment { Value: copyText(value)})
+		}
+		start = i + 1
+	}
+	return segments, true
+}
+
+fn samePattern(left[] routeSegment, right[] routeSegment) -> bool {
+	if len(left) != len(right) { return false}
+	for var i = 0; i < len(left); i ++ {
+		if left[i].Parameter != right[i].Parameter{ return false}
+		if ! left[i].Parameter && left[i].Value != right[i].Value{ return false}
+	}
+	return true
+}
+
+fn pathMatches(route parsedRoute, segments[] text) -> bool {
+	if len(route.Segments) != len(segments) { return false}
+	for var i = 0; i < len(segments); i ++ {
+		if segments[i] == "" { return false}
+		if ! route.Segments[i].Parameter && route.Segments[i].Value != segments[i]{ return false}
+	}
+	return true
+}
+
+// betterRoute compares specificity from the left; a literal wins at the
+// first position where one pattern has a literal and the other a parameter.
+fn betterRoute(candidate parsedRoute, current parsedRoute) -> bool {
+	for var i = 0; i < len(candidate.Segments); i ++ {
+		if candidate.Segments[i].Parameter != current.Segments[i].Parameter{
+			return !candidate.Segments[i].Parameter
+		}
+	}
+	return false
+}
+
+fn routeAnswer(status i64, body text) -> Response{
+	return Response{ Status: status, ContentType: "text/plain", Body: [] byte(body)}
+}
+
+fn addAllowed(methods mut []text, method text) -> [] text {
+	for var i = 0; i < len(methods); i ++ { if methods[i] == method { return methods}}
+	return append(methods, method)
+}
+
+fn allowedHeader(routes[] parsedRoute, matches[] i64) -> text {
+	var methods[] text = [] text {}
+	for var i = 0; i < len(matches); i ++ {
+		let method text = routes[matches[i]].Method
+		methods = addAllowed(mut methods, method)
+		if method == "GET" { methods = addAllowed(mut methods, "HEAD")}
+	}
+	var result text = ""
+	for var i = 0; i < len(methods); i ++ {
+		if i > 0 { result += ", "}
+		result += methods[i]
+	}
+	return result
+}
+
+fn selectedRequest(request Request, route parsedRoute, segments[] text) -> Request{
+	var values[] PathParameter = [] PathParameter{}
+	for var i = 0; i < len(segments); i ++ {
+		if route.Segments[i].Parameter{
+			values = append(values, PathParameter{ Name: route.Segments[i].Value, Value: segments[i]})
+		}
+	}
+	var selected Request = request
+	selected.PathParameters = values
+	return selected
+}
+
+fn Routes(routes ...Route) -> (fn(Request) -> Response, bool) {
+	var parsed[] parsedRoute = [] parsedRoute {}
+	var valid bool = true
+	for var i = 0; i < len(routes); i ++ {
+		let segments, ok = parsePattern(routes[i].Pattern)
+		if ! ok || ! routeMethod(routes[i].Method) || routes[i].Handle == nil { valid = false; continue}
+		let route parsedRoute = parsedRoute { Method: copyText(routes[i].Method), Segments: segments, Handle: routes[i].Handle}
+		for var prior = 0; prior < len(parsed); prior ++ {
+			if parsed[prior].Method == route.Method && samePattern(parsed[prior].Segments, route.Segments) { valid = false}
+		}
+		parsed = append(parsed, route)
+	}
+	let configured[] parsedRoute = parsed
+	return fn(request Request) -> Response{
+		let segments, decoded = splitPath(request.Path)
+		if ! decoded { return routeAnswer(400, "bad path\n")}
+		var matches[] i64 = [] i64 {}
+		for var i = 0; i < len(configured); i ++ { if pathMatches(configured[i], segments) { matches = append(matches, i)}}
+		if len(matches) == 0 { return routeAnswer(404, "not found\n")}
+		var selected i64 =-1
+		for var i = 0; i < len(matches); i ++ {
+			let index i64 = matches[i]
+			if configured[index].Method != request.Method{ continue}
+			if selected < 0 || betterRoute(configured[index], configured[selected]) { selected = index}
+		}
+		if selected < 0 && request.Method == "HEAD" {
+			for var i = 0; i < len(matches); i ++ {
+				let index i64 = matches[i]
+				if configured[index].Method != "GET" { continue}
+				if selected < 0 || betterRoute(configured[index], configured[selected]) { selected = index}
+			}
+		}
+		if selected < 0 {
+			return Response{ Status: 405, ContentType: "text/plain",
+				Headers: [] Header{ Header{ Name: "Allow", Value: allowedHeader(configured, matches)}},
+				Body: [] byte("method not allowed\n")}
+		}
+		return configured[selected].Handle(selectedRequest(request, configured[selected], segments))
+	}, valid
+}
+
+fn validHeaderName(name text) -> bool {
+	if name == "" { return false}
+	for var i = 0; i < len(name); i ++ {
+		let value = name[i]
+		if value >= '0' && value <= '9' || value >= 'A' && value <= 'Z' || value >= 'a' && value <= 'z' { continue}
+		if value != '!' && value != '#' && value != '$' && value != '%' && value != '&' && value != '\'' &&
+		value != '*' && value != '+' && value != '-' && value != '.' && value != '^' && value != '_' &&
+		value != '`' && value != '|' && value != '~' { return false}
+	}
+	return true
+}
+
+fn validCookieValue(value text) -> bool {
+	for var i = 0; i < len(value); i ++ {
+		let item byte = value[i]
+		if item == 33 || item >= 35 && item <= 43 || item >= 45 && item <= 58 ||
+		item >= 60 && item <= 91 || item >= 93 && item <= 126 { continue}
+		return false
+	}
+	return true
+}
+
+fn cookiePath(path text) -> (text, bool) {
+	if path == "" { return "/", true}
+	if path[0] != '/' { return "", false}
+	for var i = 0; i < len(path); i ++ {
+		let item byte = path[i]
+		if item <= 31 || item == ';' || item >= 127 { return "", false}
+	}
+	return path, true
+}
+
+fn sameSiteValue(value SameSite) -> text {
+	if value == SameSite.Strict{ return "Strict"}
+	if value == SameSite.None{ return "None"}
+	return "Lax"
+}
+
+// Browsers match these name prefixes in any case, and drop a cookie that
+// has one without the attributes it promises.
+fn cookiePrefix(name text, prefix text) -> bool {
+	let lower, ok = text.LowerASCII(name)
+	return ok && text.HasPrefix(lower, prefix)
+}
+
+fn securePrefix(name text) -> bool { return cookiePrefix(name, "__secure-")}
+
+fn hostPrefix(name text) -> bool { return cookiePrefix(name, "__host-")}
+
+fn SetCookie(cookie Cookie) -> (Header, bool) {
+	let path, pathOK = cookiePath(cookie.Path)
+	let secure bool = !cookie.AllowInsecure
+	if ! validHeaderName(cookie.Name) || ! validCookieValue(cookie.Value) || ! pathOK ||
+	cookie.MaxAgeSeconds < 0 || cookie.SameSite == SameSite.None && ! secure ||
+	securePrefix(cookie.Name) && ! secure || hostPrefix(cookie.Name) && (!secure || path != "/") {
+		return Header{}, false
+	}
+	var value text = cookie.Name + "=" + cookie.Value + "; Path=" + path
+	if cookie.MaxAgeSeconds > 0 { value += "; Max-Age=" + text(cookie.MaxAgeSeconds)}
+	if ! cookie.AllowScript{ value += "; HttpOnly"}
+	if secure { value += "; Secure"}
+	value += "; SameSite=" + sameSiteValue(cookie.SameSite)
+	return Header{ Name: "Set-Cookie", Value: value}, true
+}
+
+fn ExpireCookie(name text, pathValue text) -> (Header, bool) {
+	let path, pathOK = cookiePath(pathValue)
+	let secure bool = securePrefix(name) || hostPrefix(name)
+	if ! validHeaderName(name) || ! pathOK || hostPrefix(name) && path != "/" { return Header{}, false}
+	var value text = name + "=; Path=" + path + "; Max-Age=0; HttpOnly"
+	if secure { value += "; Secure"}
+	value += "; SameSite=Lax"
+	return Header{ Name: "Set-Cookie", Value: value}, true
+}
+
+fn validResponse(response Response, maximum i64) -> bool {
+	if response.Status < 100 || response.Status > 599 || len(response.Body) > maximum { return false}
+	if response.Next != nil && (response.Status == 204 || response.Status == 304) { return false}
+	if text.Index(response.ContentType, "\n") >= 0 || text.Index(response.ContentType, "\r") >= 0 { return false}
+	for var i = 0; i < len(response.Headers); i ++ {
+		let header Header = response.Headers[i]
+		if ! validHeaderName(header.Name) ||
+		text.Index(header.Value, "\n") >= 0 || text.Index(header.Value, "\r") >= 0 { return false}
+		if equalHeaderName(header.Name, "Content-Length") || equalHeaderName(header.Name, "Connection") ||
+		equalHeaderName(header.Name, "Content-Type") || equalHeaderName(header.Name, "Transfer-Encoding") { return false}
+	}
+	return true
+}
+
+fn invalidResponse() -> TransportResponse{
+	return TransportResponse{ Status: 500, ContentType: "application/json", Headers: [] Header{},
+		Body: [] byte(`{"error":"invalid_response"}`)}
+}
+
 fn Serve(capability authority.Capability, config Config, handler fn(Request) -> Response) -> Status{
 	if ! authority.Check(capability, trace.SystemScope.Network) { return Status.Denied}
+	if(config.TLS.Certificate == "") != (config.TLS.Key == "") { return Status.InvalidConfig}
 	if config.Address == "" || config.MaxRequestBytes <= 0 || config.MaxRequestBytes > 1048576 ||
-	config.MaxResponseBytes <= 0 || config.MaxResponseBytes > 1048576 || config.MaxConcurrent <= 0 ||
+	config.MaxResponseBytes <= 0 || config.MaxResponseBytes > 1048576 ||
+	config.MaxConcurrent <= 0 || config.MaxConcurrent > 1024 ||
+	config.ReadTimeoutMS < 0 || config.ReadTimeoutMS > 300000 ||
+	config.WriteTimeoutMS < 0 || config.WriteTimeoutMS > 300000 ||
 	config.HandlerTimeoutMS <= 0 || config.ShutdownTimeoutMS <= 0 {
 		return Status.InvalidConfig
 	}
-	let transport i64 = raw.HTTPTransport(config, fn(input TransportRequest) -> TransportResponse{
-		if input.Method != "POST" {
-			return TransportResponse{ Status: 405, Body: [] byte(`{"error":"method"}`)}
+	let transport i64 = raw.HTTPTransport(transportConfig { Address: config.Address,
+		MaxRequestBytes: config.MaxRequestBytes, MaxResponseBytes: config.MaxResponseBytes,
+		MaxConcurrent: config.MaxConcurrent, ReadTimeoutMS: config.ReadTimeoutMS,
+		WriteTimeoutMS: config.WriteTimeoutMS, HandlerTimeoutMS: config.HandlerTimeoutMS,
+		ShutdownTimeoutMS: config.ShutdownTimeoutMS, TLSCertificate: config.TLS.Certificate,
+		TLSKey: config.TLS.Key}, fn(input TransportRequest) -> TransportResponse{
+		let response Response = handler(Request{ Method: input.Method, Path: input.Path, Query: input.Query,
+			Headers: input.Headers, Body: input.Body, PathParameters: [] PathParameter{}, Handle: input.Handle})
+		if ! validResponse(response, config.MaxResponseBytes) { return invalidResponse()}
+		var contentType text = response.ContentType
+		if contentType == "" { contentType = "application/octet-stream"}
+		var next fn(text) -> TransportPart
+		if response.Next != nil {
+			let responseNext fn(text) -> Part = response.Next
+			next = fn(state text) -> TransportPart{
+				let part Part = responseNext(state)
+				return TransportPart{ Body: part.Body, State: part.State, WaitMS: part.WaitMS, Done: part.Done}
+			}
 		}
-		if input.ReadStatus != 0 {
-			return TransportResponse{ Status: 413, Body: [] byte(`{"error":"request_too_large"}`)}
-		}
-		if ! raw.JSONValid(input.Body) {
-			return TransportResponse{ Status: 400, Body: [] byte(`{"error":"malformed_json"}`)}
-		}
-		let response Response = handler(Request{ Body: input.Body, Handle: input.Handle})
-		if response.Status < 100 || response.Status > 599 || len(response.Body) > config.MaxResponseBytes || ! raw.JSONValid(response.Body) {
-			return TransportResponse{ Status: 500, Body: [] byte(`{"error":"invalid_response"}`)}
-		}
-		return TransportResponse{ Status: response.Status, Body: response.Body}
-	}, capability.Token)
+		return TransportResponse{ Status: response.Status, ContentType: contentType,
+			Headers: response.Headers, Body: response.Body, Next: next}
+	}, fn(state text) -> TransportPart{ return TransportPart{}}, capability.Token, config.Stop)
 	if transport == 0 { return Status.OK}
 	if transport == 1 { return Status.Unavailable}
+	if transport == 2 { return Status.InvalidConfig}
 	return Status.ServeFailed
+}
+
+fn JSONOnly(handler fn(Request) -> Response) -> fn(Request) -> Response{
+	return fn(request Request) -> Response{
+		if request.Method != "POST" {
+			return Response{ Status: 405, ContentType: "application/json", Body: [] byte(`{"error":"method"}`)}
+		}
+		if ! raw.JSONValid(request.Body) {
+			return Response{ Status: 400, ContentType: "application/json", Body: [] byte(`{"error":"malformed_json"}`)}
+		}
+		let response Response = handler(request)
+		if response.Status < 100 || response.Status > 599 || ! raw.JSONValid(response.Body) {
+			return Response{ Status: 500, ContentType: "application/json", Body: [] byte(`{"error":"invalid_response"}`)}
+		}
+		return Response{ Status: response.Status, ContentType: "application/json",
+			Headers: response.Headers, Body: response.Body}
+	}
+}
+
+type SiteRules struct {
+	Hosts[] text
+	TrustedOrigins[] text
+}
+
+fn siteHeader(request Request, name text) -> (text, i64) {
+	var value text = ""
+	var count i64 = 0
+	for var index = 0; index < len(request.Headers); index ++ {
+		if equalHeaderName(request.Headers[index].Name, name) {
+			value = request.Headers[index].Value
+			count ++
+		}
+	}
+	return value, count
+}
+
+fn siteListed(values[] text, value text) -> bool {
+	for var index = 0; index < len(values); index ++ {
+		if equalHeaderName(values[index], value) { return true}
+	}
+	return false
+}
+
+// originHost returns what follows the scheme. The caller compares it with a
+// value it already accepts, so a malformed origin can't match.
+fn originHost(origin text) -> text {
+	if len(origin) > 8 && equalHeaderName(origin[: 8], "https://") { return origin[8:]}
+	if len(origin) > 7 && equalHeaderName(origin[: 7], "http://") { return origin[7:]}
+	return ""
+}
+
+// SameSiteOnly refuses requests that a web page on another site made. It
+// doesn't identify the caller: a program can send any header.
+fn SameSiteOnly(site SiteRules, handler fn(Request) -> Response) -> fn(Request) -> Response{
+	let hosts[] text = [] text { site.Hosts...}
+	let trusted[] text = [] text { site.TrustedOrigins...}
+	return fn(request Request) -> Response{
+		let host, hostsSeen = siteHeader(request, "Host")
+		if hostsSeen != 1 || host == "" || ! siteListed(hosts, host) { return routeAnswer(403, "Host refused\n")}
+		if request.Method == "GET" || request.Method == "HEAD" || request.Method == "OPTIONS" { return handler(request)}
+		let fetch, fetchSeen = siteHeader(request, "Sec-Fetch-Site")
+		let origin, originsSeen = siteHeader(request, "Origin")
+		if fetchSeen > 1 { return routeAnswer(403, "Repeated Sec-Fetch-Site\n")}
+		if originsSeen > 1 { return routeAnswer(403, "Repeated Origin\n")}
+		if fetchSeen == 1 && (fetch == "same-origin" || fetch == "none") { return handler(request)}
+		if originsSeen == 1 {
+			let source text = originHost(origin)
+			if source != "" && (siteListed(trusted, origin) || fetchSeen == 0 && equalHeaderName(host, source)) {
+				return handler(request)
+			}
+		}
+		if fetchSeen == 1 { return routeAnswer(403, "Sec-Fetch-Site refused\n")}
+		if originsSeen == 1 { return routeAnswer(403, "Origin refused\n")}
+		return handler(request)
+	}
 }
 
 type ClientOutcome enum {
@@ -95,26 +601,48 @@ type ClientOutcome enum {
 	TransportFailure
 }
 
-type ClientHeader struct {
-	Name text
-	Value text
-}
-
+// ClientRequest describes one Fetch. URL is an absolute HTTP or HTTPS URL.
+// Method is GET, HEAD, OPTIONS, POST, PUT, PATCH or DELETE.
+// Authorization and SecretHeaders travel through stdin. Both require HTTPS
+// or a loopback host and zero redirects.
+// Headers holds up to 32 request fields. Header.Name is an HTTP token and
+// Header.Value is the field value (up to 1024 UTF-8 bytes, nonblank).
+// Body holds the outgoing bytes, empty for GET and HEAD.
+// ConnectMS and TimeoutMS bound connection setup and the entire transfer in
+// milliseconds. MaxRedirects permits 0 to 8 hops for GET or HEAD. Positive
+// values permit only Accept and Content-Type as caller-supplied headers.
+// MaxResponseBytes bounds the response body, independently of its headers.
 type ClientRequest struct {
 	URL text
 	Method text
-	Headers[] ClientHeader
+	Authorization text
+	Headers[] Header
 	Body[] byte
 	ConnectMS i64
 	TimeoutMS i64
 	MaxRedirects i64
 	MaxResponseBytes i64
+	SecretHeaders[] Header
 }
 
+// Outcome reports completion or the reason Fetch failed. On completion,
+// Status is the final HTTP status, Body is the payload (empty for HEAD), and
+// Headers holds the final response fields in wire order, including repeats.
+// On failure Status is zero and Body and Headers are empty.
 type ClientResult struct {
 	Outcome ClientOutcome
 	Status i32
 	Body[] byte
+	Headers[] Header
+}
+
+// ResultHeader returns the first case-insensitive match for name in result,
+// and true if present. A missing field returns empty text and false.
+fn ResultHeader(result ClientResult, name text) -> (text, bool) {
+	for var i = 0; i < len(result.Headers); i ++ {
+		if equalHeaderName(result.Headers[i].Name, name) { return result.Headers[i].Value, true}
+	}
+	return "", false
 }
 
 fn clientFailure(outcome ClientOutcome) -> ClientResult{
@@ -123,12 +651,51 @@ fn clientFailure(outcome ClientOutcome) -> ClientResult{
 
 fn supportedMethod(method text) -> bool {
 	return method == "GET" || method == "POST" || method == "PUT" ||
-	method == "PATCH" || method == "DELETE"
+	method == "PATCH" || method == "DELETE" || method == "HEAD" || method == "OPTIONS"
 }
 
 fn clientText(value text) -> bool {
 	return text.ValidUTF8(value) && text.Index(value, "\x00") < 0 &&
 	text.Index(value, "\n") < 0 && text.Index(value, "\r") < 0
+}
+
+fn loopbackHost(address text) -> bool {
+	var end i64 = 0
+	if text.HasPrefix(address, "[") {
+		end = text.Index(address, "]") + 1
+	} else {
+		for end < len(address) && address[end] != ':' { end ++}
+	}
+	if end < len(address) {
+		if address[end] != ':' { return false}
+		for var i = end + 1; i < len(address); i ++ {
+			if address[i] < '0' || address[i] > '9' { return false}
+		}
+	}
+	let host, ok = text.LowerASCII(address[: end])
+	return ok && (host == "127.0.0.1" || host == "localhost" || host == "[::1]")
+}
+
+fn privateClientRequest(request ClientRequest) -> bool {
+	return request.Authorization != "" || len(request.SecretHeaders) > 0
+}
+
+fn validSecretValue(value text) -> bool {
+	if value == "" || len(value) > 4096 || ! text.ValidUTF8(value) { return false}
+	if value[0] == ' ' || value[len(value) - 1] == ' ' { return false}
+	for var i = 0; i < len(value); i ++ {
+		if value[i] < 32 || value[i] == 127 { return false}
+	}
+	return true
+}
+
+fn validClientHeaderName(value text, redirects i64) -> bool {
+	if ! validHeaderName(value) { return false}
+	let name, ok = text.LowerASCII(value)
+	if ! ok || name == "host" || name == "content-length" || name == "transfer-encoding" ||
+	name == "connection" || name == "expect" || name == "authorization" ||
+	name == "proxy-authorization" || name == "cookie" { return false}
+	return redirects == 0 || name == "accept" || name == "content-type"
 }
 
 fn validClientRequest(request ClientRequest) -> bool {
@@ -140,17 +707,31 @@ fn validClientRequest(request ClientRequest) -> bool {
 	for end < len(address) && address[end] != '/' && address[end] != '?' && address[end] != '#' { end ++}
 	let host text = address[: end]
 	if host == "" || text.Index(host, "@") >= 0 { return false}
+	if privateClientRequest(request) {
+		if request.MaxRedirects != 0 || len(request.Body) > 32768 { return false}
+		if text.HasPrefix(request.URL, "http://") && ! loopbackHost(host) { return false}
+		if request.Authorization != "" && ! validSecretValue(request.Authorization) { return false}
+		for var i = 0; i < len(request.Body); i ++ { if request.Body[i] == 0 { return false}}
+	}
 	if request.TimeoutMS <= 0 || request.TimeoutMS > 300000 ||
 	request.ConnectMS <= 0 || request.ConnectMS > request.TimeoutMS{ return false}
 	if request.MaxRedirects < 0 || request.MaxRedirects > 8 { return false}
-	if request.Method != "GET" && request.MaxRedirects != 0 { return false}
-	if request.Method == "GET" && len(request.Body) != 0 { return false}
+	let mayFollow bool = request.Method == "GET" || request.Method == "HEAD"
+	if ! mayFollow && request.MaxRedirects != 0 { return false}
+	if mayFollow && len(request.Body) != 0 { return false}
 	if len(request.Body) > 1048576 || request.MaxResponseBytes < 0 ||
-	request.MaxResponseBytes > 1048573 || len(request.Headers) > 32 { return false}
+	request.MaxResponseBytes > 1048573 || len(request.Headers) > 32 - len(request.SecretHeaders) { return false}
 	for var i = 0; i < len(request.Headers); i ++ {
-		let header ClientHeader = request.Headers[i]
-		if header.Name != "Accept" && header.Name != "Content-Type" { return false}
-		if len(header.Value) > 1024 || ! clientText(header.Value) { return false}
+		let header Header = request.Headers[i]
+		if ! validClientHeaderName(header.Name, request.MaxRedirects) || len(header.Value) > 1024 || ! clientText(header.Value) ||
+		trimHeaderWhitespace(header.Value) == "" { return false}
+	}
+	for var i = 0; i < len(request.SecretHeaders); i ++ {
+		let header Header = request.SecretHeaders[i]
+		if ! validClientHeaderName(header.Name, request.MaxRedirects) || ! validSecretValue(header.Value) { return false}
+		for var j = 0; j < len(request.Headers); j ++ {
+			if equalHeaderName(request.Headers[j].Name, header.Name) { return false}
+		}
 	}
 	return true
 }
@@ -166,17 +747,32 @@ fn seconds(ms i64) -> text {
 fn clientArguments(request ClientRequest) -> [] text {
 	var redirectProtocols text = "=http,https"
 	if text.HasPrefix(request.URL, "https://") { redirectProtocols = "=https"}
-	var items[] text = [] text { "--disable", "--silent", "--show-error", "--globoff",
+	var items[] text = [] text { "--disable", "--silent", "--stderr", "/dev/null", "--include", "--no-buffer", "--globoff",
 		"--noproxy", "*", "--proto", "=http,https", "--proto-redir", redirectProtocols,
 		"--request", request.Method, "--connect-timeout", seconds(request.ConnectMS),
-		"--max-time", seconds(request.TimeoutMS), "--location", "--max-redirs", text.FormatInt(request.MaxRedirects),
-		"--max-filesize", text.FormatInt(request.MaxResponseBytes), "--write-out", "%{http_code}"}
+		"--max-time", seconds(request.TimeoutMS)}
+	if ! privateClientRequest(request) {
+		items = append(items, "--location")
+		items = append(items, "--max-redirs")
+		items = append(items, text.FormatInt(request.MaxRedirects))
+	} else {
+		items = append(items, "--config")
+		items = append(items, "-")
+	}
+	if request.Method == "HEAD" {
+		items = append(items, "--head")
+	} else {
+		items = append(items, "--max-filesize")
+		items = append(items, text.FormatInt(request.MaxResponseBytes))
+	}
+	items = append(items, "--write-out")
+	items = append(items, "\n%{size_header} %{size_download} %{http_code}")
 	for var i = 0; i < len(request.Headers); i ++ {
-		let header ClientHeader = request.Headers[i]
+		let header Header = request.Headers[i]
 		items = append(items, "--header")
 		items = append(items, header.Name + ": " + header.Value)
 	}
-	if len(request.Body) > 0 {
+	if ! privateClientRequest(request) && len(request.Body) > 0 {
 		items = append(items, "--data-binary")
 		items = append(items, "@-")
 	}
@@ -184,27 +780,123 @@ fn clientArguments(request ClientRequest) -> [] text {
 	return append(items, request.URL)
 }
 
+fn configValue(prefix mut []byte, value[] byte) -> [] byte {
+	var output[] byte = prefix
+	for var i = 0; i < len(value); i ++ {
+		let item byte = value[i]
+		var escaped byte = item
+		if item == 9 { escaped = 't'
+		} else if item == 10 { escaped = 'n'
+		} else if item == 13 { escaped = 'r'
+		} else if item == 11 { escaped = 'v'}
+		if escaped != item || item == '\\' || item == '"' { output = append(output, '\\')}
+		output = append(output, escaped)
+	}
+	output = append(output, '"')
+	return append(output, '\n')
+}
+
+fn clientInput(request ClientRequest) -> [] byte {
+	if ! privateClientRequest(request) { return request.Body}
+	var output[] byte = [] byte {}
+	if request.Authorization != "" {
+		output = [] byte("header = \"Authorization: ")
+		output = configValue(mut output, [] byte(request.Authorization))
+	}
+	for var i = 0; i < len(request.SecretHeaders); i ++ {
+		let header Header = request.SecretHeaders[i]
+		let prefix text = "header = \"" + header.Name + ": "
+		for var j = 0; j < len(prefix); j ++ { output = append(output, prefix[j])}
+		output = configValue(mut output, [] byte(header.Value))
+	}
+	if len(request.Body) > 0 {
+		let prefix text = "data-raw = \""
+		for var i = 0; i < len(prefix); i ++ { output = append(output, prefix[i])}
+		output = configValue(mut output, request.Body)
+	}
+	return output
+}
+
+// A blank line ends a block. Only a status line at the start of a block
+// replaces the previous fields. Ignore trailers, obsolete continuation
+// lines, malformed fields and values that cannot be represented as UTF-8.
+fn clientResponseHeaders(dump text) -> [] Header{
+	var headers[] Header = [] Header{}
+	var inBlock bool = false
+	var start i64 = 0
+	for var i = 0; i < len(dump); i ++ {
+		if dump[i] != '\n' { continue}
+		var end i64 = i
+		if end > start && dump[end - 1] == '\r' { end --}
+		let line text = dump[start: end]
+		start = i + 1
+		if line == "" { inBlock = false; continue}
+		if ! inBlock {
+			if text.HasPrefix(line, "HTTP/") {
+				headers = [] Header{}
+				inBlock = true
+			}
+			continue
+		}
+		let colon i64 = text.Index(line, ":")
+		if colon <= 0 || ! validHeaderName(line[: colon]) { continue}
+		let value text = trimHeaderWhitespace(line[colon + 1:])
+		if text.ValidUTF8(value) { headers = append(headers, Header{ Name: line[: colon], Value: value})}
+	}
+	return headers
+}
+
+fn clientProcess(request ClientRequest) -> process.Request{
+	return process.Request{ Executable: "/usr/bin/curl", Directory: "/",
+		// curl enforces TimeoutMS. Give it time to flush transfer statistics
+		// so a limit reached before a network timeout can still be reported.
+		Args: clientArguments(request), Environment: [] text {}, TimeoutMS: request.TimeoutMS + 100,
+		Stdout: process.StreamMode.Capture, Stderr: process.StreamMode.Discard,
+		// The body, 64 KiB of headers, and the --write-out line.
+		StdoutBytes: request.MaxResponseBytes + 65536 + 32, StderrBytes: 0}
+}
+
+// --write-out appends this line even to a binary body. The sizes come from
+// curl, so neither a status line nor a delimiter in the body can change
+// the boundaries. A missing or invalid footer produces a transport failure.
+fn clientSizes(footer text) -> (i64, i64, i32) {
+	let fields, split = text.Split(footer, " ", 3)
+	if split != text.EditStatus.Ok || len(fields) != 3 { return-1,-1, 0}
+	let headers, hOK = text.ParseI64(fields[0])
+	let body, bOK = text.ParseI64(fields[1])
+	let status, sOK = text.ParseI32(fields[2])
+	if hOK != text.ParseI64Status.Ok || bOK != text.ParseI64Status.Ok || sOK != text.ParseI32Status.Ok{ return-1,-1, 0}
+	return headers, body, status
+}
+
 fn Fetch(capability authority.Capability, request ClientRequest) -> ClientResult{
 	if ! authority.Check(capability, trace.SystemScope.Network) { return clientFailure(ClientOutcome.Denied)}
 	let grant, allowed = authority.Request(trace.SystemScope.ProcessExec)
 	if ! allowed { return clientFailure(ClientOutcome.Denied)}
 	if ! validClientRequest(request) { return clientFailure(ClientOutcome.Invalid)}
-	let settings process.Request = process.Request{ Executable: "/usr/bin/curl", Directory: "/",
-		Args: clientArguments(request), Environment: [] text {}, TimeoutMS: request.TimeoutMS,
-		Stdout: process.StreamMode.Capture, Stderr: process.StreamMode.Capture,
-		StdoutBytes: request.MaxResponseBytes + 3, StderrBytes: 4096}
-	let result process.Result = process.RunControlled(grant, settings, request.Body, fn() -> bool { return false})
-	if result.Outcome == process.Outcome.TimedOut{ return clientFailure(ClientOutcome.Deadline)}
+	let settings process.Request = clientProcess(request)
+	let result process.Result = process.RunControlled(grant, settings, clientInput(request), fn() -> bool { return false})
 	if result.Outcome == process.Outcome.OutputLimit{ return clientFailure(ClientOutcome.ResponseLimit)}
+	if result.Outcome == process.Outcome.TimedOut{ return clientFailure(ClientOutcome.Deadline)}
 	if result.Outcome != process.Outcome.Exited{ return clientFailure(ClientOutcome.TransportFailure)}
+	if result.ExitCode == 63 { return clientFailure(ClientOutcome.ResponseLimit)}
+	let wire text = text(result.Stdout)
+	let end i64 = text.LastIndexByte(wire, '\n')
+	var footer text = ""
+	if end >= 0 && len(wire) - end <= 32 { footer = wire[end + 1:]}
+	let headerSize, bodySize, status = clientSizes(footer)
+	// curl 8.1 rejects a single header line over its own 100 KiB limit
+	// with CURLE_OUT_OF_MEMORY before it can emit that line.
+	if headerSize > 65536 || bodySize > request.MaxResponseBytes || result.ExitCode == 27 && status >= 100 {
+		return clientFailure(ClientOutcome.ResponseLimit)
+	}
 	if result.ExitCode == 28 { return clientFailure(ClientOutcome.Deadline)}
 	if result.ExitCode == 47 { return clientFailure(ClientOutcome.RedirectLimit)}
-	if result.ExitCode == 63 { return clientFailure(ClientOutcome.ResponseLimit)}
-	if result.ExitCode != 0 || len(result.Stdout) < 3 { return clientFailure(ClientOutcome.TransportFailure)}
-	let end i64 = len(result.Stdout) - 3
-	let status, parsed = text.ParseI32(text(result.Stdout[end:]))
-	if parsed != text.ParseI32Status.Ok || status < 100 || status > 599 {
-		return clientFailure(ClientOutcome.TransportFailure)
-	}
-	return ClientResult{ Outcome: ClientOutcome.Completed, Status: status, Body: result.Stdout[: end]}
+	if result.ExitCode != 0 || status < 100 || status > 599 || headerSize < 0 || bodySize < 0 ||
+	headerSize > end || bodySize > end - headerSize { return clientFailure(ClientOutcome.TransportFailure)}
+	// curl can emit HTTP trailers after the body. Count them against the
+	// header budget and keep them out of both the body and the initial fields.
+	if end - bodySize > 65536 { return clientFailure(ClientOutcome.ResponseLimit)}
+	return ClientResult{ Outcome: ClientOutcome.Completed, Status: status,
+		Body: [] byte(wire[headerSize: headerSize + bodySize]), Headers: clientResponseHeaders(wire[: headerSize])}
 }

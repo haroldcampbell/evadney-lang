@@ -271,3 +271,48 @@ fn TestM96Case9620CharAllowed() {
 	refuses("fn main() -> i32 {\n    let c = char(300)\n    return i32(c)\n}\n", "main.ev:4:18: EV102: constant 300 is out of char range 0 to 255")
 	stops("fn main() -> i32 {\n    var n = 300\n    return i32(char(n))\n}\n", "byte overflow")
 }
+
+// 9621: new and make take an alias, also one with parameters and one from another module.
+fn TestM96Case9621AliasNewMake() {
+	folder("shapes/one.ev", "module shapes\n\ntype Point struct {\n    X i32\n}\n\nalias type Pub = Point\n\nalias type Rows<T> = []T\n")
+	prints("use shapes\n\nalias type Q = shapes.Point\n\nalias type Names = []text\n\nalias type Ages = map[text]i32\n\nfn main() -> i32 {\n" +
+	"    let q = new(Q)\n    let p = new(shapes.Pub)\n    p.X = 4\n    let names = make(Names, 2)\n    let rows = make(shapes.Rows<i32>, 3)\n" +
+	"    let ages = make(Ages)\n    ages[\"Ann\"] = 1\n    return q.X + p.X + i32(len(names)) + i32(len(rows)) + ages[\"Ann\"]\n}\n", "10")
+}
+
+// 9622: a public alias can't name a private type.
+fn TestM96Case9622PublicAliasOfPrivateType() {
+	folder("shapes/one.ev", "module shapes\n\ntype point struct {\n    X i32\n}\n\nalias type Pub = point\n")
+	refuses("use shapes\n\nfn main() -> i32 {\n    var p shapes.Pub\n    return p.X\n}\n", "shapes/one.ev:7:12: EV102: Pub is public, but point is private to this module")
+}
+
+// 9623: the end of the line ends an unfinished declaration.
+fn TestM96Case9623UnfinishedDeclaration() {
+	let message = "main.ev:6:9: EV102: count needs a type or a value"
+	refuses("use std.cli\n\nfn main() -> i32 {\n    let count\n    cli.Out(\"x\")\n    return 0\n}\n", message)
+	refuses("use std.cli\n\nfn main() -> i32 {\n    var count\n    count = 4\n    return count\n}\n", message)
+	refuses("use std.cli\n\nfn main() -> i32 {\n    let count\n    switch 4 { default: }\n    return 0\n}\n", message)
+}
+
+// 9624: a type parameter joins text when every allowed type can.
+fn TestM96Case9624GenericJoin() {
+	prints("use std.cli\n\nfn word<T: text>(a T) -> text { return \"v\" + a }\n\nfn either<T: i32 | text>(a T) -> text { return \"v\" + a }\n\n" +
+	"fn main() -> i32 {\n    cli.Out(word(\"x\") + \" \" + either(4) + \" \" + either(\"y\") + \"\\n\")\n    return 0\n}\n", "vx v4 vy\n0")
+}
+
+// 9625: an operator that an allowed type lacks stays refused.
+fn TestM96Case9625GenericOperatorsRefused() {
+	refuses("fn add<T: char | i32>(a T, b T) -> T { return a + b }\n\nfn main() -> i32 {\n    return 0\n}\n", "main.ev:3:")
+	refuses("fn add<T: char | i32>(a T, b T) -> T { return a + b }\n\nfn main() -> i32 {\n    return 0\n}\n", "EV102: operator type mismatch")
+	refuses("fn take<T: i32 | text>(a T, b T) -> T { return a - b }\n\nfn main() -> i32 {\n    return 0\n}\n", "EV102: operator type mismatch")
+}
+
+// 9626: joined texts and new types made from constants are constant keys.
+fn TestM96Case9626RepeatedKeys() {
+	refuses("fn main() -> i32 {\n    let m = map[text]i32{\"a\" + \"b\": 1, \"ab\": 2}\n    return m[\"ab\"]\n}\n", "main.ev:4:40: EV102: repeated constant map key")
+	refuses("type Id i32\n\nfn main() -> i32 {\n    let m = map[Id]i32{Id(1): 1, Id(1): 2}\n    return m[Id(1)]\n}\n", "main.ev:6:34: EV102: repeated constant map key")
+}
+
+fn TestM96Case9627VariableKey() {
+	prints("fn main() -> i32 {\n    let s = \"b\"\n    let m = map[text]i32{\"a\" + s: 1, \"a\" + \"b\": 2}\n    return i32(len(m))\n}\n", "1")
+}

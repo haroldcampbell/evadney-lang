@@ -188,7 +188,7 @@ fn main() -> i32 {
 
 ### bindings.needs-type
 
-A declaration needs a type or a value.
+A declaration needs a type or a value. The end of the line ends the declaration, whatever the next line starts with.
 
 ```ev reject EV102 line=4
 module main
@@ -196,6 +196,28 @@ module main
 fn main() -> i32 {
     let count
     return 4
+}
+```
+
+```ev reject EV102 line=6
+module main
+
+use std.cli
+
+fn main() -> i32 {
+    let count
+    cli.Out("x")
+    return 4
+}
+```
+
+```ev reject EV102 line=4
+module main
+
+fn main() -> i32 {
+    var count
+    count = 4
+    return count
 }
 ```
 
@@ -1139,78 +1161,9 @@ fn main() -> i32 {
 
 ### names.unused
 
-A local and a private function that nothing uses are errors, also when the local holds the result of a call. A parameter may go unused.
-
-```ev reject EV102 line=4
-module main
-
-fn main() -> i32 {
-    let total = 4
-    return 0
-}
-```
-
-```ev reject EV102 line=6
-module main
-
-fn add(a i32, b i32) -> i32 { return a + b }
-
-fn main() -> i32 {
-    let total = add(1, 2)
-    return 4
-}
-```
-
-```ev reject EV102 line=3
-module main
-
-fn helper() -> i32 { return 1 }
-
-fn main() -> i32 {
-    return 0
-}
-```
-
-Why: It is left over, or the program forgot to use it.
-
-Fix: Remove it or comment it out.
-
-```ev run 4
-module main
-
-fn first(a i32, b i32) -> i32 { return a }
-
-fn main() -> i32 {
-    let total = 4
-    return first(total, 1)
-}
-```
+Undecided: Should a local, a parameter or a private function that nothing uses be reported? Today `ev check` says nothing. Idea 74 proposes a warning for locals. Decided in M93's decisions of 2026-12-29 and 30: M96 S05 builds it, and its text is in that slice.
 
 ### names.unused-import
 
-An import that nothing uses is an error.
+Undecided: Should an import that nothing uses be reported? Today `ev check` says nothing. Idea 74 proposes a warning. Decided in M93's decisions of 2026-12-29 and 30: M96 S05 builds it, and its text is in that slice.
 
-```ev reject EV104 line=3
-module main
-
-use std.fs
-
-fn main() -> i32 {
-    return 4
-}
-```
-
-Why: It suggests a dependency that the file doesn't have.
-
-Fix: Delete the import.
-
-```ev run total 4
-module main
-
-use std.cli
-
-fn main() -> i32 {
-    cli.Out("total ")
-    return 4
-}
-```

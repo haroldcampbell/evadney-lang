@@ -755,7 +755,7 @@ fn main() -> i32 {
 
 ### maps.repeated-key
 
-A map literal gives each constant key once.
+A map literal gives each constant key once. A constant key is a literal, an enum value, a calculation of constants, texts joined with `+`, or a new type made from a constant, such as `Id(1)`.
 
 ```ev reject EV102 line=4
 module main
@@ -772,6 +772,15 @@ module main
 fn main() -> i32 {
     let m = map[i32]i32{1: 1, 1: 2}
     return m[1]
+}
+```
+
+```ev reject EV102 line=4
+module main
+
+fn main() -> i32 {
+    let m = map[text]i32{"a" + "b": 1, "ab": 2}
+    return m["ab"]
 }
 ```
 

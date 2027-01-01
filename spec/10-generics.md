@@ -205,7 +205,7 @@ fn main() -> i32 {
 
 ### aliases.construct
 
-The alias of a record, enum or slice makes values as the type itself does.
+The alias of a record, enum, slice or map makes values as the type itself does, also with `new` and `make`.
 
 ```ev run 46
 module main
@@ -228,7 +228,61 @@ fn main() -> i32 {
 }
 ```
 
+```ev run 7
+module main
+
+type Point struct { X i32 }
+
+alias type Place = Point
+
+alias type Rows<T> = []T
+
+alias type Ages = map[text]i32
+
+fn main() -> i32 {
+    let p = new(Place)
+    p.X = 4
+    let rows = make(Rows<text>, 2)
+    let ages = make(Ages)
+    ages["Ann"] = 1
+    return p.X + i32(len(rows)) + ages["Ann"]
+}
+```
+
 Nothing to reject: An alias is the same type, so whatever the type refuses is refused by that type's own rules.
+
+### aliases.private-type
+
+A public alias can't name a private record, enum, new type, alias or constraint of its module.
+
+```ev reject EV102 line=5
+module main
+
+type point struct { X i32 }
+
+alias type Pub = point
+
+fn main() -> i32 {
+    return 0
+}
+```
+
+Why: Another module could then declare a value of a type that it can't make or read.
+
+Fix: Make the type public, or the alias private.
+
+```ev run 4
+module main
+
+type point struct { X i32 }
+
+alias type place = point
+
+fn main() -> i32 {
+    let p = place{X: 4}
+    return p.X
+}
+```
 
 ### aliases.parameters
 
@@ -1414,12 +1468,22 @@ fn main() -> i32 {
 
 ### constraints.different-operations
 
-An operator that every allowed type has can be used, also when it means something else for each. With `T: i32 | text`, `+` adds numbers and joins text.
+An operator that every allowed type has can be used, also when it means something else for each. With `T: i32 | text`, `+` adds numbers and joins text. A `T` can be joined to text when every allowed type is text or an integer.
 
 ```ev reject EV102 line=3
 module main
 
 fn subtract<T: i32 | text>(a T, b T) -> T { return a - b }
+
+fn main() -> i32 {
+    return 0
+}
+```
+
+```ev reject EV102 line=3
+module main
+
+fn add<T: char | i32>(a T, b T) -> T { return a + b }
 
 fn main() -> i32 {
     return 0
@@ -1443,7 +1507,10 @@ fn twice<T: i32 | text>(a T) -> T {
 
 fn less<T: i32 | text>(a T, b T) -> bool { return a < b }
 
+fn label<T: i32 | text>(a T) -> text { return "v" + a }
+
 fn main() -> i32 {
+    if label(4) != "v4" || label("x") != "vx" { return 0 }
     if add<text>("hello ", "world") != "hello world" { return 0 }
     if twice("ab") != "abab" || twice(4) != 8 { return 0 }
     if !less("a", "b") || less(2, 1) { return 0 }

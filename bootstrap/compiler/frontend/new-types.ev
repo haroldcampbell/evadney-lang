@@ -100,6 +100,35 @@ fn aliasProblem(declared AliasInfo, source text) -> text {
 	return "write alias " + written + " for another name for the same type"
 }
 
+// privateTypeIn is the first word of a type's spelling that names a private
+// record, enum, new type, alias or constraint of the unit, or "". A public
+// alias can't name one (M96-REST-02, question 1).
+fn privateTypeIn(unit UnitInfo, spelling text) -> text {
+	var start i64 = -1
+	for var index = 0; index <= len(spelling); index ++ {
+		var word bool = false
+		if index < len(spelling) {
+			let current byte = spelling[index]
+			word = current >= 'a' && current <= 'z' || current >= 'A' && current <= 'Z' || current >= '0' && current <= '9' || current == '_' || current == '.'
+		}
+		if word && start < 0 { start = index}
+		if ! word && start >= 0 {
+			let name text = spelling[start: index]
+			start = -1
+			if privateDeclaration(unit, name) { return name}
+		}
+	}
+	return ""
+}
+
+fn privateDeclaration(unit UnitInfo, name text) -> bool {
+	for var index = 0; index < len(unit.Records); index ++ { if unit.Records[index].Name == name { return ! unit.Records[index].Public}}
+	for var index = 0; index < len(unit.Enums); index ++ { if unit.Enums[index].Name == name { return ! unit.Enums[index].Public}}
+	for var index = 0; index < len(unit.Aliases); index ++ { if unit.Aliases[index].Name == name { return ! unit.Aliases[index].Public}}
+	for var index = 0; index < len(unit.Constraints); index ++ { if unit.Constraints[index].Name == name { return ! unit.Constraints[index].Public}}
+	return false
+}
+
 // checkNewTypes checks each declared base, and that no alias names a simple
 // type: it would look checked and accept any value of that type.
 fn checkNewTypes(program mut FrontProgram, unit UnitInfo) {
@@ -107,6 +136,11 @@ fn checkNewTypes(program mut FrontProgram, unit UnitInfo) {
 		let declared AliasInfo = unit.Aliases[index]
 		if ! declared.New{
 			let target text = expandDeclaredType(mut program, unit, declared.Target, declared.Parameters, declared.NameStart, declared.NameEnd)
+			let hidden text = privateTypeIn(unit, declared.Target)
+			if declared.Public && hidden != "" {
+				reject(mut program, unit.Path, unit.Source, declared.NameStart, declared.NameEnd, "EV102", declared.Name + " is public, but " + hidden + " is private to this module", "checker")
+				continue
+			}
 			if simpleType(target) { reject(mut program, unit.Path, unit.Source, declared.NameStart, declared.NameEnd, "EV102", "an alias can't name " + target + "; write type " + declared.Name + " " + target + " to make a new type", "checker")}
 			continue
 		}

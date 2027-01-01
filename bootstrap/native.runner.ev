@@ -8220,6 +8220,8 @@ fn vmTypedOp(vm i64, base i64, op i64, a i64, b i64, c i64) -> bool {
 			if operator == 0 { vmSetPointer(base, a, vmConcat(leftText, rightText)); return true}
 			if operator == 10 { vmSet(base, a, vmTextLess(leftText, rightText)); return true}
 			if operator == 11 { vmSet(base, a, 1 - vmTextLess(rightText, leftText)); return true}
+			// TEXT of a text is the text itself (M96-REST-04).
+			if operator == 16 { vmSetPointer(base, a, leftText); return true}
 			return vmFail(vm, "invalid text operation") != 0
 		}
 	}

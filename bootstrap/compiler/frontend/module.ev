@@ -514,6 +514,9 @@ type MacroExpansion struct {
 
 type SemanticContext struct {
 	Program FrontProgram
+	// TypeOperand: the arguments of new or make, where an alias names its
+	// type (M96-REST-01).
+	TypeOperand bool
 	Unit UnitInfo
 	Function FunctionInfo
 	Bindings[] BindingInfo
@@ -3921,7 +3924,10 @@ fn readDeclaration(parser mut BodyParser, token FrontToken) -> BodyNode{
 		identifier(mut parser.Cursor)
 	}
 	var declared TypeSyntax = TypeSyntax{ Kind: "", Canonical: ""}
-	if parser.Cursor.Token.Value == "return" || parser.Cursor.Token.Value == "let" || parser.Cursor.Token.Value == "var" || parser.Cursor.Token.Value == "if" || parser.Cursor.Token.Value == "for" || parser.Cursor.Token.Value == "}" || parser.Cursor.Token.Value == ";" {
+	// The end of the line ends an unfinished declaration, whatever word
+	// follows (M96-REST-03).
+	let lineEnds bool = lineBreakOutsideComments(parser.Unit.Source, previousEnd(parser.Cursor), parser.Cursor.Token.Start)
+	if lineEnds || parser.Cursor.Token.Value == "return" || parser.Cursor.Token.Value == "let" || parser.Cursor.Token.Value == "var" || parser.Cursor.Token.Value == "if" || parser.Cursor.Token.Value == "for" || parser.Cursor.Token.Value == "}" || parser.Cursor.Token.Value == ";" {
 		return BodyNode{ Kind: "declare", Token: token, Names: names, End: previousEnd(parser.Cursor), Declared: declared}
 	}
 	if parser.Cursor.Token.Value != "=" && parser.Cursor.Token.Value != ";" && parser.Cursor.Token.Value != "}" {
@@ -3935,6 +3941,23 @@ fn readDeclaration(parser mut BodyParser, token FrontToken) -> BodyNode{
 		expressions = readExpressions(mut parser)
 	}
 	return BodyNode{ Kind: "declare", Token: token, End: previousEnd(parser.Cursor), Names: names, Declared: declared, Operands: expressions}
+}
+
+// lineBreakOutsideComments reports a line break between start and end that
+// isn't inside a block comment, which can span lines within a statement.
+fn lineBreakOutsideComments(source text, start i64, end i64) -> bool {
+	var at i64 = start
+	for at < end {
+		if source[at] == '/' && at + 1 < end && source[at + 1] == '*' {
+			at += 2
+			for at + 1 < end && !(source[at] == '*' && source[at + 1] == '/') { at ++}
+			at += 2
+			continue
+		}
+		if source[at] == '\n' { return true}
+		at ++
+	}
+	return false
 }
 
 fn readLoop(parser mut BodyParser, token FrontToken) -> BodyNode{
@@ -6123,6 +6146,10 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 			let written, typed = genericTypeName(mut context, node)
 			if typed { return written}
 		}
+		if context.TypeOperand && findBinding(context, token.Value) < 0 {
+			let operand, aliased = aliasOperand(mut context, token.Value, node.TypeArguments, token.Start, node.End)
+			if aliased { return operand}
+		}
 		var resolved ExpressionInfo = resolveName(mut context, token.Value, token.Start, node.End)
 		if node.AssignTarget && resolved.Narrowed{ resolved.Type = "?" + resolved.Type; resolved.Narrowed = false}
 		if len(node.TypeArguments) > 0 { return specializeGenericCallable(mut context, resolved, node.TypeArguments, [] ExpressionInfo{})}
@@ -6287,7 +6314,10 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 			let element text = indexedType(checkExpression(mut context, mut node.Operands[1]).Type)
 			for var index = 2; index < len(node.Operands); index ++ { noteWanted(mut node.Operands[index], element)}
 		}
+		let outerOperand bool = context.TypeOperand
+		context.TypeOperand = callable.Type == "builtin:new" || callable.Type == "builtin:make"
 		let arguments[] ExpressionInfo = checkArgumentsAs(mut context, mut node.Operands[1:], parameters)
+		context.TypeOperand = outerOperand
 		if ! checkNamedCall(mut context, mut node.Operands[0], callable) {
 			return ExpressionInfo{ Type: "(unknown)", Start: callable.Start, End: node.End}
 		}
@@ -6349,6 +6379,12 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 			if found { return variant}
 			let written, typed = genericTypeName(mut context, node)
 			if typed { return written}
+		}
+		if context.TypeOperand && qualifiedBodyName(node) != "" && findBinding(context, qualifiedBodyName(node)[: lastDot(qualifiedBodyName(node))]) < 0 {
+			var first BodyNode = node
+			for first.Kind == "select" { first = first.Operands[0]}
+			let operand, aliased = aliasOperand(mut context, qualifiedBodyName(node), node.TypeArguments, first.Token.Start, node.End)
+			if aliased { return operand}
 		}
 		let resolved ExpressionInfo = checkSelect(mut context, mut node)
 		if len(node.TypeArguments) > 0 { return specializeGenericCallable(mut context, resolved, node.TypeArguments, [] ExpressionInfo{})}
@@ -6455,7 +6491,9 @@ fn checkOperand(context mut SemanticContext, node mut BodyNode) -> ExpressionInf
 				elements[index].Operands[0] = checkFixedElement(mut context, mut elements[index].Operands[0], mapKey(node.Declared.Canonical))
 				if len(elements) > 1 {
 					let key text = constantMapKey(elements[index].Operands[0])
-					if key != "" && keys[key]{ rejectCall(mut context, element.Operands[0].Token.Start, element.Operands[0].End, "repeated constant map key")}
+					var keyStart i64 = element.Operands[0].Token.Start
+					if elements[index].Operands[0].Checked.End > 0 { keyStart = elements[index].Operands[0].Checked.Start}
+					if key != "" && keys[key]{ rejectCall(mut context, keyStart, element.Operands[0].End, "repeated constant map key")}
 					if key != "" { keys[key] = true}
 				}
 				valueNode = element.Operands[1]
@@ -6694,6 +6732,22 @@ fn packArguments(node mut BodyNode, expected[] text) {
 
 fn constantMapKey(node BodyNode) -> text {
 	if node.Kind == "parentheses" { return constantMapKey(node.Operands[0])}
+	// M96-REST-05: texts joined with +, and a new type made from a constant.
+	if node.Kind == "binary" {
+		var joined text = ""
+		for var index = 0; index < len(node.Operands); index ++ {
+			if index > 0 && node.Operators[index - 1].Value != "+" { return ""}
+			let part text = constantMapKey(node.Operands[index])
+			if ! hasPrefix(part, "text:") { return ""}
+			joined += part[5:]
+		}
+		return "text:" + joined
+	}
+	if node.Kind == "call" && len(node.Operands) == 2 && newType(node.Checked.Type) {
+		let inner text = constantMapKey(node.Operands[1])
+		if inner == "" { return ""}
+		return node.Checked.Type + "|" + inner
+	}
 	if node.Checked.EnumTag != "" { return "enum:" + node.Checked.EnumTag}
 	if node.Token.Class == "string" { return "text:" + DecodeLiteral(node.Token.Value)}
 	if node.Token.Class == "char" { return "int:" + raw.Decimal(i64(DecodeLiteral(node.Token.Value)[0]))}
@@ -6923,6 +6977,19 @@ fn checkUnary(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo{
 	var literal i64 = 0
 	if resultType == "number" { literal = inner.Literal}
 	return ExpressionInfo{ Type: resultType, Name: inner.Name, Binding: inner.Binding, Start: operator.Start, End: inner.End, Assignable: false, Mutable: inner.Mutable, Literal: literal}
+}
+
+// aliasOperand is the type an alias names, when an argument of new or make
+// is one (M96-REST-01).
+fn aliasOperand(context mut SemanticContext, name text, arguments[] text, start i64, end i64) -> (ExpressionInfo, bool) {
+	if len(context.Program.Aliases) == 0 { return ExpressionInfo{}, false}
+	let alias AliasInfo = visibleAlias(mut context.Program, context.Unit, name)
+	// A new type already names itself; only another name for a type is expanded.
+	if len(alias.Name) == 0 || alias.New{ return ExpressionInfo{}, false}
+	var spelled text = name
+	if len(arguments) > 0 { spelled += "<" + join(arguments) + ">"}
+	let resolved text = expandDeclaredType(mut context.Program, context.Unit, spelled, context.Function.TypeParameters, start, end)
+	return ExpressionInfo{ Type: "type:" + resolved, Name: name, Start: start, End: end}, true
 }
 
 fn checkSelect(context mut SemanticContext, node mut BodyNode) -> ExpressionInfo{
@@ -7663,6 +7730,17 @@ fn integerOrTextParameter(context SemanticContext, type text) -> bool {
 	return textMember
 }
 
+// joinableParameter reports a type parameter whose every allowed type can
+// be joined to text: text or an integer (M96-REST-04). A bool member is left
+// out: in generic code its value can't be told from a byte's.
+fn joinableParameter(context SemanticContext, type text) -> bool {
+	let members[] text = context.TypeSets[type]
+	for var index = 0; index < len(members); index ++ {
+		if members[index] != "text" && ! concreteInteger(members[index]) { return false}
+	}
+	return len(members) > 0
+}
+
 fn binaryExpression(context mut SemanticContext, left ExpressionInfo, operator FrontToken, right ExpressionInfo) -> ExpressionInfo{
 	let start i64 = left.Start
 	let end i64 = right.End
@@ -7702,7 +7780,7 @@ fn binaryExpression(context mut SemanticContext, left ExpressionInfo, operator F
 	if operator.Value == "+" && (left.Type == "text" || right.Type == "text") {
 		var other ExpressionInfo = right
 		if right.Type == "text" { other = left}
-		if other.Type != "text" && other.Type != "bool" && ! numericFor(context, other.Type) && other.Type != "wide-number" {
+		if other.Type != "text" && other.Type != "bool" && ! numericFor(context, other.Type) && other.Type != "wide-number" && ! joinableParameter(context, other.Type) {
 			rejectCall(mut context, other.Start, other.End, "text joins require text, an integer or bool")
 		}
 		return ExpressionInfo{ Type: "text", Start: start, End: end}

@@ -356,58 +356,7 @@ fn main() -> i32 {
 
 ### source.syntax-words
 
-A language keyword can't be a name: `module`, `use`, `fn`, `macro`, `type`, `struct`, `enum`, `constraint`, `map`, `let`, `var`, `return`, `if`, `else`, `switch`, `case`, `default`, `match`, `for`, `break`, `continue`, `try`, `catch`, `finally`, `throw` and `defer`. The error says that the word is a keyword.
-
-```ev reject EV101 line=4
-module main
-
-fn main() -> i32 {
-    let if = 1
-    return if
-}
-```
-
-```ev reject EV101 line=4
-module main
-
-fn main() -> i32 {
-    let type = 1
-    return type
-}
-```
-
-```ev reject EV101 line=3
-module main
-
-fn same(for i32) -> i32 { return for }
-
-fn main() -> i32 {
-    return same(4)
-}
-```
-
-```ev reject EV101 line=3
-module main
-
-type match struct { X i32 }
-
-fn main() -> i32 {
-    return 4
-}
-```
-
-Why: A word that means two things is hard to read.
-
-Fix: Choose another name, such as `kind` for `type`.
-
-```ev run 4
-module main
-
-fn main() -> i32 {
-    let kind = 4
-    return kind
-}
-```
+Undecided: Can a word of the language, such as `if` or `return`, be a name? Today `let if = 1` builds and `return if` gives 1, but `let fn = 1` can't be read back. Decided in M93's decisions of 2026-12-29 and 30: M96 S04 builds it, and its text is in that slice.
 
 ### source.semicolon
 

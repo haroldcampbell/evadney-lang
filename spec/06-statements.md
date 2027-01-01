@@ -298,26 +298,7 @@ fn main() -> i32 {
 
 ### returns.endless-loop
 
-A function needs no `return` after a `for { ... }` that no `break` leaves. A `break` of a loop inside it doesn't count.
-
-```ev run 4
-module main
-
-fn count() -> i32 {
-    var total = 0
-    for {
-        for { break }
-        total++
-        if total == 4 { return total }
-    }
-}
-
-fn main() -> i32 {
-    return count()
-}
-```
-
-Nothing to reject: It leaves out a requirement.
+Undecided: Does a function need a `return` after `for { ... }` without a `break`? Today it does, and the error is `missing return`, although that place can't be reached. Decided in M93's decisions of 2026-12-29 and 30: M96 S05 builds it, and its text is in that slice.
 
 ### loops.endless
 
@@ -1201,90 +1182,11 @@ fn main() -> i32 {
 
 ### statements.unreachable
 
-A statement that can never run is an error, such as one that follows `return`, `throw`, `break` or `continue` in the same block.
-
-```ev reject EV102 line=5
-module main
-
-fn main() -> i32 {
-    return 1
-    return 2
-}
-```
-
-```ev reject EV102 line=7
-module main
-
-type Bad struct { X i32 }
-
-fn main() -> i32 {
-    throw Bad{X: 1}
-    return 4
-}
-```
-
-```ev reject EV102 line=6
-module main
-
-fn main() -> i32 {
-    for {
-        break
-        var count = 1
-        count++
-    }
-    return 4
-}
-```
-
-Why: It is left over, or the statement before it is in the wrong place.
-
-Fix: Remove it, or move it up.
-
-```ev run 4
-module main
-
-fn main() -> i32 {
-    var count = 1
-    if count == 2 { return 1 }
-    return 4
-}
-```
+Undecided: Should a statement that can never run, such as one after `return`, be reported? Today `ev check` says nothing, but it still checks the types in it. Idea 74 proposes a warning. Decided in the maintainer's settled answers of 2026-12-31: M96 S05 builds it, and its text is in that slice.
 
 ### statements.unused-value
 
-A statement that calculates a value and drops it is an error, such as `1 + 2`, `"a"` or a name by itself. A call is the exception: whether dropping its result is an error is [`statements.dropped-result`](#statementsdropped-result). A local that holds a result and is never read is [`names.unused`](04-names-and-bindings.md#namesunused).
-
-```ev reject EV102 line=4
-module main
-
-fn main() -> i32 {
-    1 + 2
-    return 4
-}
-```
-
-```ev reject EV102 line=5
-module main
-
-fn main() -> i32 {
-    let count = 4
-    count
-    return count
-}
-```
-
-Why: The value was meant for something, or the statement does nothing.
-
-Fix: Use the value, or remove the statement.
-
-```ev run 4
-module main
-
-fn main() -> i32 {
-    let count = 1 + 3
-    return count
-}
-```
+Undecided: Should a statement that calculates a value and drops it be reported, such as `1 + 2` or a call whose result nobody takes? Today only an ignored `Result` is refused. Decided in the maintainer's settled answers of 2026-12-31: M96 S05 builds it, and its text is in that slice.
 
 ### statements.dropped-result
 

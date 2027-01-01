@@ -6,6 +6,35 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
+## M96 S01 to S03 · The decided language rules, first part
+
+- **Breaking:** `ev check` and `ev build` refuse more code. Each error says what to write instead:
+  - arithmetic on a `char` (`'a' + 1`, `c++`, `-c`), unless the other operand is a `byte`, so `line[i] - '0'` still
+    builds: `cannot calculate with a char; convert it to i32 first`. Write `char(i32(c) + 1)`. `char(300)` with a constant
+    is refused too;
+  - two statements on one line without `;`, also after a block: `if a { return 4 } return 1`;
+  - a line break inside `"..."`: write `\n`, or use backquotes;
+  - a constant divisor of 0, also a calculated one such as `1 - 1`;
+  - a scope name in `@permitted_scopes` or `@rejected_scopes` that is no scope, with a suggestion for a misspelling (EV106).
+    A scope that the program declares in an enum that extends `authority.Scope` is known;
+  - a field that starts with a small letter, read, set or named in a literal by another module, and a literal without
+    field names for such a record;
+  - a public alias of a private type;
+  - an entry of a local map that no path gives a map, read or written: `ages has no map yet; create it with make or a
+    literal`;
+  - `let count` with nothing after it on the line now says `count needs a type or a value`.
+- **Breaking:** reading an entry of a map that has none, where the checker can't tell, stops the program with
+  `runtime: value is not indexable`, as writing already did. `cli.Exit` outside 0 to 255 stops with
+  `runtime: exit status out of range`.
+- **Fixed:** in `a, m[i] = ...` every index and key is worked out before any target changes. `new(T)` works in generic
+  code, a generic slot of a fixed array starts at zero, and `"v" + a` keeps the digits of a `u64`.
+- **Fixed:** `new` and `make` take an alias. Generic code can join a `T` to text when every allowed type is text or an
+  integer. Texts joined with `+` and new types made from a constant count as constant map keys.
+- **New:** `ev test` prints `SKIP sum_test.ev: no use std.test` for a test file that has tests but doesn't import `std.test`.
+- Not yet in this release: keywords as names, unused names and imports, unreachable code, dropped values, the memory
+  limit in `ev.json` and the removal of `ev verify syntax`. Their rules stay `Undecided:` in the chapters until M96 builds
+  them.
+
 ## Bug 029 · Help for qualify change
 
 - **Fixed:** `ev qualify change --help` prints its options and exit statuses and exits 0, as `ev qualify --help` says.

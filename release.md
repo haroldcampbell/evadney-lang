@@ -6,7 +6,7 @@ Evadney was called Axiom until M76; entries before M76 use the names of
 their time.
 See [Install and use](README.md#install-and-use) for the current setup.
 
-## M96 S01 to S03 · The decided language rules, first part
+## M96 S01 to S03 and bug 103 · The decided language rules, first part
 
 - **Breaking:** `ev check` and `ev build` refuse more code. Each error says what to write instead:
   - arithmetic on a `char` (`'a' + 1`, `c++`, `-c`), unless the other operand is a `byte`, so `line[i] - '0'` still
@@ -31,6 +31,8 @@ See [Install and use](README.md#install-and-use) for the current setup.
 - **Fixed:** `new` and `make` take an alias. Generic code can join a `T` to text when every allowed type is text or an
   integer. Texts joined with `+` and new types made from a constant count as constant map keys.
 - **New:** `ev test` prints `SKIP sum_test.ev: no use std.test` for a test file that has tests but doesn't import `std.test`.
+- **Fixed:** the test drivers, `qualify preflight` and the language-spec jobs give each test its own `HOME` and `TMPDIR`
+  and pass `TMPDIR` on, so they run inside an agent's sandbox (bug 103).
 - Not yet in this release: keywords as names, unused names and imports, unreachable code, dropped values, the memory
   limit in `ev.json` and the removal of `ev verify syntax`. Their rules stay `Undecided:` in the chapters until M96 builds
   them.

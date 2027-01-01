@@ -2,23 +2,23 @@ module main
 use std.syntax
 
 fn forbidden() -> i32 {
-    var zero = 0
-    return 1 / zero
+	var zero = 0
+	return 1 / zero
 }
 
 fn main() -> i32 {
-    let tree = quote! { 20 + 22 }
-    let call = quote! { forbidden() }
-    if tree.Kind != "binary" || tree.Type != "i32" || tree.Operators[0] != "+" ||
-        tree.Children[0].Spelling != "20" || tree.Start >= tree.End || call.Kind != "call" {
-        return 0
-    }
-    let changed, ok = syntax.WithChild(tree, 0, quote! { 21 })
-    let _, bad = syntax.WithChild(tree, 0, quote! { "wrong" })
-    if !ok || bad || changed.Children[0].Spelling != "21" || tree.Children[0].Spelling != "20" {
-        return 1
-    }
-    let quote bool = true
-    if quote { return 42 }
-    return 0
+	let tree = quote! { 20 + 22}
+	let call = quote! { forbidden()}
+	if tree.Kind != "binary" || tree.Type != "i32" || tree.Operators[0] != "+" ||
+	tree.Children[0].Spelling != "20" || tree.Start >= tree.End || call.Kind != "call" {
+		return 0
+	}
+	let changed, ok = syntax.WithChild(tree, 0, quote! { 21})
+	let _, bad = syntax.WithChild(tree, 0, quote! { "wrong"})
+	if ! ok || bad || changed.Children[0].Spelling != "21" || tree.Children[0].Spelling != "20" {
+		return 1
+	}
+	let quote bool = true
+	if quote { return 42}
+	return 0
 }

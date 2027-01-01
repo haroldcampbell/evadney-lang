@@ -8923,7 +8923,7 @@ fn editDistance(left text, right text) -> i64 {
 		current[0] = row
 		for var column = 1; column <= len(right); column ++ {
 			var cost i64 = 1
-			if left[row - 1] == right[column - 1] { cost = 0}
+			if left[row - 1] == right[column - 1]{ cost = 0}
 			var value i64 = previous[column - 1] + cost
 			if previous[column] + 1 < value { value = previous[column] + 1}
 			if current[column - 1] + 1 < value { value = current[column - 1] + 1}

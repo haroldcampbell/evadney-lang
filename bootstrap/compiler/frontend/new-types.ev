@@ -104,7 +104,7 @@ fn aliasProblem(declared AliasInfo, source text) -> text {
 // record, enum, new type, alias or constraint of the unit, or "". A public
 // alias can't name one (M96-REST-02, question 1).
 fn privateTypeIn(unit UnitInfo, spelling text) -> text {
-	var start i64 = -1
+	var start i64 =-1
 	for var index = 0; index <= len(spelling); index ++ {
 		var word bool = false
 		if index < len(spelling) {
@@ -114,7 +114,7 @@ fn privateTypeIn(unit UnitInfo, spelling text) -> text {
 		if word && start < 0 { start = index}
 		if ! word && start >= 0 {
 			let name text = spelling[start: index]
-			start = -1
+			start =-1
 			if privateDeclaration(unit, name) { return name}
 		}
 	}
@@ -122,10 +122,10 @@ fn privateTypeIn(unit UnitInfo, spelling text) -> text {
 }
 
 fn privateDeclaration(unit UnitInfo, name text) -> bool {
-	for var index = 0; index < len(unit.Records); index ++ { if unit.Records[index].Name == name { return ! unit.Records[index].Public}}
-	for var index = 0; index < len(unit.Enums); index ++ { if unit.Enums[index].Name == name { return ! unit.Enums[index].Public}}
-	for var index = 0; index < len(unit.Aliases); index ++ { if unit.Aliases[index].Name == name { return ! unit.Aliases[index].Public}}
-	for var index = 0; index < len(unit.Constraints); index ++ { if unit.Constraints[index].Name == name { return ! unit.Constraints[index].Public}}
+	for var index = 0; index < len(unit.Records); index ++ { if unit.Records[index].Name == name { return !unit.Records[index].Public}}
+	for var index = 0; index < len(unit.Enums); index ++ { if unit.Enums[index].Name == name { return !unit.Enums[index].Public}}
+	for var index = 0; index < len(unit.Aliases); index ++ { if unit.Aliases[index].Name == name { return !unit.Aliases[index].Public}}
+	for var index = 0; index < len(unit.Constraints); index ++ { if unit.Constraints[index].Name == name { return !unit.Constraints[index].Public}}
 	return false
 }
 
